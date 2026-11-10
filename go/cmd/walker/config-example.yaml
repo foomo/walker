@@ -3,7 +3,7 @@ agent: foomo walker
 addr: :3001
 usecookies: false
 interval: 1h
-shaperoot: internal/demoshop/shapes
+shaperoot: ../../internal/demoshop/shapes
 groupheader: x-next-js-app
 paths:
   - /damen
