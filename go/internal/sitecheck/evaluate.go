@@ -1,0 +1,212 @@
+package sitecheck
+
+import (
+	"fmt"
+	"net/http"
+	"net/url"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/foomo/walker/go/internal/vo"
+)
+
+const (
+	KindPage  = "page"
+	KindProbe = "probe"
+)
+
+// EvaluateResponse runs the response rules on the hops of one request. kind is
+// KindPage for a crawled or listed page and KindProbe for a probe URL.
+func (r *Rules) EvaluateResponse(ev vo.ResponseEvidence, kind string) []vo.CheckFinding {
+	var out []vo.CheckFinding
+	for i := range r.List {
+		rule := &r.List[i]
+		if !r.active(rule) || rule.hostScoped() || (rule.When.Kind != "" && rule.When.Kind != kind) {
+			continue
+		}
+		switch rule.Type {
+		case "header":
+			for _, h := range rule.hops(ev) {
+				out = append(out, rule.checkHeader(h)...)
+			}
+		case "proto":
+			for _, h := range rule.hops(ev) {
+				if !slices.Contains(rule.Expect, h.Proto) {
+					out = append(out, rule.finding(h.URL, "protocol %s, want %s", h.Proto, strings.Join(rule.Expect, " or ")))
+				}
+			}
+		case "status":
+			for _, h := range rule.hops(ev) {
+				if !slices.ContainsFunc(rule.Expect, func(p string) bool { return statusMatches(p, h.Status) }) {
+					out = append(out, rule.finding(h.URL, "status %d, want %s", h.Status, strings.Join(rule.Expect, " or ")))
+				}
+			}
+		case "redirect":
+			out = append(out, rule.checkRedirect(ev)...)
+		}
+	}
+	return out
+}
+
+func (r *Rules) active(rule *Rule) bool {
+	if rule.EnabledIf != "" && !r.Decisions[rule.EnabledIf] {
+		return false
+	}
+	return rule.DisabledIf == "" || !r.Decisions[rule.DisabledIf]
+}
+
+func (rule *Rule) hostScoped() bool {
+	return rule.Scope == "host" || rule.Type == "tls" || rule.Type == "certificate"
+}
+
+func (rule *Rule) level() vo.ValidationLevel {
+	switch rule.Severity {
+	case "warning":
+		return vo.ValidationLevelWarning
+	case "info":
+		return vo.ValidationLevelInfo
+	}
+	return vo.ValidationLevelError
+}
+
+func (rule *Rule) finding(url, format string, args ...any) vo.CheckFinding {
+	return vo.CheckFinding{
+		Rule:    rule.ID,
+		Ref:     rule.Ref,
+		Level:   rule.level(),
+		URL:     url,
+		Message: fmt.Sprintf(format, args...),
+	}
+}
+
+func (rule *Rule) hops(ev vo.ResponseEvidence) []vo.Hop {
+	if len(ev.Hops) == 0 {
+		return nil
+	}
+	last := len(ev.Hops) - 1
+	var candidates []vo.Hop
+	switch rule.When.Hop {
+	case "any":
+		candidates = ev.Hops
+	case "redirect":
+		candidates = ev.Hops[:last]
+	default:
+		candidates = ev.Hops[last:]
+	}
+	var out []vo.Hop
+	for _, h := range candidates {
+		if rule.When.matches(h) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+func (w When) matches(h vo.Hop) bool {
+	u, err := url.Parse(h.URL)
+	if err != nil {
+		return false
+	}
+	if w.Scheme != "" && u.Scheme != w.Scheme {
+		return false
+	}
+	if w.Status != "" && !statusMatches(w.Status, h.Status) {
+		return false
+	}
+	if w.Host != "" {
+		if ok, _ := path.Match(w.Host, u.Hostname()); !ok {
+			return false
+		}
+	}
+	if w.ContentType != "" {
+		ct := strings.ToLower(first(h.Headers[http.CanonicalHeaderKey("Content-Type")]))
+		if !strings.HasPrefix(ct, strings.ToLower(w.ContentType)) {
+			return false
+		}
+	}
+	return true
+}
+
+func statusMatches(pattern string, code int) bool {
+	if len(pattern) == 3 && strings.HasSuffix(pattern, "xx") {
+		return strconv.Itoa(code/100) == pattern[:1]
+	}
+	return strconv.Itoa(code) == pattern
+}
+
+func first(values []string) string {
+	if len(values) == 0 {
+		return ""
+	}
+	return values[0]
+}
+
+func (rule *Rule) checkRedirect(ev vo.ResponseEvidence) []vo.CheckFinding {
+	if len(ev.Hops) == 0 {
+		return nil
+	}
+	start, end := ev.Hops[0], ev.Hops[len(ev.Hops)-1]
+	su, errStart := url.Parse(start.URL)
+	eu, errEnd := url.Parse(end.URL)
+	if errStart != nil || errEnd != nil || su.Scheme != rule.From || !rule.When.matches(start) {
+		return nil
+	}
+	redirects := len(ev.Hops) - 1
+	var out []vo.CheckFinding
+	if rule.Hops != nil && redirects != *rule.Hops {
+		out = append(out, rule.finding(start.URL, "%d redirects, want %d", redirects, *rule.Hops))
+	}
+	if rule.Code != 0 && redirects > 0 && start.Status != rule.Code {
+		out = append(out, rule.finding(start.URL, "first redirect is %d, want %d", start.Status, rule.Code))
+	}
+	if eu.Scheme != rule.To {
+		out = append(out, rule.finding(start.URL, "ends on %s, want %s", eu.Scheme, rule.To))
+	}
+	return out
+}
+
+func (rule *Rule) checkHeader(h vo.Hop) []vo.CheckFinding {
+	lines := h.Headers[http.CanonicalHeaderKey(rule.Name)]
+	var out []vo.CheckFinding
+	if rule.Count != nil && len(lines) != *rule.Count {
+		out = append(out, rule.finding(h.URL, "%s: %d header lines, want %d", rule.Name, len(lines), *rule.Count))
+	}
+	if rule.Value != nil {
+		out = append(out, rule.checkValue(h.URL, lines)...)
+	}
+	if rule.Contains != "" {
+		switch {
+		case len(lines) == 0:
+			out = append(out, rule.finding(h.URL, "%s: header missing", rule.Name))
+		case !strings.Contains(strings.Join(lines, "; "), rule.Contains):
+			out = append(out, rule.finding(h.URL, "%s: %q does not contain %q", rule.Name, strings.Join(lines, "; "), rule.Contains))
+		}
+	}
+	if rule.AbsentText != "" && strings.Contains(strings.Join(lines, "; "), rule.AbsentText) {
+		out = append(out, rule.finding(h.URL, "%s: %q contains %q, want it absent", rule.Name, strings.Join(lines, "; "), rule.AbsentText))
+	}
+	return out
+}
+
+func (rule *Rule) checkValue(url string, lines []string) []vo.CheckFinding {
+	if len(lines) == 0 {
+		return []vo.CheckFinding{rule.finding(url, "%s: header missing", rule.Name)}
+	}
+	var out []vo.CheckFinding
+	for _, line := range lines {
+		m := rule.Value.re.FindStringSubmatch(line)
+		if m == nil {
+			out = append(out, rule.finding(url, "%s: %q does not match %s", rule.Name, line, rule.Value.Regex))
+			continue
+		}
+		if rule.Value.Min == nil || len(m) < 2 {
+			continue
+		}
+		if n, err := strconv.Atoi(m[1]); err == nil && n < *rule.Value.Min {
+			out = append(out, rule.finding(url, "%s: %d is below %d", rule.Name, n, *rule.Value.Min))
+		}
+	}
+	return out
+}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/foomo/walker/go/internal/semanticshape"
+	"github.com/foomo/walker/go/internal/sitecheck"
 	yaml "gopkg.in/yaml.v3"
 )
 
@@ -65,6 +66,7 @@ var keys = map[string]keyType{
 	"agent":             typeString,
 	"shaperoot":         typeString,
 	"schemaroot":        typeString, // the old name of shaperoot
+	"checks":            typeString,
 	"interval":          typeDuration,
 	"offset":            typeDuration,
 }
@@ -108,6 +110,7 @@ func Validate(data []byte, base string) []Problem {
 		v.target(target)
 	}
 	v.shapes(values, base)
+	v.checks(values, base)
 	// the validator and walker must never disagree
 	if _, err := Load(data); err != nil && !v.hasErrors() {
 		v.problems = append(v.problems, Problem{Severity: SeverityError, Line: root.Line, Column: root.Column, Message: err.Error()})
@@ -310,6 +313,34 @@ func (v *validator) shapes(values map[string]*yaml.Node, base string) {
 		}
 	case errLoad != nil:
 		v.add(SeverityInfo, "shaperoot", root, fmt.Sprintf("shaperoot %s could not be loaded: %s", dir, errLoad))
+	}
+}
+
+// checks lints the rule file of the site checks, problems are reported at the checks key
+func (v *validator) checks(values map[string]*yaml.Node, base string) {
+	n, ok := values["checks"]
+	if !ok || n.Kind != yaml.ScalarNode || n.Value == "" {
+		return
+	}
+	file := n.Value
+	if !filepath.IsAbs(file) && base != "" {
+		file = filepath.Join(base, file)
+	}
+	data, err := os.ReadFile(file)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		v.add(SeverityError, "checks", n, fmt.Sprintf("checks %s does not exist", file))
+		return
+	case err != nil:
+		v.add(SeverityInfo, "checks", n, fmt.Sprintf("checks %s could not be read: %s", file, err))
+		return
+	}
+	_, errLoad := sitecheck.Load(data)
+	var lint sitecheck.LintErrors
+	if errors.As(errLoad, &lint) {
+		for _, e := range lint {
+			v.add(SeverityError, "checks", n, fmt.Sprintf("checks %s:%d: %s", n.Value, e.Line, e.Message))
+		}
 	}
 }
 

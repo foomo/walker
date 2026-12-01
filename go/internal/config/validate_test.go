@@ -151,3 +151,21 @@ func TestFormNewFile(t *testing.T) {
 	assert.Equal(t, "target: https://example.com\n", string(written))
 	assert.Empty(t, Validate(written, ""))
 }
+
+func TestValidateChecks(t *testing.T) {
+	base := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(base, "ok.yaml"), []byte("rules:\n  - id: a\n    type: status\n    expect: 200\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(base, "bad.yaml"), []byte("rules:\n  - id: a\n    type: nope\n"), 0o644))
+
+	assert.Empty(t, Validate([]byte("target: https://example.com\nchecks: ok.yaml\n"), base))
+
+	list := Validate([]byte("target: https://example.com\nchecks: bad.yaml\n"), base)
+	require.Len(t, list, 1)
+	assert.Equal(t, problem{SeverityError, "checks", 2}, problems(list)[0])
+	assert.Contains(t, list[0].Message, `checks bad.yaml:3: unknown type "nope"`)
+
+	list = Validate([]byte("target: https://example.com\nchecks: gone.yaml\n"), base)
+	require.Len(t, list, 1)
+	assert.Equal(t, problem{SeverityError, "checks", 2}, problems(list)[0])
+	assert.Contains(t, list[0].Message, "does not exist")
+}

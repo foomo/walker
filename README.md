@@ -74,6 +74,71 @@ With an `interval`, walker idles after a complete scrape cycle until the next bo
 
 With `shaperoot` (and usually `groupheader`) every page is validated against the *semantic shape* of its group: an html file named `*.semanticshape.html` that describes which landmarks, headings, components, links and JSON-LD a page of that group must have, how strictly, and how it scores. The language is specified in [`go/internal/semanticshape/SPEC.md`](go/internal/semanticshape/SPEC.md), the demo shop (`mise run demo`) comes with a complete example in `go/internal/demoshop/shapes`. Writing shapes is easier with the [editor support](#editor-support).
 
+## Walker in CI
+
+`validator` (`go/cmd/validator`) checks pages against the shapes of your repository and sets the exit code, so a pipeline can fail when a preview or staging deployment breaks them. It has two modes:
+
+```sh
+validator validate --shape-root shapes --group-header x-next-js-app https://preview.example.com/ https://preview.example.com/product/1
+validator crawl walker.yaml --base-url https://preview.example.com --format github
+```
+
+Get it with `go install github.com/foomo/walker/go/cmd/validator@go/vX.Y.Z`, as a static binary from the [releases](https://github.com/foomo/walker/releases) (`validator_<linux|darwin|windows>_<amd64|arm64>` and `checksums.txt`), or as a container image that holds only the validator: `docker build --target validator -t walker-validator .`.
+
+**`validate [flags] <url|file>...`** validates the pages you list, with `--list <file>` one per line (`#` starts a comment). Flags may come before or after the pages.
+
+- `--shape-root <dir>` (required): the shapes, as `shaperoot` in a walker config.
+- `--group <name>` sets the group of every page. Otherwise it is the value of the response header named by `--group-header`, else `default`, which is the `default.semanticshape.html` shape. A page whose group has no shape and no default shape is an error.
+- `--header 'Key: Value'` (repeatable, for tokens), `--agent`, `--timeout` (30s), `--insecure` (TLS is verified otherwise), `--concurrency` (4).
+- A page that returns non-2xx or is not html is an error and is never validated.
+
+**`crawl [flags] <config.yaml>`** runs one cycle of the walker over the config and validates every html page. All keys of the walker config count (`target`, `ignore`, `depth`, `concurrency`, `groupheader`, `shaperoot`, ...) except `interval` and `offset`. Keep `concurrency` low on preview hosts: the crawl is as aggressive as the config says.
+
+- `--base-url` replaces the base url of the target (the paths stay) and must be `scheme://host`: the crawler builds its urls from scheme and host plus the config's `paths`, put a path prefix of a preview there, `--shape-root`, `--group-header` and `--concurrency` replace the config's values.
+- `--max-pages <n>` stops the crawl and fails with exit 2 when it is reached, so a runaway crawl never passes silently.
+- The start paths must load with 200. Any other page that does not load or is not html is *skipped* and listed, never a failure: broken links are not what this checks. A page without a group header uses the default shape, or is skipped if there is none; a page with a group that has no shape is an error.
+- It sends no custom headers, cookies follow `usecookies`, and TLS is not verified, as in walker itself.
+
+**Reports and failing** (both modes): `--format text|json|junit|github`, `--output <file>` (default stdout), `--fail-on error|warn|none` (default `error`), `--min-score <percent>` (a page below it fails; pages whose maximum score is 0 are exempt).
+
+- `github` prints workflow commands. They sit on the shape rule (`file` and `line` of the finding's source, joined to `--shape-root`, so run it from the repository root); the same finding on many pages is one annotation that names the first page and the count.
+- `junit` has a test case per page: a failure for a page that breaks the policy, an error for a page that did not load, skipped for a skipped one.
+- `json` is `{truncated, shapeRoot, summary{pages,validated,skipped,errors,failed}, pages[{url,status,group,shape,state,reason,failed,reasons,score{points,max,percent},penalty,findings[{severity,rule,path,message,locator,source,penalty}]}]}`; `state` is `validated`, `skipped` or `error`.
+
+A run that fails for a reason no page can be blamed for says so in every format and on stderr: `crawl truncated: max pages reached` and `no page was validated` (an annotation in `github`, an error test case in `junit`, a line in `text`). Page errors with the same reason are one annotation in `github`.
+
+Exit codes: `0` ok, `1` usage error or errors in the shape files, `2` a page could not be loaded, the crawl could not run or was cut short, or no page was validated at all, `3` the policy is broken (2 wins over 3).
+
+The old form `validator <shape-root> <group> <url|file>` still works: it validates one page and prints the report as text.
+
+GitHub Actions:
+
+```yaml
+- uses: actions/checkout@v4
+- name: validate the preview
+  run: |
+    curl -fsSL -o validator https://github.com/foomo/walker/releases/download/go/vX.Y.Z/validator_linux_amd64
+    chmod +x validator
+    ./validator crawl walker.yaml --base-url "$PREVIEW_URL" --format github
+# for a JUnit report instead: --format junit --output report.xml, then upload report.xml
+```
+
+GitLab CI:
+
+```yaml
+shapes:
+  image: alpine
+  script:
+    - apk add --no-cache curl ca-certificates
+    - curl -fsSL -o validator https://github.com/foomo/walker/releases/download/go/vX.Y.Z/validator_linux_amd64
+    - chmod +x validator
+    - ./validator crawl walker.yaml --base-url "$PREVIEW_URL" --format junit --output report.xml
+  artifacts:
+    when: always
+    reports:
+      junit: report.xml
+```
+
 ## Editor support
 
 `semanticshape-lsp` (`go/cmd/semanticshape-lsp`) is a language server for shape files: completion of the `val:*` elements, rules and values, hover docs, and the lint errors of the whole shape root as diagnostics while typing - unsaved buffers included. It speaks LSP over stdio and only acts on `*.semanticshape.html` files inside a shape root (a directory with `groups/` or `default.semanticshape.html`), so it runs next to the editor's own html support. The extensions in `editors/` start it from the `PATH`:

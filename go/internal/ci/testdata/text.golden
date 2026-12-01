@@ -1,0 +1,16 @@
+https://shop/product/1
+shape groups/product.semanticshape.html (group product)
+score 8/10 (80.0%), penalty 5, findings: 1 error, 0 warn, 0 info
+
+error  5  min-length  /head/title          too short
+                      html > head > title  groups/product.semanticshape.html:12
+
+failed: 1 error findings
+
+https://shop/static/app.css
+skipped: not html
+
+https://shop/gone
+error: the page returned 404 Not Found
+
+pages 3, validated 1, skipped 1, errors 1, failed 1

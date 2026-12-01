@@ -36,6 +36,31 @@ extension WalkerVO {
         }
     }
 
+    // github.com/foomo/walker/go/internal/vo.CheckFinding
+    public struct CheckFinding: Codable, Sendable, Equatable {
+        public var rule: String
+        public var ref: String
+        public var level: WalkerVO.ValidationLevel
+        public var url: String
+        public var message: String
+
+        public init(rule: String, ref: String, level: WalkerVO.ValidationLevel, url: String, message: String) {
+            self.rule = rule
+            self.ref = ref
+            self.level = level
+            self.url = url
+            self.message = message
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case rule = "Rule"
+            case ref = "Ref"
+            case level = "Level"
+            case url = "URL"
+            case message = "Message"
+        }
+    }
+
     // github.com/foomo/walker/go/internal/vo.Folder
     public struct Folder: Codable, Sendable, Equatable {
         public var name: String
@@ -244,6 +269,34 @@ extension WalkerVO {
         }
     }
 
+    // github.com/foomo/walker/go/internal/vo.Hop
+    public struct Hop: Codable, Sendable, Equatable {
+        public var url: String
+        public var status: Int
+        public var proto: String
+        public var tlsVersion: String
+        public var alpn: String
+        public var headers: [String: [String]?]?
+
+        public init(url: String, status: Int, proto: String, tlsVersion: String, alpn: String, headers: [String: [String]?]? = nil) {
+            self.url = url
+            self.status = status
+            self.proto = proto
+            self.tlsVersion = tlsVersion
+            self.alpn = alpn
+            self.headers = headers
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case url = "URL"
+            case status = "Status"
+            case proto = "Proto"
+            case tlsVersion = "TLSVersion"
+            case alpn = "ALPN"
+            case headers = "Headers"
+        }
+    }
+
     // github.com/foomo/walker/go/internal/vo.LinkGroup
     public struct LinkGroup: Codable, Sendable, Equatable {
         public var group: String
@@ -423,6 +476,19 @@ extension WalkerVO {
         }
     }
 
+    // github.com/foomo/walker/go/internal/vo.ResponseEvidence
+    public struct ResponseEvidence: Codable, Sendable, Equatable {
+        public var hops: [WalkerVO.Hop]?
+
+        public init(hops: [WalkerVO.Hop]? = nil) {
+            self.hops = hops
+        }
+
+        enum CodingKeys: String, CodingKey {
+            case hops = "Hops"
+        }
+    }
+
     // github.com/foomo/walker/go/internal/vo.ResultValidation
     public struct ResultValidation: Codable, Sendable, Equatable {
         public var level: WalkerVO.ValidationLevel
@@ -462,8 +528,10 @@ extension WalkerVO {
         public var validations: [WalkerVO.ResultValidation]?
         public var data: GotsRPCJSONValue
         public var group: String
+        public var evidence: WalkerVO.ResponseEvidence?
+        public var checks: [WalkerVO.CheckFinding]?
 
-        public init(targetURL: String, redirects: [WalkerVO.Redirect]? = nil, error: String, code: Int, validationReport: SemanticShapeVO.Report? = nil, validationError: String, status: String, contentType: String, length: Int, links: WalkerVO.LinkList? = nil, normalizedLinks: WalkerVO.LinkList? = nil, duration: GoTime.Duration, ttfb: GoTime.Duration, time: Date, structure: WalkerVO.Structure, validations: [WalkerVO.ResultValidation]? = nil, data: GotsRPCJSONValue, group: String) {
+        public init(targetURL: String, redirects: [WalkerVO.Redirect]? = nil, error: String, code: Int, validationReport: SemanticShapeVO.Report? = nil, validationError: String, status: String, contentType: String, length: Int, links: WalkerVO.LinkList? = nil, normalizedLinks: WalkerVO.LinkList? = nil, duration: GoTime.Duration, ttfb: GoTime.Duration, time: Date, structure: WalkerVO.Structure, validations: [WalkerVO.ResultValidation]? = nil, data: GotsRPCJSONValue, group: String, evidence: WalkerVO.ResponseEvidence? = nil, checks: [WalkerVO.CheckFinding]? = nil) {
             self.targetURL = targetURL
             self.redirects = redirects
             self.error = error
@@ -482,6 +550,8 @@ extension WalkerVO {
             self.validations = validations
             self.data = data
             self.group = group
+            self.evidence = evidence
+            self.checks = checks
         }
 
         enum CodingKeys: String, CodingKey {
@@ -503,6 +573,8 @@ extension WalkerVO {
             case validations = "Validations"
             case data = "Data"
             case group = "Group"
+            case evidence = "Evidence"
+            case checks = "Checks"
         }
     }
 

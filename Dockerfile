@@ -6,6 +6,11 @@ COPY go/ ./
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -o /walker ./cmd/walker
 RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -o /validator ./cmd/validator
 
+FROM alpine:latest AS validator
+RUN apk --no-cache add ca-certificates
+COPY --from=build /validator /validator
+ENTRYPOINT ["/validator"]
+
 FROM alpine:latest
 RUN apk --no-cache add ca-certificates
 COPY --from=build /walker /walker

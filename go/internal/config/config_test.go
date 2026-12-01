@@ -94,3 +94,23 @@ func TestGetResolvesShapeRoot(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "/srv/shapes", conf.ShapeRoot)
 }
+
+func TestGetResolvesChecks(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "sites", "shop.yaml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(file), 0o755))
+
+	require.NoError(t, os.WriteFile(file, []byte("target: https://example.com\nchecks: ../rules/checks.yaml\n"), 0o644))
+	conf, err := Get(file)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(dir, "rules", "checks.yaml"), conf.Checks)
+
+	require.NoError(t, os.WriteFile(file, []byte("target: https://example.com\nchecks: /srv/checks.yaml\n"), 0o644))
+	conf, err = Get(file)
+	require.NoError(t, err)
+	assert.Equal(t, "/srv/checks.yaml", conf.Checks)
+
+	conf, err = Load([]byte("target: https://example.com\n"))
+	require.NoError(t, err)
+	assert.Empty(t, conf.Checks)
+}

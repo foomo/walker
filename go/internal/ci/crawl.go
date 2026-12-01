@@ -1,0 +1,135 @@
+package ci
+
+import (
+	"fmt"
+	"log/slog"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/foomo/walker/go/internal/config"
+	"github.com/foomo/walker/go/internal/crawler"
+	"github.com/foomo/walker/go/internal/vo"
+)
+
+type CrawlOptions struct {
+	// MaxPages stops the crawl once this many pages are done, 0 is no limit
+	MaxPages int
+	// PollEvery is how often the crawl is checked for MaxPages and progress
+	PollEvery time.Duration
+}
+
+// Crawl runs one cycle of the walker for conf and returns what it found. The
+// schedule of conf is ignored.
+func Crawl(conf *config.Config, opts CrawlOptions) (results []PageResult, truncated bool, err error) {
+	if opts.PollEvery <= 0 {
+		opts.PollEvery = 500 * time.Millisecond
+	}
+	c := *conf
+	c.Interval, c.Offset = idleSchedule(time.Now())
+
+	w := crawler.New(nil)
+	chanStatus, err := w.Walk(&c, nil, nil, nil, nil)
+	if err != nil {
+		w.Stop()
+		return nil, false, err
+	}
+	slog.Info("crawling", "target", c.Target.BaseURL, "paths", c.Target.Paths, "concurrency", c.Concurrency)
+
+	var (
+		status        vo.Status
+		ticker        = time.NewTicker(opts.PollEvery)
+		lastProgress  = time.Now()
+		progressEvery = 5 * time.Second
+	)
+	defer ticker.Stop()
+loop:
+	for {
+		select {
+		case status = <-chanStatus:
+			w.Stop()
+			break loop
+		case <-ticker.C:
+			st := w.GetStatus()
+			if time.Since(lastProgress) >= progressEvery {
+				slog.Info("crawling", "pages", len(st.Results))
+				lastProgress = time.Now()
+			}
+			if opts.MaxPages > 0 && st.Running && len(st.Results) >= opts.MaxPages {
+				status = w.Stop()
+				truncated = true
+				break loop
+			}
+		}
+	}
+
+	var startURLs []string
+	for _, p := range c.Target.Paths {
+		startURLs = append(startURLs, strings.TrimRight(c.Target.BaseURL, "/")+p)
+	}
+	return FromStatus(status, startURLs), truncated, nil
+}
+
+// idleSchedule is a 24h interval whose first slot starts at now, so the walker
+// idles once the first cycle is complete and Stop never interrupts the requests
+// of a second one, whatever the time of day.
+func idleSchedule(now time.Time) (interval, offset time.Duration) {
+	y, m, d := now.Date()
+	return 24 * time.Hour, now.Sub(time.Date(y, m, d, 0, 0, 0, 0, now.Location()))
+}
+
+// FromStatus turns a crawl into page results sorted by URL. A start URL that
+// did not load is an error; any other page that did not load, is not html or
+// has no group and no default shape is skipped, a page with a group that has
+// no shape of its own is an error, also if the default shape could stand in.
+func FromStatus(st vo.Status, startURLs []string) []PageResult {
+	starts := map[string]bool{}
+	for _, u := range startURLs {
+		starts[u] = true
+	}
+	var results []PageResult
+	seen := map[string]bool{}
+	for key, r := range st.Results {
+		url := r.TargetURL
+		if url == "" {
+			url = key
+		}
+		seen[url] = true
+		res := PageResult{URL: url, Status: r.Code, Group: r.Group}
+		loadFailure := ""
+		switch {
+		case r.Error != "":
+			loadFailure = r.Error
+		case r.Code != 200:
+			loadFailure = fmt.Sprintf("HTTP %d", r.Code)
+		}
+		switch {
+		case loadFailure != "":
+			res.State, res.Reason = StateSkipped, loadFailure
+			if starts[url] {
+				res.State = StateError
+			}
+		case r.ValidationError != "":
+			res.Reason = r.ValidationError
+			res.State = StateError
+			if r.Group == defaultGroup {
+				res.State = StateSkipped
+			}
+		case r.ValidationReport == nil:
+			res.State, res.Reason = StateSkipped, "not html"
+		case r.Group != defaultGroup && r.ValidationReport.Shape == "/default":
+			res.State = StateError
+			res.Reason = fmt.Sprintf("no shape for group %q, the default shape would apply", r.Group)
+		default:
+			res.State, res.Report = StateValidated, r.ValidationReport
+		}
+		results = append(results, res)
+	}
+	for _, u := range startURLs {
+		if !seen[u] {
+			results = append(results, PageResult{URL: u, State: StateError, Reason: "start page was not crawled"})
+		}
+	}
+	sort.Slice(results, func(i, j int) bool { return results[i].URL < results[j].URL })
+	return results
+}

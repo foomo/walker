@@ -38,6 +38,7 @@ type config struct {
 	ShapeRoot         string
 	// SchemaRoot is the old name of ShapeRoot
 	SchemaRoot string
+	Checks     string
 	Interval   time.Duration
 	Offset     time.Duration
 }
@@ -61,6 +62,8 @@ type Config struct {
 	Agent             string
 	// ShapeRoot is the directory of the semantic shapes the pages are validated with
 	ShapeRoot string
+	// Checks is the rule file of the site checks, see package sitecheck
+	Checks string
 	// Interval between the starts of full scrape cycles, aligned to the wall
 	// clock - 0 restarts immediately after a cycle completed
 	Interval time.Duration
@@ -79,6 +82,9 @@ func Get(filename string) (conf *Config, err error) {
 	conf, err = Load(yamlBytes)
 	if err == nil && conf.ShapeRoot != "" && !filepath.IsAbs(conf.ShapeRoot) {
 		conf.ShapeRoot = filepath.Join(filepath.Dir(filename), conf.ShapeRoot)
+	}
+	if err == nil && conf.Checks != "" && !filepath.IsAbs(conf.Checks) {
+		conf.Checks = filepath.Join(filepath.Dir(filename), conf.Checks)
 	}
 	return conf, err
 }
@@ -111,6 +117,7 @@ func Load(yamlBytes []byte) (conf *Config, err error) {
 		GroupHeader:       cnf.GroupHeader,
 		Agent:             cnf.Agent,
 		ShapeRoot:         cnf.ShapeRoot,
+		Checks:            cnf.Checks,
 		Interval:          cnf.Interval,
 		Offset:            cnf.Offset,
 	}

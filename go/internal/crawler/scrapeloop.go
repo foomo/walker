@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/foomo/walker/go/internal/semanticshape"
+	"github.com/foomo/walker/go/internal/sitecheck"
 	"github.com/foomo/walker/go/internal/vo"
 	"github.com/temoto/robotstxt"
 )
@@ -28,6 +29,7 @@ type clientPool struct {
 	agent       string
 	concurrency int
 	useCookies  bool
+	http2       bool
 	clients     []*poolClient
 }
 
@@ -41,7 +43,9 @@ func getRedirectsFromRequest(r *http.Request) []vo.Redirect {
 	return []vo.Redirect{}
 }
 
-func newClientPool(concurrency int, agent string, useCookies bool) *clientPool {
+// newClientPool builds the clients of a walk. A transport with its own dialer
+// and TLS config speaks HTTP/1.1 only, unless it is told to attempt HTTP/2.
+func newClientPool(concurrency int, agent string, useCookies, http2 bool) *clientPool {
 	clients := make([]*poolClient, concurrency)
 	for i := 0; i < concurrency; i++ {
 		client := &http.Client{
@@ -56,6 +60,7 @@ func newClientPool(concurrency int, agent string, useCookies bool) *clientPool {
 				IdleConnTimeout:       15 * time.Second,
 				TLSHandshakeTimeout:   5 * time.Second,
 				ExpectContinueTimeout: 1 * time.Second,
+				ForceAttemptHTTP2:     http2,
 				TLSClientConfig: &tls.Config{
 					// disable SSL certificate verification
 					InsecureSkipVerify: true,
@@ -70,11 +75,13 @@ func newClientPool(concurrency int, agent string, useCookies bool) *clientPool {
 				vias := getRedirectsFromRequest(req)
 				newR := req.WithContext(
 					context.WithValue(
-						c,
-						contextKeyRedirects{}, append(vias, vo.Redirect{
-							Code: req.Response.StatusCode,
-							URL:  req.URL.String(),
-						})))
+						context.WithValue(
+							c,
+							contextKeyRedirects{}, append(vias, vo.Redirect{
+								Code: req.Response.StatusCode,
+								URL:  req.URL.String(),
+							})),
+						contextKeyHops{}, append(hopsFromRequest(req), hopOf(req.Response))))
 				*req = *newR
 				return nil
 			},
@@ -95,6 +102,7 @@ func newClientPool(concurrency int, agent string, useCookies bool) *clientPool {
 		concurrency: concurrency,
 		clients:     clients,
 		useCookies:  useCookies,
+		http2:       http2,
 	}
 }
 
@@ -118,6 +126,7 @@ func (w *Walker) scrapeloop() {
 	var cp *clientPool
 	var robotsGroup *robotstxt.Group
 	var shapeRoot *semanticshape.Root
+	var checks *sitecheck.Rules
 
 	// scheduling
 	var interval, offset time.Duration
@@ -276,7 +285,7 @@ func (w *Walker) scrapeloop() {
 								jobs[jobURL] = true
 								poolClient.busy = true
 								dispatched[poolClient] = cycle
-								go scrape(poolClient, jobURL, baseURL, groupHeader, scrapeFunc, validationFunc, shapeRoot, w.chanResult)
+								go scrape(poolClient, jobURL, baseURL, groupHeader, scrapeFunc, validationFunc, shapeRoot, checks, w.chanResult)
 								continue JobLoop
 							}
 						}
@@ -352,6 +361,7 @@ func (w *Walker) scrapeloop() {
 			ll.depth = st.conf.Depth
 			ll.paging = st.conf.Paging
 			shapeRoot = st.shapeRoot
+			checks = st.checks
 			ll.includePathPrefixes = st.conf.Target.Paths
 			ignoreRobots = st.conf.IgnoreRobots
 			ll.ignoreQueriesWith = st.conf.IgnoreQueriesWith
@@ -360,8 +370,9 @@ func (w *Walker) scrapeloop() {
 			interval = st.conf.Interval
 			offset = st.conf.Offset
 
-			if cp == nil || cp.agent != st.conf.Agent || cp.concurrency != st.conf.Concurrency || cp.useCookies != st.conf.UseCookies {
-				cp = newClientPool(st.conf.Concurrency, st.conf.Agent, st.conf.UseCookies)
+			http2 := checks != nil && checks.NeedsHTTP2()
+			if cp == nil || cp.agent != st.conf.Agent || cp.concurrency != st.conf.Concurrency || cp.useCookies != st.conf.UseCookies || cp.http2 != http2 {
+				cp = newClientPool(st.conf.Concurrency, st.conf.Agent, st.conf.UseCookies, http2)
 			}
 			slog.Info("walk configured",
 				"target", st.conf.Target.BaseURL,
@@ -380,6 +391,10 @@ func (w *Walker) scrapeloop() {
 			)
 			if shapeRoot != nil {
 				slog.Info("validating with a shape root", "root", st.conf.ShapeRoot, "groups", shapeRoot.Groups(), "default", shapeRoot.HasDefault(), "groupHeader", groupHeader)
+			}
+
+			if checks != nil {
+				slog.Info("checking with rules", "file", st.conf.Checks, "rules", len(checks.List), "http2", http2)
 			}
 
 			var errStart error

@@ -38,4 +38,8 @@ type ScrapeResult struct {
 	Validations []ResultValidation
 	Data        interface{}
 	Group       string
+	// Evidence and Checks are only set when the walk has a checks file, see
+	// package sitecheck
+	Evidence *ResponseEvidence
+	Checks   []CheckFinding
 }

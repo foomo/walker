@@ -10,12 +10,14 @@ import (
 	"github.com/PuerkitoBio/goquery"
 	"github.com/foomo/walker/go/internal/config"
 	"github.com/foomo/walker/go/internal/semanticshape"
+	"github.com/foomo/walker/go/internal/sitecheck"
 	"github.com/foomo/walker/go/internal/vo"
 )
 
 type start struct {
 	conf                     config.Config
 	shapeRoot                *semanticshape.Root
+	checks                   *sitecheck.Rules
 	linkListFilterFunc       LinkListFilterFunc
 	validationFunc           ValidationFunc
 	scrapeFunc               ScrapeFunc
@@ -120,8 +122,17 @@ func (w *Walker) Walk(
 		}
 		shapeRoot = root
 	}
+	var checks *sitecheck.Rules
+	if conf.Checks != "" {
+		rules, errLoad := sitecheck.LoadFile(conf.Checks)
+		if errLoad != nil {
+			return nil, errLoad
+		}
+		checks = rules
+	}
 	w.chanStart <- start{
 		shapeRoot:                shapeRoot,
+		checks:                   checks,
 		conf:                     *conf,
 		scrapeFunc:               scrapeFunc,
 		linkListFilterFunc:       linkListFilter,

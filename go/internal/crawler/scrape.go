@@ -13,6 +13,7 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/foomo/walker/go/internal/semanticshape"
+	"github.com/foomo/walker/go/internal/sitecheck"
 	"github.com/foomo/walker/go/internal/vo"
 )
 
@@ -40,6 +41,7 @@ func scrape(
 	scrapeFunc ScrapeFunc,
 	validationFunc ValidationFunc,
 	shapeRoot *semanticshape.Root,
+	checks *sitecheck.Rules,
 	chanResult chan scrapeResultAndClient,
 ) {
 	result := vo.ScrapeResult{
@@ -73,6 +75,10 @@ func scrape(
 	result.Code = resp.StatusCode
 	result.Status = resp.Status
 	result.Redirects = getRedirectsFromRequest(resp.Request)
+	if checks != nil {
+		result.Evidence = buildEvidence(resp, checks.HeaderNames())
+		result.Checks = checks.EvaluateResponse(*result.Evidence, sitecheck.KindPage)
+	}
 	if resp.Body == nil {
 		result.Error = ErrorNoBody
 		chanResult <- newScrapeResultandClient(result, pc)
@@ -118,6 +124,12 @@ func scrape(
 			return
 		}
 		doc = nextDoc
+
+		if checks != nil {
+			pageURL := *resp.Request.URL
+			pageURL.User = nil
+			result.Checks = append(result.Checks, checks.EvaluateDocument(nextDoc, &pageURL)...)
+		}
 
 		linkList, normalizedLinkList, errExtract := extractLinks(doc, baseURL)
 		if errExtract != nil {
