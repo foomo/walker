@@ -115,6 +115,9 @@ type Options struct {
 	GroupHeader string
 	// Group applies to every target of Pages, instead of the header
 	Group string
+	// BaseURL is scheme://host, Pages only: the targets are then paths like
+	// "/product/1" and the probes of the spec that are paths are joined to it
+	BaseURL string
 	// Agent is the user agent, default foomo-walker
 	Agent string
 	// Concurrency is the number of requests in flight, default 4 for Pages
@@ -148,7 +151,8 @@ func (o Options) policy() (ci.Policy, error) {
 }
 
 // Pages checks each target once. A target is an http(s) url or a file (shapes
-// only). The probes of the spec are fetched after the targets.
+// only), or a path if Options.BaseURL is set. The probes of the spec are
+// fetched after the targets.
 //
 // The error is for setup problems; a page that does not load is a Page with
 // StateError.
@@ -163,7 +167,13 @@ func Pages(ctx context.Context, spec *Spec, targets []string, opts Options) (*Re
 	if len(targets) == 0 && (spec.checks == nil || len(spec.checks.Probes) == 0) {
 		return nil, errors.New("no targets")
 	}
+	if opts.BaseURL != "" {
+		if targets, err = ci.ResolvePaths(opts.BaseURL, targets); err != nil {
+			return nil, err
+		}
+	}
 	results := ci.ValidatePages(spec.shapes, targets, ci.ValidateOptions{
+		BaseURL:     opts.BaseURL,
 		Group:       opts.Group,
 		GroupHeader: opts.GroupHeader,
 		Agent:       opts.Agent,

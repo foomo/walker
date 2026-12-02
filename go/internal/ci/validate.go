@@ -39,6 +39,9 @@ type ValidateOptions struct {
 	// Checks are the site checks that run on every response and every page, nil
 	// for none. Their probes are fetched after the targets.
 	Checks *sitecheck.Rules
+	// BaseURL is what probes that are paths are joined to; the targets are
+	// resolved by the caller (ResolvePaths)
+	BaseURL string
 	// Client replaces the http client, Timeout and Insecure do not apply then
 	Client *http.Client
 	// Context cancels the requests, nil is context.Background
@@ -52,6 +55,7 @@ func ValidatePages(root *semanticshape.Root, targets []string, opts ValidateOpti
 	var probes []string
 	if opts.Checks != nil {
 		for _, probe := range opts.Checks.Probes {
+			probe = ResolveProbe(opts.BaseURL, probe)
 			if !slices.Contains(targets, probe) && !slices.Contains(probes, probe) {
 				probes = append(probes, probe)
 			}

@@ -548,3 +548,39 @@ func TestSelectNeedsKnownTags(t *testing.T) {
 	_, err = nilSpec.Select(nil, nil)
 	assert.Error(t, err)
 }
+
+func TestPagesBaseURLTakesPathsAndRelativeProbes(t *testing.T) {
+	srv := demoServer(t)
+	spec := load(t, "probes: [/gone]\n"+passingChecks)
+	res, err := check.Pages(context.Background(), spec, []string{"/"}, check.Options{BaseURL: srv.URL, GroupHeader: demoshop.GroupHeader})
+	require.NoError(t, err)
+	require.Len(t, res.Pages, 2)
+	assert.Equal(t, srv.URL+"/", res.Pages[0].URL)
+	assert.Equal(t, srv.URL+"/gone", res.Pages[1].URL)
+	assert.True(t, res.Pages[1].Probe)
+	assert.Equal(t, 404, res.Pages[1].Status)
+}
+
+func TestPagesBaseURLSetupErrors(t *testing.T) {
+	spec := load(t, passingChecks)
+	_, err := check.Pages(context.Background(), spec, []string{"http://other.example.com/"}, check.Options{BaseURL: "http://x"})
+	assert.Error(t, err)
+	_, err = check.Pages(context.Background(), spec, []string{"/"}, check.Options{BaseURL: "/relative"})
+	assert.Error(t, err)
+}
+
+func TestCrawlFetchesRelativeProbesFromTheBaseURL(t *testing.T) {
+	srv := demoServer(t)
+	spec := load(t, "probes: [/gone]\n"+passingChecks)
+	res, err := check.Crawl(context.Background(), spec, check.Site{BaseURL: srv.URL}, check.Options{GroupHeader: demoshop.GroupHeader})
+	require.NoError(t, err)
+	var probe *check.Page
+	for i, p := range res.Pages {
+		if p.URL == srv.URL+"/gone" {
+			probe = &res.Pages[i]
+		}
+	}
+	require.NotNil(t, probe)
+	assert.True(t, probe.Probe)
+	assert.Equal(t, 404, probe.Status)
+}

@@ -87,14 +87,14 @@ loop:
 		startURLs = append(startURLs, strings.TrimRight(c.Target.BaseURL, "/")+p)
 	}
 	results = FromStatus(status, startURLs)
-	return append(results, crawlProbes(ctx, results, opts)...), truncated, nil
+	return append(results, crawlProbes(ctx, results, c.Target.BaseURL, opts)...), truncated, nil
 }
 
 // idleSchedule is a 24h interval whose first slot starts at now, so the walker
 // idles once the first cycle is complete and Stop never interrupts the requests
 // of a second one, whatever the time of day.
 // crawlProbes fetches the probes of the checks that the crawl did not visit
-func crawlProbes(ctx context.Context, crawled []PageResult, opts CrawlOptions) []PageResult {
+func crawlProbes(ctx context.Context, crawled []PageResult, base string, opts CrawlOptions) []PageResult {
 	if opts.Checks == nil {
 		return nil
 	}
@@ -104,6 +104,7 @@ func crawlProbes(ctx context.Context, crawled []PageResult, opts CrawlOptions) [
 	}
 	var urls []string
 	for _, probe := range opts.Checks.Probes {
+		probe = ResolveProbe(base, probe)
 		if !seen[probe] {
 			seen[probe] = true
 			urls = append(urls, probe)

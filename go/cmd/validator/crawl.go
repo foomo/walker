@@ -4,7 +4,6 @@ import (
 	"context"
 	"flag"
 	"fmt"
-	"net/url"
 
 	"github.com/foomo/walker/go/internal/ci"
 	"github.com/foomo/walker/go/internal/config"
@@ -101,9 +100,7 @@ func (c *cli) crawl(args []string) int {
 // checkBaseURL rejects what the crawler would silently drop: it builds its
 // urls from scheme and host plus the configured paths
 func checkBaseURL(s string) error {
-	u, err := url.Parse(s)
-	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" ||
-		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+	if ci.CheckBaseURL(s) != nil {
 		return fmt.Errorf("--base-url %q must be scheme://host, the paths to crawl come from the config's target paths", s)
 	}
 	return nil

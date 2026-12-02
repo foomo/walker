@@ -320,3 +320,33 @@ func TestCrawlNothingValidatedIsVisible(t *testing.T) {
 	assert.Contains(t, stdout, "::error::no page was validated")
 	assert.Contains(t, stderr, "no page was validated")
 }
+
+func TestValidateBaseURLTakesPaths(t *testing.T) {
+	srv := demoServer(t)
+	list := filepath.Join(t.TempDir(), "pages.txt")
+	require.NoError(t, os.WriteFile(list, []byte("# paths\n/\n"), 0o644))
+	code, stdout, stderr := runCLI(t, "validate", "--base-url", srv.URL+"/", "--shape-root", demoshop.ShapesDir(),
+		"--group-header="+demoshop.GroupHeader, "--format", "json", "--list", list, "/static/style.css")
+	assert.Equal(t, 2, code, stderr)
+	var got struct {
+		Pages []struct{ URL string }
+	}
+	require.NoError(t, json.Unmarshal([]byte(stdout), &got))
+	require.Len(t, got.Pages, 2)
+	assert.Equal(t, srv.URL+"/static/style.css", got.Pages[0].URL)
+	assert.Equal(t, srv.URL+"/", got.Pages[1].URL)
+}
+
+func TestValidateBaseURLRejectsWhatIsNotAPath(t *testing.T) {
+	srv := demoServer(t)
+	shapes := demoshop.ShapesDir()
+	for _, target := range []string{srv.URL + "/", "product/1", "page.html"} {
+		code, stdout, stderr := runCLI(t, "validate", "--base-url", srv.URL, "--shape-root", shapes, target)
+		assert.Equal(t, 1, code, target)
+		assert.Empty(t, stdout, target)
+		assert.Contains(t, stderr, "is not a path", target)
+	}
+	code, _, stderr := runCLI(t, "validate", "--base-url", srv.URL+"/review-42", "--shape-root", shapes, "/")
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stderr, "scheme://host")
+}
