@@ -147,6 +147,10 @@ func TestWhen_Filters(t *testing.T) {
 		{"host no match", "host: other.ch", 0},
 		{"content type prefix", "content-type: text/html", 1},
 		{"content type no match", "content-type: image/", 0},
+		{"url", "url: '/gone$'", 1},
+		{"url no match", "url: 'nowhere'", 0},
+		{"not-url", "not-url: '/gone$'", 1},
+		{"not-url matches all", "not-url: 'manor'", 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -191,4 +195,139 @@ func TestFindingsCarryAllTagsOfTheRule(t *testing.T) {
 	findings := r.EvaluateResponse(evidence(hop("https://a/", 200)), "page")
 	require.Len(t, findings, 1)
 	assert.Equal(t, []string{"AC-01.1", "AC-01.2", "security"}, findings[0].Tags)
+}
+
+const maxAgeRegex = `(?:^|[ ,])max-age=(\d+)`
+
+func TestHeader_ValueMax(t *testing.T) {
+	r := mustLoad(t, "rules:\n  - id: ttl\n    type: header\n    name: Cache-Control\n    value: {regex: '"+maxAgeRegex+"', max: 300}\n")
+	eval := func(lines ...string) []vo.CheckFinding {
+		return r.EvaluateResponse(evidence(hop("https://a/", 200, lines...)), "page")
+	}
+
+	assert.Empty(t, eval("Cache-Control: public, max-age=300"))
+
+	above := eval("Cache-Control: max-age=301")
+	require.Len(t, above, 1)
+	assert.Contains(t, above[0].Message, "301 is above 300")
+
+	cdnOnly := eval("Cache-Control: s-maxage=31536000")
+	require.Len(t, cdnOnly, 1)
+	assert.Contains(t, cdnOnly[0].Message, "does not match")
+
+	twoLines := eval("Cache-Control: max-age=60", "Cache-Control: max-age=900")
+	require.Len(t, twoLines, 1)
+	assert.Contains(t, twoLines[0].Message, "900 is above 300")
+
+	missing := eval()
+	require.Len(t, missing, 1)
+	assert.Contains(t, missing[0].Message, "header missing")
+}
+
+func TestHeader_ValueOptional(t *testing.T) {
+	r := mustLoad(t, "rules:\n  - id: ttl\n    type: header\n    name: Cache-Control\n    value: {regex: '"+maxAgeRegex+"', max: 300, optional: true}\n")
+	eval := func(lines ...string) []vo.CheckFinding {
+		return r.EvaluateResponse(evidence(hop("https://a/", 200, lines...)), "page")
+	}
+	assert.Empty(t, eval())
+	assert.Empty(t, eval("Cache-Control: public"))
+	assert.Empty(t, eval("Cache-Control: no-store"))
+	assert.Empty(t, eval("Cache-Control: s-maxage=999999"))
+
+	above := eval("Cache-Control: max-age=301")
+	require.Len(t, above, 1)
+	assert.Contains(t, above[0].Message, "301 is above 300")
+}
+
+func TestHeader_ValueMinAndMax(t *testing.T) {
+	r := mustLoad(t, "rules:\n  - id: ttl\n    type: header\n    name: Cache-Control\n    value: {regex: '"+maxAgeRegex+"', min: 86400, max: 604800}\n")
+	eval := func(line string) []vo.CheckFinding {
+		return r.EvaluateResponse(evidence(hop("https://a/", 200, line)), "page")
+	}
+	require.Len(t, eval("Cache-Control: max-age=3600"), 1)
+	assert.Contains(t, eval("Cache-Control: max-age=3600")[0].Message, "3600 is below 86400")
+	assert.Empty(t, eval("Cache-Control: max-age=86400"))
+	assert.Empty(t, eval("Cache-Control: max-age=604800"))
+	require.Len(t, eval("Cache-Control: max-age=604801"), 1)
+	assert.Contains(t, eval("Cache-Control: max-age=604801")[0].Message, "604801 is above 604800")
+}
+
+func TestWhen_URLIsMatchedPerHop(t *testing.T) {
+	r := mustLoad(t, "rules:\n  - id: ttl\n    type: header\n    name: Cache-Control\n    value: {regex: '"+maxAgeRegex+"', max: 3600, optional: true}\n    when: {hop: any, not-url: '\\.[0-9a-f]{10}\\.css'}\n")
+	findings := r.EvaluateResponse(evidence(
+		hop("https://a/old", 301, "Cache-Control: max-age=999999999"),
+		hop("https://a/new.1a2b3c4d5e.css", 200, "Cache-Control: max-age=31536000"),
+	), "page")
+	require.Len(t, findings, 1)
+	assert.Equal(t, "https://a/old", findings[0].URL)
+}
+
+func TestWhen_Header(t *testing.T) {
+	rule := func(conds string) *Rules {
+		return mustLoad(t, "rules:\n  - id: a\n    type: header\n    name: X-Need\n    count: 1\n    when: {header: "+conds+"}\n")
+	}
+	ran := func(r *Rules, lines ...string) (findings int, applied bool) {
+		out := r.CheckResponse(evidence(hop("https://a/", 200, lines...)), "page")
+		return len(out.Findings), len(out.Ran) > 0
+	}
+
+	notNoCache := rule("[{name: cache-control, not-regex: 'no-cache'}]")
+	_, applied := ran(notNoCache, "Cache-Control: no-cache")
+	assert.False(t, applied)
+	n, applied := ran(notNoCache, "Cache-Control: max-age=60")
+	assert.True(t, applied)
+	assert.Equal(t, 1, n)
+	_, applied = ran(notNoCache)
+	assert.True(t, applied, "a missing header holds not-regex")
+	_, applied = ran(notNoCache, "Cache-Control: public", "Cache-Control: no-cache")
+	assert.False(t, applied, "any line with the text breaks not-regex")
+
+	noETag := rule("[{name: ETag, absent: true}]")
+	_, applied = ran(noETag, `ETag: "x"`)
+	assert.False(t, applied)
+	_, applied = ran(noETag)
+	assert.True(t, applied)
+
+	revalidate := rule("[{name: Cache-Control, regex: 'must-revalidate'}]")
+	_, applied = ran(revalidate, "Cache-Control: max-age=60")
+	assert.False(t, applied)
+	_, applied = ran(revalidate, "Cache-Control: max-age=60, must-revalidate")
+	assert.True(t, applied)
+
+	both := rule("[{name: Cache-Control, regex: 'public'}, {name: ETag, absent: true}]")
+	_, applied = ran(both, "Cache-Control: public", `ETag: "x"`)
+	assert.False(t, applied)
+	_, applied = ran(both, "Cache-Control: public")
+	assert.True(t, applied)
+}
+
+func TestWhen_Own(t *testing.T) {
+	r := mustLoad(t, "ownhosts: ['manor.ch', '*.manor.ch']\nrules:\n  - id: a\n    tags: [t1]\n    type: header\n    name: X-Missing\n    count: 1\n    when: {hop: any, own: true}\n")
+	urls := func(r *Rules) []string {
+		var out []string
+		for _, u := range []string{"https://www.manor.ch/a", "https://MANOR.CH:8443/b", "https://cdn.thirdparty.com/c", "https://manor.ch.evil.com/d"} {
+			for _, f := range r.EvaluateResponse(evidence(hop(u, 200)), "page") {
+				out = append(out, f.URL)
+			}
+		}
+		return out
+	}
+	want := []string{"https://www.manor.ch/a", "https://MANOR.CH:8443/b"}
+	assert.Equal(t, want, urls(r))
+	assert.Equal(t, want, urls(r.Narrow([]string{"t1"}, nil)), "own survives Narrow")
+}
+
+func TestHeader_ValueJoin(t *testing.T) {
+	r := mustLoad(t, "rules:\n  - id: ttl\n    type: header\n    name: Cache-Control\n    value: {regex: '"+maxAgeRegex+"', max: 300, join: true}\n")
+	eval := func(lines ...string) []vo.CheckFinding {
+		return r.EvaluateResponse(evidence(hop("https://a/", 200, lines...)), "page")
+	}
+	assert.Empty(t, eval("Cache-Control: public", "Cache-Control: max-age=60, must-revalidate"))
+	above := eval("Cache-Control: public", "Cache-Control: max-age=900")
+	require.Len(t, above, 1)
+	assert.Contains(t, above[0].Message, "900 is above 300")
+	assert.Len(t, eval("Cache-Control: public"), 1, "joined lines still need a match")
+
+	exact := mustLoad(t, "rules:\n  - id: a\n    type: header\n    name: Cache-Control\n    value: {regex: '^public, max-age=31536000$', join: true}\n")
+	assert.Empty(t, exact.EvaluateResponse(evidence(hop("https://a/", 200, "Cache-Control: public", "Cache-Control: max-age=31536000")), "page"))
 }

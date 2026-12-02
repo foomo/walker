@@ -81,6 +81,18 @@ func TestLoad_Lint(t *testing.T) {
 		{"bad scope", header + "    scope: galaxy\n", 6, `unknown scope "galaxy"`},
 		{"tls version that does not exist", "rules:\n  - id: a\n    type: tls\n    accept: [\"1.4\"]\n", 2, `unknown TLS version "1.4"`},
 		{"certificate that checks nothing", "rules:\n  - id: a\n    type: certificate\n", 2, "needs one of verify, names, min-days"},
+		{"value min above max", header[:len(header)-len("    count: 1\n")] + "    value: {regex: '(\\d+)', min: 10, max: 5}\n", 5, "min is above max"},
+		{"value max without regex", header[:len(header)-len("    count: 1\n")] + "    value: {max: 5}\n", 5, "max needs a regex"},
+		{"bad when url", header + "    when: {url: '('}\n", 6, "url regex"},
+		{"bad when not-url", header + "    when: {not-url: '('}\n", 6, "not-url regex"},
+		{"when header without name", header + "    when: {header: [{regex: x}]}\n", 6, "name is required"},
+		{"when header with two tests", header + "    when: {header: [{name: A, regex: x, absent: true}]}\n", 6, "only one of regex, not-regex, absent"},
+		{"when header with no test", header + "    when: {header: [{name: A}]}\n", 6, "needs one of regex, not-regex, absent"},
+		{"when header bad regex", header + "    when: {header: [{name: A, regex: '('}]}\n", 6, "regex:"},
+		{"own without ownhosts", header + "    when: {own: true}\n", 6, "own needs ownhosts"},
+		{"attr on a header rule", header + "    attr: href\n", 6, "attr is only for subresource and cross-page rules"},
+		{"bound without capture group", "rules:\n  - id: a\n    type: header\n    name: X\n    value: {regex: 'max-age=\\d+', max: 300}\n", 5, "max needs a capture group"},
+		{"min without capture group", "rules:\n  - id: a\n    type: header\n    name: X\n    value: {regex: 'max-age=\\d+', min: 3}\n", 5, "min needs a capture group"},
 		{"bad when hop", header + "    when: {hop: sideways}\n", 6, `unknown hop "sideways"`},
 	}
 	for _, tt := range tests {

@@ -156,11 +156,25 @@ func (w When) matches(h vo.Hop) bool {
 	if w.Scheme != "" && u.Scheme != w.Scheme {
 		return false
 	}
+	if w.Own && !ownsHost(w.ownHosts, u.Host) {
+		return false
+	}
 	if w.Status != "" && !statusMatches(w.Status, h.Status) {
+		return false
+	}
+	if w.urlRe != nil && !w.urlRe.MatchString(h.URL) {
+		return false
+	}
+	if w.notURLRe != nil && w.notURLRe.MatchString(h.URL) {
 		return false
 	}
 	if w.Host != "" {
 		if ok, _ := path.Match(w.Host, u.Hostname()); !ok {
+			return false
+		}
+	}
+	for _, c := range w.Header {
+		if !c.holds(h.Headers[http.CanonicalHeaderKey(c.Name)]) {
 			return false
 		}
 	}
@@ -171,6 +185,18 @@ func (w When) matches(h vo.Hop) bool {
 		}
 	}
 	return true
+}
+
+func (c HeaderCondition) holds(lines []string) bool {
+	switch {
+	case c.Absent:
+		return len(lines) == 0
+	case c.re != nil:
+		return slices.ContainsFunc(lines, c.re.MatchString)
+	case c.notRe != nil:
+		return !slices.ContainsFunc(lines, c.notRe.MatchString)
+	}
+	return false
 }
 
 func statusMatches(pattern string, code int) bool {
@@ -238,20 +264,35 @@ func (rule *Rule) checkHeader(h vo.Hop) []vo.CheckFinding {
 
 func (rule *Rule) checkValue(url string, lines []string) []vo.CheckFinding {
 	if len(lines) == 0 {
+		if rule.Value.Optional {
+			return nil
+		}
 		return []vo.CheckFinding{rule.finding(url, "%s: header missing", rule.Name)}
+	}
+	if rule.Value.Join {
+		lines = []string{strings.Join(lines, ", ")}
 	}
 	var out []vo.CheckFinding
 	for _, line := range lines {
 		m := rule.Value.re.FindStringSubmatch(line)
 		if m == nil {
-			out = append(out, rule.finding(url, "%s: %q does not match %s", rule.Name, line, rule.Value.Regex))
+			if !rule.Value.Optional {
+				out = append(out, rule.finding(url, "%s: %q does not match %s", rule.Name, line, rule.Value.Regex))
+			}
 			continue
 		}
-		if rule.Value.Min == nil || len(m) < 2 {
+		if len(m) < 2 {
 			continue
 		}
-		if n, err := strconv.Atoi(m[1]); err == nil && n < *rule.Value.Min {
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			continue
+		}
+		if rule.Value.Min != nil && n < *rule.Value.Min {
 			out = append(out, rule.finding(url, "%s: %d is below %d", rule.Name, n, *rule.Value.Min))
+		}
+		if rule.Value.Max != nil && n > *rule.Value.Max {
+			out = append(out, rule.finding(url, "%s: %d is above %d", rule.Name, n, *rule.Value.Max))
 		}
 	}
 	return out

@@ -188,3 +188,23 @@ func TestSubresourceRulesDoNotRunOnPagesAndNameTheirHeaders(t *testing.T) {
 	on := mustLoad(t, strings.Replace(imageRules, "image-negotiation: false", "image-negotiation: true", 1))
 	assert.Equal(t, []string{"Content-Type", "Vary"}, on.HeaderNames())
 }
+
+func TestCollectSubresourcesAttr(t *testing.T) {
+	doc := page(t, `<html><head>
+		<link rel="stylesheet" href="/a.css">
+		<link rel="icon" href="data:image/png;base64,xx">
+		<link rel="stylesheet" href="">
+		<script src="/b.js"></script>
+	</head></html>`)
+	pageURL, _ := url.Parse("https://x/p")
+	collect := func(rule string) []string {
+		var out []string
+		for _, ref := range mustLoad(t, "rules:\n  - "+rule+"\n").CollectSubresources(doc, pageURL) {
+			out = append(out, ref.URL)
+		}
+		return out
+	}
+	assert.Equal(t, []string{"https://x/a.css"}, collect("{id: a, type: subresource, select: ['link[rel=stylesheet]'], attr: href, check: status, expect: ['200']}"))
+	assert.Equal(t, []string{"https://x/b.js"}, collect("{id: a, type: subresource, select: [script], attr: src, check: status, expect: ['200']}"))
+	assert.Empty(t, collect("{id: a, type: subresource, select: ['link[rel=stylesheet]'], check: status, expect: ['200']}"), "without attr only src and srcset are read")
+}

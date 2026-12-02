@@ -75,3 +75,8 @@ rules:
 		{ID: "h2-host", Type: "proto"},
 	}, r.Active())
 }
+
+func TestHeaderNamesIncludeWhenHeaders(t *testing.T) {
+	r := mustLoad(t, "rules:\n  - id: a\n    type: header\n    name: X-Need\n    count: 1\n    when: {header: [{name: cache-control, not-regex: 'no-cache'}]}\n  - id: b\n    type: status\n    expect: ['200']\n    when: {header: [{name: etag, absent: true}]}\n")
+	assert.Equal(t, []string{"Cache-Control", "Etag", "X-Need"}, r.HeaderNames())
+}

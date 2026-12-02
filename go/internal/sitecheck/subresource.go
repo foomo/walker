@@ -26,11 +26,18 @@ func (r *Rules) CollectSubresources(doc *goquery.Document, pageURL *url.URL) []v
 		for _, selector := range rule.Select {
 			doc.Find(selector).Each(func(_ int, s *goquery.Selection) {
 				var raw []string
-				if src, ok := s.Attr("src"); ok {
-					raw = append(raw, src)
-				}
-				if srcset, ok := s.Attr("srcset"); ok {
-					raw = append(raw, srcsetURLs(srcset)...)
+				switch rule.Attr {
+				case "", "srcset":
+					if src, ok := s.Attr("src"); ok && rule.Attr == "" {
+						raw = append(raw, src)
+					}
+					if srcset, ok := s.Attr("srcset"); ok {
+						raw = append(raw, srcsetURLs(srcset)...)
+					}
+				default:
+					if value, ok := s.Attr(rule.Attr); ok {
+						raw = append(raw, value)
+					}
 				}
 				for _, value := range raw {
 					if u := resolveSubresource(pageURL, value); u != "" {

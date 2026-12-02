@@ -237,7 +237,9 @@ Common keys: `id` (unique), `tags` (a list of free-form strings, eg the ids of t
 (`error` default, `warning`, `info`), `when`, `enabled-if` / `disabled-if`
 (a key in `decisions`). `when` filters by `hop` (`final`, `redirect`, `any`;
 default `final`), `scheme`, `status` (code or class), `host` (glob),
-`content-type` (prefix) and `kind` (`page` crawled or listed, `probe`).
+`content-type` (prefix) and `kind` (`page` crawled or listed, `probe`). Later
+additions (`url`, `not-url`, `header`, `own`, `value.max`, `value.optional`,
+`subresource.attr`) are in `2026-12-02-cache-policy-checks-design.md`.
 
 Decisions are plain booleans. A rule file where `enabled-if` names an unknown
 key is a lint error.

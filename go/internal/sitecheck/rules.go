@@ -66,17 +66,41 @@ type Request struct {
 }
 
 type When struct {
-	Hop         string `yaml:"hop"`
-	Scheme      string `yaml:"scheme"`
-	Status      string `yaml:"status"`
-	Host        string `yaml:"host"`
-	ContentType string `yaml:"content-type"`
-	Kind        string `yaml:"kind"`
+	Hop         string            `yaml:"hop"`
+	Scheme      string            `yaml:"scheme"`
+	Status      string            `yaml:"status"`
+	Host        string            `yaml:"host"`
+	ContentType string            `yaml:"content-type"`
+	Kind        string            `yaml:"kind"`
+	URL         string            `yaml:"url"`
+	NotURL      string            `yaml:"not-url"`
+	Header      []HeaderCondition `yaml:"header"`
+	Own         bool              `yaml:"own"`
+
+	urlRe, notURLRe *regexp.Regexp
+	ownHosts        []string
+}
+
+// HeaderCondition limits a rule to responses whose header has, or lacks, a
+// value: regex holds if any line matches, not-regex if no line does (also for
+// a missing header), absent if there is no line.
+type HeaderCondition struct {
+	Name     string `yaml:"name"`
+	Regex    string `yaml:"regex"`
+	NotRegex string `yaml:"not-regex"`
+	Absent   bool   `yaml:"absent"`
+
+	re, notRe *regexp.Regexp
 }
 
 type ValueMatch struct {
-	Regex string `yaml:"regex"`
-	Min   *int   `yaml:"min"`
+	Regex    string `yaml:"regex"`
+	Min      *int   `yaml:"min"`
+	Max      *int   `yaml:"max"`
+	Optional bool   `yaml:"optional"`
+	// Join matches the lines of a list header sent on several lines as one,
+	// joined with ", "
+	Join bool `yaml:"join"`
 
 	re *regexp.Regexp
 }
@@ -234,11 +258,18 @@ func (r *Rules) lint() LintErrors {
 				break
 			}
 		}
+		rule.When.ownHosts = r.OwnHosts
+		if rule.When.Own && len(r.OwnHosts) == 0 {
+			add("when", "own needs ownhosts")
+		}
 		lintWhen(rule, add)
 		for _, key := range []string{rule.EnabledIf, rule.DisabledIf} {
 			if _, ok := r.Decisions[key]; key != "" && !ok {
 				add("enabled-if", "unknown decision %q", key)
 			}
+		}
+		if rule.Attr != "" && rule.Type != "subresource" && rule.Type != "cross-page" {
+			add("attr", "attr is only for subresource and cross-page rules")
 		}
 		lintType(rule, add)
 	}
@@ -246,6 +277,20 @@ func (r *Rules) lint() LintErrors {
 }
 
 func lintWhen(rule *Rule, add func(string, string, ...any)) {
+	var err error
+	for i := range rule.When.Header {
+		lintHeaderCondition(&rule.When.Header[i], add)
+	}
+	if rule.When.URL != "" {
+		if rule.When.urlRe, err = regexp.Compile(rule.When.URL); err != nil {
+			add("when", "url regex: %v", err)
+		}
+	}
+	if rule.When.NotURL != "" {
+		if rule.When.notURLRe, err = regexp.Compile(rule.When.NotURL); err != nil {
+			add("when", "not-url regex: %v", err)
+		}
+	}
 	switch rule.When.Hop {
 	case "", "final", "redirect", "any":
 	default:
@@ -260,6 +305,35 @@ func lintWhen(rule *Rule, add func(string, string, ...any)) {
 	case "", "page", "probe":
 	default:
 		add("when", "unknown kind %q", rule.When.Kind)
+	}
+}
+
+func lintHeaderCondition(c *HeaderCondition, add func(string, string, ...any)) {
+	if c.Name == "" {
+		add("when", "header condition: name is required")
+	}
+	tests := 0
+	for _, set := range []bool{c.Regex != "", c.NotRegex != "", c.Absent} {
+		if set {
+			tests++
+		}
+	}
+	switch {
+	case tests == 0:
+		add("when", "header condition needs one of regex, not-regex, absent")
+	case tests > 1:
+		add("when", "header condition takes only one of regex, not-regex, absent")
+	}
+	var err error
+	if c.Regex != "" {
+		if c.re, err = regexp.Compile(c.Regex); err != nil {
+			add("when", "header condition regex: %v", err)
+		}
+	}
+	if c.NotRegex != "" {
+		if c.notRe, err = regexp.Compile(c.NotRegex); err != nil {
+			add("when", "header condition not-regex: %v", err)
+		}
 	}
 }
 
@@ -278,6 +352,20 @@ func lintType(rule *Rule, add func(string, string, ...any)) {
 				add("value", "regex: %v", err)
 			}
 			rule.Value.re = re
+			if rule.Value.Min != nil && rule.Value.Max != nil && *rule.Value.Min > *rule.Value.Max {
+				add("value", "min is above max")
+			}
+			if err == nil && rule.Value.Regex != "" && re.NumSubexp() < 1 {
+				if rule.Value.Min != nil {
+					add("value", "min needs a capture group in the regex")
+				}
+				if rule.Value.Max != nil {
+					add("value", "max needs a capture group in the regex")
+				}
+			}
+		}
+		if rule.Value != nil && rule.Value.Regex == "" && rule.Value.Max != nil {
+			add("value", "max needs a regex")
 		}
 	case "proto", "status":
 		if len(rule.Expect) == 0 {

@@ -54,11 +54,15 @@ func (r *Rules) HostsOf(ev *vo.ResponseEvidence, doc *goquery.Document, pageURL 
 // OwnsHost reports whether host, with or without a port, matches one of the
 // ownhosts globs. Only those are probed when they are found on a page.
 func (r *Rules) OwnsHost(host string) bool {
+	return ownsHost(r.OwnHosts, host)
+}
+
+func ownsHost(patterns []string, host string) bool {
 	name := strings.ToLower(host)
 	if h, _, err := net.SplitHostPort(host); err == nil {
 		name = strings.ToLower(h)
 	}
-	for _, pattern := range r.OwnHosts {
+	for _, pattern := range patterns {
 		if ok, _ := path.Match(strings.ToLower(pattern), name); ok {
 			return true
 		}

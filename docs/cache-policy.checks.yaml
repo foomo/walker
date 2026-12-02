@@ -1,0 +1,178 @@
+# Cache policy as site checks. A site adapts the ownhosts, the two version
+# patterns and the TTLs; everything else is the same for every site.
+#
+# A versioned URL carries a content hash in the filename or a version token in
+# the query:  \.[0-9a-f]{8,}\.[a-z0-9]+(\?|$)|[?&]v=
+ownhosts: ["example.com", "*.example.com"]
+
+rules:
+  # AC-04.1, AC-04.4: versioned assets are cached for a year
+  - id: hashed-links
+    tags: [AC-04.1]
+    type: subresource
+    select: ["link[rel~=stylesheet]", "link[rel~=icon]", "link[rel~=preload]", "link[rel~=modulepreload]"]
+    attr: href
+    check: header
+    name: Cache-Control
+    value: {regex: '^public, max-age=31536000$', join: true}
+    when: {own: true, url: '\.[0-9a-f]{8,}\.[a-z0-9]+(\?|$)|[?&]v='}
+  - id: hashed-assets
+    tags: [AC-04.1, AC-04.4]
+    type: subresource
+    select: ["script[src]", "img[src]", "source[srcset]"]
+    check: header
+    name: Cache-Control
+    value: {regex: '^public, max-age=31536000$', join: true}
+    when: {own: true, url: '\.[0-9a-f]{8,}\.[a-z0-9]+(\?|$)|[?&]v='}
+
+  # AC-04.2: no immutable anywhere, and a TTL above a week only on versioned URLs
+  - id: no-immutable-page
+    tags: [AC-04.2]
+    type: header
+    name: Cache-Control
+    absent-text: immutable
+    when: {hop: any, own: true}
+  - id: no-immutable-links
+    tags: [AC-04.2]
+    type: subresource
+    select: ["link[rel~=stylesheet]", "link[rel~=icon]", "link[rel~=preload]", "link[rel~=modulepreload]"]
+    attr: href
+    check: header
+    name: Cache-Control
+    absent-text: immutable
+    when: {own: true}
+  - id: no-immutable-assets
+    tags: [AC-04.2]
+    type: subresource
+    select: ["script[src]", "img[src]", "source[srcset]"]
+    check: header
+    name: Cache-Control
+    absent-text: immutable
+    when: {own: true}
+  - id: long-ttl-page
+    tags: [AC-04.2]
+    type: header
+    name: Cache-Control
+    value: {regex: '(?:^|[ ,])max-age=(\d+)', max: 604800, optional: true, join: true}
+    when: {hop: any, own: true, not-url: '\.[0-9a-f]{8,}\.[a-z0-9]+(\?|$)|[?&]v='}
+  - id: long-ttl-links
+    tags: [AC-04.2]
+    type: subresource
+    select: ["link[rel~=stylesheet]", "link[rel~=icon]", "link[rel~=preload]", "link[rel~=modulepreload]"]
+    attr: href
+    check: header
+    name: Cache-Control
+    value: {regex: '(?:^|[ ,])max-age=(\d+)', max: 604800, optional: true, join: true}
+    when: {own: true, not-url: '\.[0-9a-f]{8,}\.[a-z0-9]+(\?|$)|[?&]v='}
+  - id: long-ttl-assets
+    tags: [AC-04.2]
+    type: subresource
+    select: ["script[src]", "img[src]", "source[srcset]"]
+    check: header
+    name: Cache-Control
+    value: {regex: '(?:^|[ ,])max-age=(\d+)', max: 604800, optional: true, join: true}
+    when: {own: true, not-url: '\.[0-9a-f]{8,}\.[a-z0-9]+(\?|$)|[?&]v='}
+
+  # AC-04.6: a negotiated image format says so in Vary, and is not served to a client that did not ask
+  - id: negotiated-avif-vary
+    tags: [AC-04.6]
+    type: subresource
+    select: ["img[src]"]
+    request:
+      headers:
+        Accept: "image/avif,*/*;q=0.8"
+    check: header
+    name: Vary
+    value: {regex: '(?i)(^|,\s*)(accept|\*)\s*(,|$)', join: true}
+    when: {own: true, content-type: image/avif}
+  - id: no-avif-for-jpeg-clients
+    tags: [AC-04.6]
+    type: subresource
+    select: ["img[src]"]
+    request:
+      headers:
+        Accept: "image/jpeg"
+    check: header
+    name: Content-Type
+    absent-text: image/avif
+    when: {own: true}
+  - id: no-webp-for-jpeg-clients
+    tags: [AC-04.6]
+    type: subresource
+    select: ["img[src]"]
+    request:
+      headers:
+        Accept: "image/jpeg"
+    check: header
+    name: Content-Type
+    absent-text: image/webp
+    when: {own: true}
+
+  # AC-04.7: HTML revalidates within five minutes and has a validator
+  - id: html-max-age
+    tags: [AC-04.7]
+    type: header
+    name: Cache-Control
+    value: {regex: '(?:^|[ ,])max-age=(\d+)', max: 300, join: true}
+    when: {content-type: text/html, header: [{name: Cache-Control, not-regex: 'no-cache'}]}
+  - id: html-must-revalidate
+    tags: [AC-04.7]
+    type: header
+    name: Cache-Control
+    contains: must-revalidate
+    when: {content-type: text/html, header: [{name: Cache-Control, not-regex: 'no-cache'}]}
+  - id: html-validator
+    tags: [AC-04.7]
+    type: header
+    name: Last-Modified
+    value: {regex: '.'}
+    when: {content-type: text/html, header: [{name: ETag, absent: true}]}
+
+  # AC-04.8: robots.txt and sitemaps are re-fetched within the hour (list them in probes)
+  - id: sitemap-max-age
+    tags: [AC-04.8]
+    type: header
+    name: Cache-Control
+    value: {regex: '(?:^|[ ,])max-age=(\d+)', max: 3600, join: true}
+    when: {url: '/(robots\.txt|sitemap[^/]*\.xml)(\?|$)'}
+
+  # AC-04.9: errors and permanent redirects (301, 308) have an explicit short max-age
+  - id: error-404-max-age
+    tags: [AC-04.9]
+    type: header
+    name: Cache-Control
+    value: {regex: '(?:^|[ ,])max-age=(\d+)', max: 300, join: true}
+    when: {hop: any, status: "404"}
+  - id: error-410-max-age
+    tags: [AC-04.9]
+    type: header
+    name: Cache-Control
+    value: {regex: '(?:^|[ ,])max-age=(\d+)', max: 300, join: true}
+    when: {hop: any, status: "410"}
+  - id: redirect-301-max-age
+    tags: [AC-04.9]
+    type: header
+    name: Cache-Control
+    value: {regex: '(?:^|[ ,])max-age=(\d+)', max: 3600, join: true}
+    when: {hop: redirect, status: "301"}
+
+  - id: redirect-308-max-age
+    tags: [AC-04.9]
+    type: header
+    name: Cache-Control
+    value: {regex: '(?:^|[ ,])max-age=(\d+)', max: 3600, join: true}
+    when: {hop: redirect, status: "308"}
+
+  # AC-04.10: JSON that renders page content is not stored, or for a minute at most, with a validator (list the endpoints in probes)
+  - id: api-max-age
+    tags: [AC-04.10]
+    type: header
+    name: Cache-Control
+    value: {regex: '(?:^|[ ,])max-age=(\d+)', max: 60, join: true}
+    when: {content-type: application/json, header: [{name: Cache-Control, not-regex: 'no-store'}]}
+  - id: api-validator
+    tags: [AC-04.10]
+    type: header
+    name: Last-Modified
+    value: {regex: '.'}
+    when: {content-type: application/json, header: [{name: Cache-Control, not-regex: 'no-store'}, {name: ETag, absent: true}]}
