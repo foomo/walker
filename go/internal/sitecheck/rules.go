@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -22,7 +23,7 @@ type Rules struct {
 
 type Rule struct {
 	ID         string      `yaml:"id"`
-	Ref        string      `yaml:"ref"`
+	Tags       StringList  `yaml:"tags"`
 	Type       string      `yaml:"type"`
 	Severity   string      `yaml:"severity"`
 	Scope      string      `yaml:"scope"`
@@ -151,6 +152,9 @@ func yamlLintErrors(err error) LintErrors {
 			le.Line, _ = strconv.Atoi(match[1])
 			le.Message = match[2]
 		}
+		if strings.HasPrefix(le.Message, "field ref not found") {
+			le.Message = "ref is not a key any more, use tags: [..]"
+		}
 		out = append(out, le)
 	}
 	return out
@@ -209,6 +213,12 @@ func (r *Rules) lint() LintErrors {
 		case "", "response", "host":
 		default:
 			add("scope", "unknown scope %q", rule.Scope)
+		}
+		for _, tag := range rule.Tags {
+			if strings.TrimSpace(tag) == "" {
+				add("tags", "tags must not be empty")
+				break
+			}
 		}
 		lintWhen(rule, add)
 		for _, key := range []string{rule.EnabledIf, rule.DisabledIf} {
@@ -270,6 +280,15 @@ func lintType(rule *Rule, add func(string, string, ...any)) {
 	case "tls":
 		if len(rule.Accept) == 0 && len(rule.Refuse) == 0 {
 			add("", "needs accept or refuse")
+		}
+		for _, name := range append(slices.Clone(rule.Accept), rule.Refuse...) {
+			if _, ok := tlsVersions[name]; !ok {
+				add("", "unknown TLS version %q, want 1.0, 1.1, 1.2 or 1.3", name)
+			}
+		}
+	case "certificate":
+		if !rule.Verify && len(rule.Names) == 0 && rule.MinDays <= 0 {
+			add("", "certificate rule needs one of verify, names, min-days")
 		}
 	}
 }

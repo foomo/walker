@@ -1,16 +1,23 @@
 package ci
 
 import (
+	"bytes"
+	"context"
 	"crypto/tls"
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/PuerkitoBio/goquery"
 	"github.com/foomo/walker/go/internal/semanticshape"
+	"github.com/foomo/walker/go/internal/sitecheck"
+	"github.com/foomo/walker/go/internal/vo"
 )
 
 const (
@@ -29,11 +36,37 @@ type ValidateOptions struct {
 	// Insecure turns TLS verification off
 	Insecure    bool
 	Concurrency int
+	// Checks are the site checks that run on every response and every page, nil
+	// for none. Their probes are fetched after the targets.
+	Checks *sitecheck.Rules
+	// Client replaces the http client, Timeout and Insecure do not apply then
+	Client *http.Client
+	// Context cancels the requests, nil is context.Background
+	Context context.Context
 }
 
 // ValidatePages validates every target, an http(s) url or a file, against
-// root. The results have the order of the targets.
+// root, which may be nil if only the checks run. The results have the order of
+// the targets, the probes of the checks come last.
 func ValidatePages(root *semanticshape.Root, targets []string, opts ValidateOptions) []PageResult {
+	var probes []string
+	if opts.Checks != nil {
+		for _, probe := range opts.Checks.Probes {
+			if !slices.Contains(targets, probe) && !slices.Contains(probes, probe) {
+				probes = append(probes, probe)
+			}
+		}
+	}
+	return fetchAll(root, targets, probes, opts)
+}
+
+// Probes fetches urls for the response checks only: any status will do, the
+// body is not read. Checks may be nil.
+func Probes(urls []string, opts ValidateOptions) []PageResult {
+	return fetchAll(nil, nil, urls, opts)
+}
+
+func fetchAll(root *semanticshape.Root, targets, probes []string, opts ValidateOptions) []PageResult {
 	if opts.Agent == "" {
 		opts.Agent = "foomo-walker"
 	}
@@ -43,19 +76,27 @@ func ValidatePages(root *semanticshape.Root, targets []string, opts ValidateOpti
 	if opts.Concurrency <= 0 {
 		opts.Concurrency = 4
 	}
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: opts.Insecure}
-	client := &http.Client{Timeout: opts.Timeout, Transport: transport}
+	client := opts.Client
+	if client == nil {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: opts.Insecure}
+		client = &http.Client{Timeout: opts.Timeout, Transport: transport}
+	}
 
-	results := make([]PageResult, len(targets))
+	all := append(slices.Clone(targets), probes...)
+	results := make([]PageResult, len(all))
 	sem := make(chan struct{}, opts.Concurrency)
 	var wg sync.WaitGroup
-	for i, target := range targets {
+	for i, target := range all {
 		sem <- struct{}{}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
+			if i >= len(targets) {
+				results[i] = probeURL(client, target, opts)
+				return
+			}
 			results[i] = validatePage(root, client, target, opts)
 		}()
 	}
@@ -68,6 +109,9 @@ type loaded struct {
 	status int
 	// group is the value of the group header, empty for files
 	group string
+	// evidence and finalURL are set for urls, once the server answered
+	evidence *vo.ResponseEvidence
+	finalURL *url.URL
 }
 
 func validatePage(root *semanticshape.Root, client *http.Client, target string, opts ValidateOptions) PageResult {
@@ -82,9 +126,24 @@ func validatePage(root *semanticshape.Root, client *http.Client, target string, 
 		page.body, err = os.ReadFile(target)
 	}
 	res.Status = page.status
+	if page.evidence != nil {
+		outcome := opts.Checks.CheckResponse(*page.evidence, sitecheck.KindPage)
+		res.Checks, res.Ran = outcome.Findings, outcome.Ran
+		res.Hosts = opts.Checks.HostsOf(page.evidence, nil, nil)
+	}
 	if err != nil {
 		res.State, res.Reason = StateError, err.Error()
 		return res
+	}
+	if opts.Checks != nil && page.finalURL != nil {
+		if doc, errDoc := goquery.NewDocumentFromReader(bytes.NewReader(page.body)); errDoc == nil {
+			pageURL := *page.finalURL
+			pageURL.User = nil
+			outcome := opts.Checks.CheckDocument(doc, &pageURL)
+			res.Checks = append(res.Checks, outcome.Findings...)
+			res.Ran = mergeRan(res.Ran, outcome.Ran)
+			res.Hosts = opts.Checks.HostsOf(page.evidence, doc, &pageURL)
+		}
 	}
 	group := opts.Group
 	if group == "" {
@@ -94,6 +153,10 @@ func validatePage(root *semanticshape.Root, client *http.Client, target string, 
 		group = defaultGroup
 	}
 	res.Group = group
+	if root == nil {
+		res.State = StateChecked
+		return res
+	}
 	report, err := root.Validate(group, page.body)
 	if err != nil {
 		res.State, res.Reason = StateError, err.Error()
@@ -103,21 +166,55 @@ func validatePage(root *semanticshape.Root, client *http.Client, target string, 
 	return res
 }
 
-func fetch(client *http.Client, target string, opts ValidateOptions) (loaded, error) {
-	req, err := http.NewRequest(http.MethodGet, target, nil)
+// probeURL fetches a url for the response checks only: any status will do and
+// the body is not read.
+func probeURL(client *http.Client, target string, opts ValidateOptions) PageResult {
+	res := PageResult{URL: target, Probe: true}
+	resp, err := get(client, target, opts)
 	if err != nil {
-		return loaded{}, err
+		res.State, res.Reason = StateError, err.Error()
+		return res
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxBodyBytes))
+	res.Status = resp.StatusCode
+	res.State = StateChecked
+	if opts.Checks != nil {
+		evidence := sitecheck.BuildEvidence(resp, opts.Checks.HeaderNames())
+		outcome := opts.Checks.CheckResponse(*evidence, sitecheck.KindProbe)
+		res.Checks, res.Ran = outcome.Findings, outcome.Ran
+		res.Hosts = opts.Checks.HostsOf(evidence, nil, nil)
+	}
+	return res
+}
+
+func get(client *http.Client, target string, opts ValidateOptions) (*http.Response, error) {
+	ctx := opts.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, err
 	}
 	req.Header.Set("User-Agent", opts.Agent)
 	for k, v := range opts.Headers {
 		req.Header[http.CanonicalHeaderKey(k)] = v
 	}
-	resp, err := client.Do(req)
+	return client.Do(req)
+}
+
+func fetch(client *http.Client, target string, opts ValidateOptions) (loaded, error) {
+	resp, err := get(client, target, opts)
 	if err != nil {
 		return loaded{}, err
 	}
 	defer resp.Body.Close()
 	page := loaded{status: resp.StatusCode}
+	if opts.Checks != nil {
+		page.evidence = sitecheck.BuildEvidence(resp, opts.Checks.HeaderNames())
+		page.finalURL = resp.Request.URL
+	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return page, fmt.Errorf("the page returned %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
@@ -138,4 +235,14 @@ func fetch(client *http.Client, target string, opts ValidateOptions) (loaded, er
 		return page, fmt.Errorf("the page is larger than %d MiB", maxBodyBytes>>20)
 	}
 	return page, nil
+}
+
+// mergeRan appends the ids of more that are not in ran yet
+func mergeRan(ran, more []string) []string {
+	for _, id := range more {
+		if !slices.Contains(ran, id) {
+			ran = append(ran, id)
+		}
+	}
+	return ran
 }

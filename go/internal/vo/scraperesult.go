@@ -42,4 +42,10 @@ type ScrapeResult struct {
 	// package sitecheck
 	Evidence *ResponseEvidence
 	Checks   []CheckFinding
+	// RulesRun are the ids of the checks that had something to check on this
+	// response, so a rule that found nothing can be told from one that did not apply
+	RulesRun []string
+	// Hosts are the https hosts the response and its subresources touch, set
+	// when the checks have host rules
+	Hosts []string
 }

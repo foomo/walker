@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/foomo/walker/go/internal/vo"
 )
 
 type annotation struct {
@@ -46,7 +48,7 @@ func FormatGitHub(w io.Writer, run Run) error {
 			a.pages++
 		case StateValidated:
 			if r.Report == nil {
-				continue
+				break
 			}
 			for _, f := range r.Report.Findings {
 				level := annotationLevel(string(f.Severity))
@@ -62,6 +64,36 @@ func FormatGitHub(w io.Writer, run Run) error {
 					a.pages++
 					a.lastPage = r.URL
 				}
+			}
+		}
+		for _, f := range r.Checks {
+			level := checkAnnotationLevel(f.Level)
+			key := annotationKey{level: level, rule: ruleLabel(f), message: f.Message}
+			a, ok := byKey[key]
+			if !ok {
+				a = &annotation{level: level, title: key.rule, message: f.Message, first: f.URL}
+				byKey[key] = a
+				annotations = append(annotations, a)
+			}
+			if a.lastPage != r.URL {
+				a.pages++
+				a.lastPage = r.URL
+			}
+		}
+	}
+	for _, h := range run.Hosts {
+		for _, f := range h.Checks {
+			level := checkAnnotationLevel(f.Level)
+			key := annotationKey{level: level, rule: ruleLabel(f), message: f.Message}
+			a, ok := byKey[key]
+			if !ok {
+				a = &annotation{level: level, title: key.rule, message: f.Message, first: f.URL}
+				byKey[key] = a
+				annotations = append(annotations, a)
+			}
+			if a.lastPage != h.Host {
+				a.pages++
+				a.lastPage = h.Host
 			}
 		}
 	}
@@ -95,6 +127,16 @@ func (a *annotation) command() string {
 		head += " " + strings.Join(props, ",")
 	}
 	return head + "::" + escapeData(message)
+}
+
+func checkAnnotationLevel(level vo.ValidationLevel) string {
+	switch level {
+	case vo.ValidationLevelError:
+		return "error"
+	case vo.ValidationLevelWarning:
+		return "warning"
+	}
+	return "notice"
 }
 
 func annotationLevel(severity string) string {

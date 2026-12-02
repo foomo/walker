@@ -37,17 +37,21 @@ func run(args []string, stdout, stderr io.Writer) int {
 }
 
 func (c *cli) usage() {
-	fmt.Fprint(c.stderr, `foomo walker validator - check pages against semantic shapes
+	fmt.Fprint(c.stderr, `foomo walker validator - check pages against semantic shapes and site checks
 
 usage:
   validator validate [flags] <url|file>...
   validator crawl [flags] <config.yaml>
   validator <shape-root> <group> <url|file>
 
+validate and crawl take --spec <dir> (shapes/ is the shape root, checks.yaml the
+site checks, both optional), or --shape-root <dir> and --checks <file> one by one
+--tag <t> / --skip-tag <t> run only, or leave out, the site checks with that tag
+
 run a subcommand with -help for its flags
 
-exit codes: 0 ok, 1 usage or shape errors, 2 a page could not be loaded or the
-crawl could not run, 3 the failure policy is broken
+exit codes: 0 ok, 1 usage, shape or check file errors, 2 a page could not be
+loaded or the crawl could not run, 3 the failure policy is broken
 `)
 }
 

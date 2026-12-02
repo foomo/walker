@@ -41,3 +41,37 @@ func TestNeedsHTTP2(t *testing.T) {
 	assert.False(t, mustLoad(t, "rules:\n  - id: a\n    type: status\n    expect: 200\n").NeedsHTTP2())
 	assert.False(t, mustLoad(t, "decisions: {h2: false}\n"+proto+"    enabled-if: h2\n").NeedsHTTP2())
 }
+
+func TestActive(t *testing.T) {
+	r := mustLoad(t, `
+decisions: {preload: false}
+rules:
+  - id: hsts
+    tags: [AC-01.1]
+    type: header
+    name: X
+    count: 1
+  - id: off
+    type: header
+    name: X
+    count: 1
+    enabled-if: preload
+  - id: mixed
+    type: subresource-scheme
+    forbid: http
+  - id: tls
+    tags: [AC-03.1]
+    type: tls
+    accept: ["1.2"]
+  - id: h2-host
+    type: proto
+    scope: host
+    expect: h2
+`)
+	assert.Equal(t, []RuleInfo{
+		{ID: "hsts", Tags: []string{"AC-01.1"}, Type: "header"},
+		{ID: "mixed", Type: "subresource-scheme"},
+		{ID: "tls", Tags: []string{"AC-03.1"}, Type: "tls"},
+		{ID: "h2-host", Type: "proto"},
+	}, r.Active())
+}

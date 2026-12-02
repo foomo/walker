@@ -55,4 +55,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-        run: gh release create "$GITHUB_REF_NAME" --generate-notes dist/*
+        run: |
+          # a tag with a pre-release suffix (go/v0.1.0-alpha.1) must not become the latest release
+          flags=""
+          case "${GITHUB_REF_NAME#go/}" in *-*) flags="--prerelease" ;; esac
+          gh release create "$GITHUB_REF_NAME" $flags --generate-notes dist/*

@@ -17,6 +17,11 @@ type junitSuite struct {
 	Cases    []junitCase `xml:"testcase"`
 }
 
+type junitSuites struct {
+	XMLName xml.Name `xml:"testsuites"`
+	Suites  []junitSuite
+}
+
 type junitCase struct {
 	Classname string        `xml:"classname,attr"`
 	Name      string        `xml:"name,attr"`
@@ -51,9 +56,9 @@ func FormatJUnit(w io.Writer, run Run) error {
 			c.Skipped = &junitSkipped{Message: r.Reason}
 		case StateError:
 			c.Error = &junitProblem{Message: r.Reason, Type: "load"}
-		case StateValidated:
+		case StateValidated, StateChecked:
 			if reasons := run.Policy.Breaks(r); len(reasons) > 0 {
-				c.Failure = &junitProblem{Message: strings.Join(reasons, ", "), Type: "shape", Text: junitFindings(r)}
+				c.Failure = &junitProblem{Message: strings.Join(reasons, ", "), Type: junitType(r), Text: junitFindings(r)}
 			}
 		}
 		suite.Cases = append(suite.Cases, c)
@@ -65,7 +70,11 @@ func FormatJUnit(w io.Writer, run Run) error {
 	}
 	out := &errWriter{w: w}
 	out.printf("%s", xml.Header)
-	body, err := xml.MarshalIndent(suite, "", "  ")
+	var doc any = suite
+	if len(run.Rules) > 0 {
+		doc = junitSuites{Suites: []junitSuite{suite, junitChecks(run)}}
+	}
+	body, err := xml.MarshalIndent(doc, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -73,13 +82,77 @@ func FormatJUnit(w io.Writer, run Run) error {
 	return out.err
 }
 
-func junitFindings(r PageResult) string {
+func junitType(r PageResult) string {
 	if r.Report == nil {
-		return ""
+		return "check"
 	}
-	lines := make([]string, 0, len(r.Report.Findings))
-	for _, f := range r.Report.Findings {
-		lines = append(lines, fmt.Sprintf("%s %s %s: %s (%s)", f.Severity, f.Rule, f.Path, f.Message, f.Source))
+	return "shape"
+}
+
+// maxJUnitURLs is how many failing urls a rule's test case lists
+const maxJUnitURLs = 10
+
+// junitChecks has a test case per rule, named like the criterion it checks, so
+// the report reads like the ticket
+func junitChecks(run Run) junitSuite {
+	suite := junitSuite{Name: "walker-checks"}
+	for _, rule := range run.Rules {
+		c := junitCase{Classname: "walker-checks", Name: label(rule.ID, rule.Tags)}
+		var lines []string
+		pages, hosts := map[string]bool{}, map[string]bool{}
+		for _, r := range run.Results {
+			for _, f := range r.Checks {
+				if f.Rule == rule.ID && run.Policy.counts(f.Level) {
+					lines = append(lines, f.URL+": "+f.Message)
+					pages[r.URL] = true
+				}
+			}
+		}
+		for _, h := range run.Hosts {
+			for _, f := range h.Checks {
+				if f.Rule == rule.ID && run.Policy.counts(f.Level) {
+					lines = append(lines, f.URL+": "+f.Message)
+					hosts[h.Host] = true
+				}
+			}
+		}
+		if len(lines) > 0 {
+			shown := lines
+			if len(shown) > maxJUnitURLs {
+				shown = append(shown[:maxJUnitURLs:maxJUnitURLs], fmt.Sprintf("... and %d more", len(lines)-maxJUnitURLs))
+			}
+			c.Failure = &junitProblem{
+				Message: junitCount(len(lines), len(pages), len(hosts)),
+				Type:    "check",
+				Text:    strings.Join(shown, "\n"),
+			}
+			suite.Failures++
+		}
+		suite.Tests++
+		suite.Cases = append(suite.Cases, c)
+	}
+	return suite
+}
+
+func junitCount(findings, pages, hosts int) string {
+	switch {
+	case hosts == 0:
+		return fmt.Sprintf("%d findings on %d pages", findings, pages)
+	case pages == 0:
+		return fmt.Sprintf("%d findings on %d hosts", findings, hosts)
+	}
+	return fmt.Sprintf("%d findings on %d pages and %d hosts", findings, pages, hosts)
+}
+
+func junitFindings(r PageResult) string {
+	var lines []string
+	if r.Report != nil {
+		for _, f := range r.Report.Findings {
+			lines = append(lines, fmt.Sprintf("%s %s %s: %s (%s)", f.Severity, f.Rule, f.Path, f.Message, f.Source))
+		}
+	}
+	for _, f := range r.Checks {
+		lines = append(lines, fmt.Sprintf("%s %s: %s (%s)", f.Level, ruleLabel(f), f.Message, f.URL))
 	}
 	return strings.Join(lines, "\n")
 }

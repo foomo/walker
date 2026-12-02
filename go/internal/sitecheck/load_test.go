@@ -23,7 +23,7 @@ decisions:
   http3: true
 rules:
   - id: hsts-present
-    ref: AC-01.1
+    tags: [AC-01.1]
     type: header
     name: Strict-Transport-Security
     count: 1
@@ -40,10 +40,20 @@ rules:
 	assert.Equal(t, map[string]bool{"preload": false, "http3": true}, r.Decisions)
 	require.Len(t, r.List, 2)
 	assert.Equal(t, "hsts-present", r.List[0].ID)
-	assert.Equal(t, "AC-01.1", r.List[0].Ref)
+	assert.Equal(t, []string{"AC-01.1"}, []string(r.List[0].Tags))
 	assert.Equal(t, 1, *r.List[0].Count)
 	assert.Equal(t, 31536000, *r.List[0].Value.Min)
 	assert.Equal(t, "warning", r.List[1].Severity)
+}
+
+func TestLoad_Tags(t *testing.T) {
+	r, err := Load([]byte("rules:\n  - id: hsts\n    tags: [AC-01.1, AC-01.2, security]\n    type: status\n    expect: 200\n"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"AC-01.1", "AC-01.2", "security"}, []string(r.List[0].Tags))
+
+	r, err = Load([]byte("rules:\n  - id: a\n    tags: security\n    type: status\n    expect: 200\n"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"security"}, []string(r.List[0].Tags), "one tag may be written without brackets")
 }
 
 func TestLoad_Lint(t *testing.T) {
@@ -55,6 +65,9 @@ func TestLoad_Lint(t *testing.T) {
 		msg  string
 	}{
 		{"unknown top level key", "foo: 1\n", 1, "foo"},
+		{"ref is gone, tags took its place", header + "    ref: AC-01.1\n", 6, "ref is not a key any more, use tags"},
+		{"empty tag", header + "    tags: [a, '']\n", 6, "tags must not be empty"},
+		{"blank tag", header + "    tags: ['  ']\n", 6, "tags must not be empty"},
 		{"unknown rule key", header + "    bogus: 1\n", 6, "bogus"},
 		{"unknown type", "rules:\n  - id: a\n    type: nope\n", 3, `unknown type "nope"`},
 		{"missing id", "rules:\n  - type: header\n    name: X\n    count: 1\n", 2, "id is required"},
@@ -66,6 +79,8 @@ func TestLoad_Lint(t *testing.T) {
 		{"header without name", "rules:\n  - id: a\n    type: header\n    count: 1\n", 2, "name is required"},
 		{"proto without expect", "rules:\n  - id: a\n    type: proto\n", 2, "expect is required"},
 		{"bad scope", header + "    scope: galaxy\n", 6, `unknown scope "galaxy"`},
+		{"tls version that does not exist", "rules:\n  - id: a\n    type: tls\n    accept: [\"1.4\"]\n", 2, `unknown TLS version "1.4"`},
+		{"certificate that checks nothing", "rules:\n  - id: a\n    type: certificate\n", 2, "needs one of verify, names, min-days"},
 		{"bad when hop", header + "    when: {hop: sideways}\n", 6, `unknown hop "sideways"`},
 	}
 	for _, tt := range tests {

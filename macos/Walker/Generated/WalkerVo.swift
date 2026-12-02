@@ -39,14 +39,14 @@ extension WalkerVO {
     // github.com/foomo/walker/go/internal/vo.CheckFinding
     public struct CheckFinding: Codable, Sendable, Equatable {
         public var rule: String
-        public var ref: String
+        public var tags: [String]?
         public var level: WalkerVO.ValidationLevel
         public var url: String
         public var message: String
 
-        public init(rule: String, ref: String, level: WalkerVO.ValidationLevel, url: String, message: String) {
+        public init(rule: String, tags: [String]? = nil, level: WalkerVO.ValidationLevel, url: String, message: String) {
             self.rule = rule
-            self.ref = ref
+            self.tags = tags
             self.level = level
             self.url = url
             self.message = message
@@ -54,7 +54,7 @@ extension WalkerVO {
 
         enum CodingKeys: String, CodingKey {
             case rule = "Rule"
-            case ref = "Ref"
+            case tags = "Tags"
             case level = "Level"
             case url = "URL"
             case message = "Message"
@@ -530,8 +530,10 @@ extension WalkerVO {
         public var group: String
         public var evidence: WalkerVO.ResponseEvidence?
         public var checks: [WalkerVO.CheckFinding]?
+        public var rulesRun: [String]?
+        public var hosts: [String]?
 
-        public init(targetURL: String, redirects: [WalkerVO.Redirect]? = nil, error: String, code: Int, validationReport: SemanticShapeVO.Report? = nil, validationError: String, status: String, contentType: String, length: Int, links: WalkerVO.LinkList? = nil, normalizedLinks: WalkerVO.LinkList? = nil, duration: GoTime.Duration, ttfb: GoTime.Duration, time: Date, structure: WalkerVO.Structure, validations: [WalkerVO.ResultValidation]? = nil, data: GotsRPCJSONValue, group: String, evidence: WalkerVO.ResponseEvidence? = nil, checks: [WalkerVO.CheckFinding]? = nil) {
+        public init(targetURL: String, redirects: [WalkerVO.Redirect]? = nil, error: String, code: Int, validationReport: SemanticShapeVO.Report? = nil, validationError: String, status: String, contentType: String, length: Int, links: WalkerVO.LinkList? = nil, normalizedLinks: WalkerVO.LinkList? = nil, duration: GoTime.Duration, ttfb: GoTime.Duration, time: Date, structure: WalkerVO.Structure, validations: [WalkerVO.ResultValidation]? = nil, data: GotsRPCJSONValue, group: String, evidence: WalkerVO.ResponseEvidence? = nil, checks: [WalkerVO.CheckFinding]? = nil, rulesRun: [String]? = nil, hosts: [String]? = nil) {
             self.targetURL = targetURL
             self.redirects = redirects
             self.error = error
@@ -552,6 +554,8 @@ extension WalkerVO {
             self.group = group
             self.evidence = evidence
             self.checks = checks
+            self.rulesRun = rulesRun
+            self.hosts = hosts
         }
 
         enum CodingKeys: String, CodingKey {
@@ -575,6 +579,8 @@ extension WalkerVO {
             case group = "Group"
             case evidence = "Evidence"
             case checks = "Checks"
+            case rulesRun = "RulesRun"
+            case hosts = "Hosts"
         }
     }
 

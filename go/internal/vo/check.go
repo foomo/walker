@@ -22,8 +22,9 @@ type ResponseEvidence struct {
 
 // CheckFinding is a rule that a page, a hop or a host broke.
 type CheckFinding struct {
-	Rule    string
-	Ref     string
+	Rule string
+	// Tags are the free-form tags of the rule
+	Tags    []string
 	Level   ValidationLevel
 	URL     string
 	Message string

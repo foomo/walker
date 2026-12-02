@@ -44,7 +44,7 @@ func TestSubresourceScheme(t *testing.T) {
 	r := mustLoad(t, `
 rules:
   - id: no-mixed-content
-    ref: AC-03.5
+    tags: [AC-03.5]
     type: subresource-scheme
     forbid: http
     ignore: ["http://www.w3.org/"]
@@ -57,7 +57,7 @@ rules:
 		"img srcset=http://img.manor.ch/c.jpg uses http",
 		"iframe src=http://pay.manor.ch/ uses http",
 	}, msgs)
-	assert.Equal(t, "AC-03.5", findings[0].Ref)
+	assert.Equal(t, []string{"AC-03.5"}, findings[0].Tags)
 	assert.Equal(t, "https://www.manor.ch/", findings[0].URL)
 }
 

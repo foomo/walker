@@ -32,7 +32,12 @@ var loadedLinkRels = []string{"stylesheet", "preload", "modulepreload", "prefetc
 // EvaluateDocument runs the content rules on a parsed page. Relative references
 // resolve against pageURL, so they take the page's own scheme.
 func (r *Rules) EvaluateDocument(doc *goquery.Document, pageURL *url.URL) []vo.CheckFinding {
-	var out []vo.CheckFinding
+	return r.CheckDocument(doc, pageURL).Findings
+}
+
+// CheckDocument is EvaluateDocument that also says which rules ran.
+func (r *Rules) CheckDocument(doc *goquery.Document, pageURL *url.URL) Outcome {
+	var out Outcome
 	for i := range r.List {
 		rule := &r.List[i]
 		if !r.active(rule) {
@@ -47,12 +52,13 @@ func (r *Rules) EvaluateDocument(doc *goquery.Document, pageURL *url.URL) []vo.C
 		default:
 			continue
 		}
+		out.Ran = append(out.Ran, rule.ID)
 		for _, ref := range refs {
 			resolved, err := pageURL.Parse(ref.raw)
 			if err != nil || resolved.Scheme != rule.Forbid || ignored(resolved.String(), rule.Ignore) {
 				continue
 			}
-			out = append(out, rule.finding(pageURL.String(), "%s %s=%s uses %s", ref.tag, ref.attr, ref.raw, rule.Forbid))
+			out.Findings = append(out.Findings, rule.finding(pageURL.String(), "%s %s=%s uses %s", ref.tag, ref.attr, ref.raw, rule.Forbid))
 		}
 	}
 	return out

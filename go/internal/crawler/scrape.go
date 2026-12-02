@@ -76,8 +76,10 @@ func scrape(
 	result.Status = resp.Status
 	result.Redirects = getRedirectsFromRequest(resp.Request)
 	if checks != nil {
-		result.Evidence = buildEvidence(resp, checks.HeaderNames())
-		result.Checks = checks.EvaluateResponse(*result.Evidence, sitecheck.KindPage)
+		result.Evidence = sitecheck.BuildEvidence(resp, checks.HeaderNames())
+		outcome := checks.CheckResponse(*result.Evidence, sitecheck.KindPage)
+		result.Checks, result.RulesRun = outcome.Findings, outcome.Ran
+		result.Hosts = checks.HostsOf(result.Evidence, nil, nil)
 	}
 	if resp.Body == nil {
 		result.Error = ErrorNoBody
@@ -128,7 +130,10 @@ func scrape(
 		if checks != nil {
 			pageURL := *resp.Request.URL
 			pageURL.User = nil
-			result.Checks = append(result.Checks, checks.EvaluateDocument(nextDoc, &pageURL)...)
+			outcome := checks.CheckDocument(nextDoc, &pageURL)
+			result.Checks = append(result.Checks, outcome.Findings...)
+			result.RulesRun = append(result.RulesRun, outcome.Ran...)
+			result.Hosts = checks.HostsOf(result.Evidence, nextDoc, &pageURL)
 		}
 
 		linkList, normalizedLinkList, errExtract := extractLinks(doc, baseURL)

@@ -44,7 +44,7 @@ func shop(hstsOnPage bool) http.RoundTripper {
 const shopRules = `
 rules:
   - id: hsts-https
-    ref: AC-01.1
+    tags: [AC-01.1]
     type: header
     name: Strict-Transport-Security
     when: {hop: any, scheme: https}
@@ -58,7 +58,7 @@ rules:
     type: proto
     expect: HTTP/2.0
   - id: mixed
-    ref: AC-03.5
+    tags: [AC-03.5]
     type: subresource-scheme
     forbid: http
 `
@@ -113,7 +113,7 @@ func TestScrapeEvaluatesTheRules(t *testing.T) {
 	clean := scrapeShop(t, shop(true), loadShopRules(t), "http://shop.test/")
 	require.Len(t, clean.Checks, 1, "only the mixed content finding")
 	assert.Equal(t, "mixed", clean.Checks[0].Rule)
-	assert.Equal(t, "AC-03.5", clean.Checks[0].Ref)
+	assert.Equal(t, []string{"AC-03.5"}, clean.Checks[0].Tags)
 	assert.Equal(t, "https://www.shop.test/", clean.Checks[0].URL)
 	assert.Contains(t, clean.Checks[0].Message, "img src=http://img.shop.test/a.jpg")
 
@@ -149,4 +149,27 @@ func TestClientPoolOffersHTTP2OnlyOnRequest(t *testing.T) {
 	}
 	assert.False(t, transport(false).ForceAttemptHTTP2)
 	assert.True(t, transport(true).ForceAttemptHTTP2)
+}
+
+func TestScrapeRecordsTheHostsForTheHostRules(t *testing.T) {
+	rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		resp := &http.Response{Request: req, StatusCode: 200, Header: http.Header{}, Proto: "HTTP/1.1"}
+		resp.Header.Set("Content-Type", "text/html")
+		resp.Body = io.NopCloser(strings.NewReader(`<html><body><img src="https://img.shop.test/a.jpg"><a href="https://nav.shop.test/">x</a></body></html>`))
+		return resp, nil
+	})
+	withHostRule, err := sitecheck.Load([]byte("rules:\n  - id: tls\n    type: tls\n    accept: ['1.2']\n"))
+	require.NoError(t, err)
+	result := scrapeShop(t, rt, withHostRule, "https://www.shop.test/")
+	assert.Equal(t, []string{"img.shop.test", "www.shop.test"}, result.Hosts)
+
+	result = scrapeShop(t, rt, loadShopRules(t), "https://www.shop.test/")
+	assert.Empty(t, result.Hosts, "no host rule, nothing to collect")
+}
+
+func TestScrapeRecordsWhichRulesRan(t *testing.T) {
+	result := scrapeShop(t, shop(true), loadShopRules(t), "http://shop.test/")
+	assert.Equal(t, []string{"hsts-https", "hsts-not-on-http", "h2", "mixed"}, result.RulesRun)
+
+	assert.Empty(t, scrapeShop(t, shop(true), nil, "http://shop.test/").RulesRun)
 }

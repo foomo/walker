@@ -75,13 +75,11 @@ func newClientPool(concurrency int, agent string, useCookies, http2 bool) *clien
 				vias := getRedirectsFromRequest(req)
 				newR := req.WithContext(
 					context.WithValue(
-						context.WithValue(
-							c,
-							contextKeyRedirects{}, append(vias, vo.Redirect{
-								Code: req.Response.StatusCode,
-								URL:  req.URL.String(),
-							})),
-						contextKeyHops{}, append(hopsFromRequest(req), hopOf(req.Response))))
+						c,
+						contextKeyRedirects{}, append(vias, vo.Redirect{
+							Code: req.Response.StatusCode,
+							URL:  req.URL.String(),
+						})))
 				*req = *newR
 				return nil
 			},

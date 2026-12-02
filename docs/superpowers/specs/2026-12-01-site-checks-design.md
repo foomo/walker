@@ -16,7 +16,7 @@ cannot see: response headers, protocol, TLS and the URLs a page references.
 
 - A rule file (`checks.yaml`) with a small fixed set of rule types, evaluated
   against evidence captured per response, per redirect hop and per host.
-- Every rule carries a `ref` (the id of the acceptance criterion it checks), so a
+- Every rule can carry `tags` (free-form, eg the ids of the acceptance criteria it checks), so a
   failure points back to the ticket. A criterion without a rule is manual.
 - The same rules run in the walker's crawl cycles, in `validator validate` and
   `validator crawl` (see `2026-12-01-ci-cli-design.md`) with the same failure
@@ -38,7 +38,7 @@ cannot see: response headers, protocol, TLS and the URLs a page references.
 - Enumerating subdomains. The host list is given (`hosts`) or discovered from
   crawled pages, never guessed.
 - A public Go API (everything stays in `go/internal/`), metrics per rule (a
-  follow-up: a counter of failing URLs per `ref` would let Prometheus alert on
+  follow-up: a counter of failing URLs per tag would let Prometheus alert on
   an HSTS regression).
 
 ## Anti-goals
@@ -103,7 +103,7 @@ Defined in `vo`, filled by the crawler (pages) or the CI fetcher (`validate`):
 - `ResponseEvidence`: the hops of one request, the last one is the final
   response. The `http://` to `https://` redirect of a page is its first hops.
 - `ScrapeResult` gets `Evidence *ResponseEvidence` and `Checks []CheckFinding`
-  (rule id, ref, level, URL, message, observed value).
+  (rule id, tags, level, URL, message, observed value).
 - Content evidence is not stored: `content` rules run on the parsed document in
   `scrape` and leave findings only.
 
@@ -126,21 +126,21 @@ decisions:
 
 rules:
   - id: hsts-present
-    ref: AC-01.1
+    tags: [AC-01.1]
     type: header
     name: Strict-Transport-Security
     when: {hop: any, scheme: https}
     count: 1
     value: {regex: '^max-age=(\d+)', min: 31536000}
   - id: hsts-includesubdomains
-    ref: AC-01.3
+    tags: [AC-01.3]
     type: header
     name: Strict-Transport-Security
     when: {hop: any, scheme: https}
     contains: includeSubDomains
     enabled-if: includesubdomains
   - id: hsts-no-includesubdomains
-    ref: AC-01.3
+    tags: [AC-01.3]
     type: header
     name: Strict-Transport-Security
     when: {hop: any, scheme: https}
@@ -152,22 +152,22 @@ rules:
     when: {hop: any, scheme: http}
     count: 0
   - id: h2
-    ref: AC-02.1
+    tags: [AC-02.1]
     type: proto
     when: {hop: final, host: www.manor.ch}
     expect: HTTP/2.0
   - id: h2-own-hosts
-    ref: AC-02.2
+    tags: [AC-02.2]
     type: proto
     scope: host
     expect: h2
   - id: tls
-    ref: AC-03.1
+    tags: [AC-03.1]
     type: tls
     accept: ["1.2", "1.3"]
     refuse: ["1.0", "1.1"]
   - id: cert
-    ref: AC-03.3
+    tags: [AC-03.3]
     type: certificate
     verify: true
     names: [www.manor.ch, manor.ch]
@@ -179,12 +179,12 @@ rules:
     hops: 1
     code: 301
   - id: no-mixed-content
-    ref: AC-03.5
+    tags: [AC-03.5]
     type: subresource-scheme
     forbid: http
     ignore: ["http://www.w3.org/"]
   - id: fixture-200
-    ref: AC-CF.3
+    tags: [AC-CF.3]
     type: status
     expect: [200]
     when: {kind: page}
@@ -209,7 +209,7 @@ Rule types (the full set of the first version):
   intermediate is a verify failure, which is stricter than a browser that
   fetches it.
 
-Common keys: `id` (unique), `ref` (free text, usually an AC id), `severity`
+Common keys: `id` (unique), `tags` (a list of free-form strings, eg the ids of the criteria a rule serves), `severity`
 (`error` default, `warning`, `info`), `when`, `enabled-if` / `disabled-if`
 (a key in `decisions`). `when` filters by `hop` (`final`, `redirect`, `any`;
 default `final`), `scheme`, `status` (code or class), `host` (glob),
@@ -253,7 +253,7 @@ key is a lint error.
 - **Policy and output:** findings are `PageResult` findings of the CI spec;
   `--fail-on` applies to their severity. JSON adds `checks` per page and a
   `hosts` list. JUnit adds a second suite with one test case per rule (named
-  `<ref> <id>`), failing with the first N URLs it failed on, so the report
+  `id [tags]`), failing with the first N URLs it failed on, so the report
   reads like the ticket. GitHub annotations have no file for these, they are
   notices without a position.
 - **Service and app:** a `Service` call `RunHostChecks(hosts)` for the app (host

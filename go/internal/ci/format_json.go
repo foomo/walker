@@ -9,15 +9,30 @@ type jsonReport struct {
 	Truncated bool        `json:"truncated"`
 	ShapeRoot string      `json:"shapeRoot"`
 	Summary   jsonSummary `json:"summary"`
+	Rules     []jsonRule  `json:"rules,omitempty"`
+	Hosts     []jsonHost  `json:"hosts,omitempty"`
 	Pages     []jsonPage  `json:"pages"`
 }
 
 type jsonSummary struct {
 	Pages     int `json:"pages"`
 	Validated int `json:"validated"`
+	Checked   int `json:"checked,omitempty"`
 	Skipped   int `json:"skipped"`
 	Errors    int `json:"errors"`
 	Failed    int `json:"failed"`
+
+	Hosts        int `json:"hosts,omitempty"`
+	HostsFailed  int `json:"hostsFailed,omitempty"`
+	HostsSkipped int `json:"hostsSkipped,omitempty"`
+}
+
+type jsonHost struct {
+	Host    string      `json:"host"`
+	Skipped bool        `json:"skipped,omitempty"`
+	Reason  string      `json:"reason,omitempty"`
+	Failed  bool        `json:"failed"`
+	Checks  []jsonCheck `json:"checks,omitempty"`
 }
 
 type jsonPage struct {
@@ -32,6 +47,22 @@ type jsonPage struct {
 	Score    *jsonScore    `json:"score"`
 	Penalty  int           `json:"penalty"`
 	Findings []jsonFinding `json:"findings"`
+	Probe    bool          `json:"probe,omitempty"`
+	Checks   []jsonCheck   `json:"checks,omitempty"`
+}
+
+type jsonRule struct {
+	ID   string   `json:"id"`
+	Tags []string `json:"tags,omitempty"`
+	Type string   `json:"type"`
+}
+
+type jsonCheck struct {
+	Level   string   `json:"level"`
+	Rule    string   `json:"rule"`
+	Tags    []string `json:"tags,omitempty"`
+	URL     string   `json:"url"`
+	Message string   `json:"message"`
 }
 
 type jsonScore struct {
@@ -55,8 +86,18 @@ func FormatJSON(w io.Writer, run Run) error {
 	doc := jsonReport{
 		Truncated: run.Truncated,
 		ShapeRoot: run.ShapeRoot,
-		Summary:   jsonSummary{Pages: s.Pages, Validated: s.Validated, Skipped: s.Skipped, Errors: s.Errors, Failed: s.Failed},
+		Summary:   jsonSummary{Pages: s.Pages, Validated: s.Validated, Checked: s.Checked, Skipped: s.Skipped, Errors: s.Errors, Failed: s.Failed, Hosts: s.Hosts, HostsFailed: s.HostsFailed, HostsSkipped: s.HostsSkipped},
 		Pages:     make([]jsonPage, 0, len(run.Results)),
+	}
+	for _, h := range run.Hosts {
+		host := jsonHost{Host: h.Host, Skipped: h.Skipped, Reason: h.Reason, Failed: len(run.Policy.BreaksHost(h)) > 0}
+		for _, f := range h.Checks {
+			host.Checks = append(host.Checks, jsonCheck{Level: string(f.Level), Rule: f.Rule, Tags: f.Tags, URL: f.URL, Message: f.Message})
+		}
+		doc.Hosts = append(doc.Hosts, host)
+	}
+	for _, rule := range run.Rules {
+		doc.Rules = append(doc.Rules, jsonRule{ID: rule.ID, Tags: rule.Tags, Type: rule.Type})
 	}
 	for _, r := range run.Results {
 		reasons := run.Policy.Breaks(r)
@@ -69,6 +110,10 @@ func FormatJSON(w io.Writer, run Run) error {
 			Failed:   len(reasons) > 0,
 			Reasons:  append([]string{}, reasons...),
 			Findings: []jsonFinding{},
+			Probe:    r.Probe,
+		}
+		for _, f := range r.Checks {
+			page.Checks = append(page.Checks, jsonCheck{Level: string(f.Level), Rule: f.Rule, Tags: f.Tags, URL: f.URL, Message: f.Message})
 		}
 		if r.Report != nil {
 			page.Shape = r.Report.Shape

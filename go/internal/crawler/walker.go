@@ -107,6 +107,7 @@ func New(observer Observer) *Walker {
 // Walk starts walking - the returned channel receives the status of every
 // completed scrape cycle. Receiving is optional: the channel only buffers the
 // latest completed cycle, older ones are dropped, if they were not received.
+// The shape root and the checks file of conf are loaded here.
 func (w *Walker) Walk(
 	conf *config.Config,
 	linkListFilter LinkListFilterFunc,
@@ -130,6 +131,20 @@ func (w *Walker) Walk(
 		}
 		checks = rules
 	}
+	return w.WalkLoaded(conf, shapeRoot, checks, linkListFilter, scrapeFunc, validationFunc, scrapeResultModifierFunc)
+}
+
+// WalkLoaded is Walk with a shape root and checks that are loaded already, nil
+// for none. ShapeRoot and Checks of conf are ignored.
+func (w *Walker) WalkLoaded(
+	conf *config.Config,
+	shapeRoot *semanticshape.Root,
+	checks *sitecheck.Rules,
+	linkListFilter LinkListFilterFunc,
+	scrapeFunc ScrapeFunc,
+	validationFunc ValidationFunc,
+	scrapeResultModifierFunc ScrapeResultModifierFunc,
+) (chanLoopStatus chan vo.Status, err error) {
 	w.chanStart <- start{
 		shapeRoot:                shapeRoot,
 		checks:                   checks,

@@ -1,6 +1,7 @@
 package ci
 
 import (
+	"context"
 	"fmt"
 	"log/slog"
 	"sort"
@@ -9,10 +10,20 @@ import (
 
 	"github.com/foomo/walker/go/internal/config"
 	"github.com/foomo/walker/go/internal/crawler"
+	"github.com/foomo/walker/go/internal/semanticshape"
+	"github.com/foomo/walker/go/internal/sitecheck"
 	"github.com/foomo/walker/go/internal/vo"
 )
 
 type CrawlOptions struct {
+	// ShapeRoot and Checks are used instead of the files named in the config,
+	// nil leaves it to the config
+	ShapeRoot *semanticshape.Root
+	Checks    *sitecheck.Rules
+	// Probe are the options of the requests for the probes of Checks, which
+	// are fetched after the crawl unless the crawl visited them; Checks and
+	// Context are set by Crawl
+	Probe ValidateOptions
 	// MaxPages stops the crawl once this many pages are done, 0 is no limit
 	MaxPages int
 	// PollEvery is how often the crawl is checked for MaxPages and progress
@@ -20,8 +31,8 @@ type CrawlOptions struct {
 }
 
 // Crawl runs one cycle of the walker for conf and returns what it found. The
-// schedule of conf is ignored.
-func Crawl(conf *config.Config, opts CrawlOptions) (results []PageResult, truncated bool, err error) {
+// schedule of conf is ignored. A done ctx stops the crawl and returns its error.
+func Crawl(ctx context.Context, conf *config.Config, opts CrawlOptions) (results []PageResult, truncated bool, err error) {
 	if opts.PollEvery <= 0 {
 		opts.PollEvery = 500 * time.Millisecond
 	}
@@ -29,7 +40,12 @@ func Crawl(conf *config.Config, opts CrawlOptions) (results []PageResult, trunca
 	c.Interval, c.Offset = idleSchedule(time.Now())
 
 	w := crawler.New(nil)
-	chanStatus, err := w.Walk(&c, nil, nil, nil, nil)
+	var chanStatus chan vo.Status
+	if opts.ShapeRoot != nil || opts.Checks != nil {
+		chanStatus, err = w.WalkLoaded(&c, opts.ShapeRoot, opts.Checks, nil, nil, nil, nil)
+	} else {
+		chanStatus, err = w.Walk(&c, nil, nil, nil, nil)
+	}
 	if err != nil {
 		w.Stop()
 		return nil, false, err
@@ -46,6 +62,9 @@ func Crawl(conf *config.Config, opts CrawlOptions) (results []PageResult, trunca
 loop:
 	for {
 		select {
+		case <-ctx.Done():
+			w.Stop()
+			return nil, false, ctx.Err()
 		case status = <-chanStatus:
 			w.Stop()
 			break loop
@@ -67,12 +86,37 @@ loop:
 	for _, p := range c.Target.Paths {
 		startURLs = append(startURLs, strings.TrimRight(c.Target.BaseURL, "/")+p)
 	}
-	return FromStatus(status, startURLs), truncated, nil
+	results = FromStatus(status, startURLs)
+	return append(results, crawlProbes(ctx, results, opts)...), truncated, nil
 }
 
 // idleSchedule is a 24h interval whose first slot starts at now, so the walker
 // idles once the first cycle is complete and Stop never interrupts the requests
 // of a second one, whatever the time of day.
+// crawlProbes fetches the probes of the checks that the crawl did not visit
+func crawlProbes(ctx context.Context, crawled []PageResult, opts CrawlOptions) []PageResult {
+	if opts.Checks == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	for _, r := range crawled {
+		seen[r.URL] = true
+	}
+	var urls []string
+	for _, probe := range opts.Checks.Probes {
+		if !seen[probe] {
+			seen[probe] = true
+			urls = append(urls, probe)
+		}
+	}
+	if len(urls) == 0 {
+		return nil
+	}
+	po := opts.Probe
+	po.Checks, po.Context = opts.Checks, ctx
+	return Probes(urls, po)
+}
+
 func idleSchedule(now time.Time) (interval, offset time.Duration) {
 	y, m, d := now.Date()
 	return 24 * time.Hour, now.Sub(time.Date(y, m, d, 0, 0, 0, 0, now.Location()))
@@ -95,7 +139,7 @@ func FromStatus(st vo.Status, startURLs []string) []PageResult {
 			url = key
 		}
 		seen[url] = true
-		res := PageResult{URL: url, Status: r.Code, Group: r.Group}
+		res := PageResult{URL: url, Status: r.Code, Group: r.Group, Checks: r.Checks, Ran: r.RulesRun, Hosts: r.Hosts}
 		loadFailure := ""
 		switch {
 		case r.Error != "":
@@ -115,6 +159,9 @@ func FromStatus(st vo.Status, startURLs []string) []PageResult {
 			if r.Group == defaultGroup {
 				res.State = StateSkipped
 			}
+		case r.ValidationReport == nil && strings.Contains(strings.ToLower(r.ContentType), "html"):
+			// without a shape root nothing validates the page, the checks looked at it
+			res.State = StateChecked
 		case r.ValidationReport == nil:
 			res.State, res.Reason = StateSkipped, "not html"
 		case r.Group != defaultGroup && r.ValidationReport.Shape == "/default":

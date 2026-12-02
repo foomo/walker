@@ -1,6 +1,7 @@
 package ci
 
 import (
+	"context"
 	"net/http"
 	"runtime"
 	"testing"
@@ -111,7 +112,7 @@ func slowDemoServer(t *testing.T, delay time.Duration) string {
 
 func TestCrawlDemoShop(t *testing.T) {
 	srv := demoServer(t)
-	results, truncated, err := Crawl(demoConf(srv.URL), CrawlOptions{})
+	results, truncated, err := Crawl(context.Background(), demoConf(srv.URL), CrawlOptions{})
 	require.NoError(t, err)
 	assert.False(t, truncated)
 	require.Greater(t, len(results), 1)
@@ -130,24 +131,24 @@ func TestCrawlDemoShop(t *testing.T) {
 
 func TestCrawlMaxPages(t *testing.T) {
 	url := slowDemoServer(t, 20*time.Millisecond)
-	full, truncated, err := Crawl(demoConf(url), CrawlOptions{})
+	full, truncated, err := Crawl(context.Background(), demoConf(url), CrawlOptions{})
 	require.NoError(t, err)
 	require.False(t, truncated)
 	require.Greater(t, len(full), 4)
 
-	capped, truncated, err := Crawl(demoConf(url), CrawlOptions{MaxPages: 2, PollEvery: time.Millisecond})
+	capped, truncated, err := Crawl(context.Background(), demoConf(url), CrawlOptions{MaxPages: 2, PollEvery: time.Millisecond})
 	require.NoError(t, err)
 	assert.True(t, truncated)
 	assert.Less(t, len(capped), len(full))
 
-	roomy, truncated, err := Crawl(demoConf(url), CrawlOptions{MaxPages: len(full) + 10, PollEvery: time.Millisecond})
+	roomy, truncated, err := Crawl(context.Background(), demoConf(url), CrawlOptions{MaxPages: len(full) + 10, PollEvery: time.Millisecond})
 	require.NoError(t, err)
 	assert.False(t, truncated)
 	assert.Len(t, roomy, len(full))
 }
 
 func TestCrawlStartFailureNeverPasses(t *testing.T) {
-	results, truncated, err := Crawl(demoConf("http://127.0.0.1:1"), CrawlOptions{})
+	results, truncated, err := Crawl(context.Background(), demoConf("http://127.0.0.1:1"), CrawlOptions{})
 	if err != nil {
 		return
 	}
@@ -160,7 +161,7 @@ func TestCrawlStartFailureNeverPasses(t *testing.T) {
 func TestCrawlStopsTheWalker(t *testing.T) {
 	before := runtime.NumGoroutine()
 	srv := demoServer(t)
-	_, _, err := Crawl(demoConf(srv.URL), CrawlOptions{})
+	_, _, err := Crawl(context.Background(), demoConf(srv.URL), CrawlOptions{})
 	require.NoError(t, err)
 	srv.Close()
 	assert.Eventually(t, func() bool { return runtime.NumGoroutine() <= before+3 }, 3*time.Second, 50*time.Millisecond,
@@ -199,7 +200,7 @@ func TestCrawlGroupTypoFailsDespiteDefaultShape(t *testing.T) {
 	srv := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		demo.ServeHTTP(renameGroup{w}, r)
 	}))
-	results, truncated, err := Crawl(demoConf(srv.URL), CrawlOptions{})
+	results, truncated, err := Crawl(context.Background(), demoConf(srv.URL), CrawlOptions{})
 	require.NoError(t, err)
 	typos := 0
 	for _, r := range results {

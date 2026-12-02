@@ -17,34 +17,72 @@ const (
 	KindProbe = "probe"
 )
 
+// Outcome is what rules found on a subject, and which of them had something to
+// check there: a rule whose `when` matched nothing, or that is for another kind
+// of url, is neither passed nor failed.
+type Outcome struct {
+	Findings []vo.CheckFinding
+	// Ran are the ids of the rules that were evaluated, in rule order
+	Ran []string
+}
+
+// Passed are the rules that ran and found nothing.
+func (o Outcome) Passed() []string {
+	failed := map[string]bool{}
+	for _, f := range o.Findings {
+		failed[f.Rule] = true
+	}
+	var out []string
+	for _, id := range o.Ran {
+		if !failed[id] {
+			out = append(out, id)
+		}
+	}
+	return out
+}
+
 // EvaluateResponse runs the response rules on the hops of one request. kind is
 // KindPage for a crawled or listed page and KindProbe for a probe URL.
 func (r *Rules) EvaluateResponse(ev vo.ResponseEvidence, kind string) []vo.CheckFinding {
-	var out []vo.CheckFinding
+	return r.CheckResponse(ev, kind).Findings
+}
+
+// CheckResponse is EvaluateResponse that also says which rules ran.
+func (r *Rules) CheckResponse(ev vo.ResponseEvidence, kind string) Outcome {
+	var out Outcome
 	for i := range r.List {
 		rule := &r.List[i]
 		if !r.active(rule) || rule.hostScoped() || (rule.When.Kind != "" && rule.When.Kind != kind) {
 			continue
 		}
+		ran := false
 		switch rule.Type {
 		case "header":
 			for _, h := range rule.hops(ev) {
-				out = append(out, rule.checkHeader(h)...)
+				ran = true
+				out.Findings = append(out.Findings, rule.checkHeader(h)...)
 			}
 		case "proto":
 			for _, h := range rule.hops(ev) {
+				ran = true
 				if !slices.Contains(rule.Expect, h.Proto) {
-					out = append(out, rule.finding(h.URL, "protocol %s, want %s", h.Proto, strings.Join(rule.Expect, " or ")))
+					out.Findings = append(out.Findings, rule.finding(h.URL, "protocol %s, want %s", h.Proto, strings.Join(rule.Expect, " or ")))
 				}
 			}
 		case "status":
 			for _, h := range rule.hops(ev) {
+				ran = true
 				if !slices.ContainsFunc(rule.Expect, func(p string) bool { return statusMatches(p, h.Status) }) {
-					out = append(out, rule.finding(h.URL, "status %d, want %s", h.Status, strings.Join(rule.Expect, " or ")))
+					out.Findings = append(out.Findings, rule.finding(h.URL, "status %d, want %s", h.Status, strings.Join(rule.Expect, " or ")))
 				}
 			}
 		case "redirect":
-			out = append(out, rule.checkRedirect(ev)...)
+			var findings []vo.CheckFinding
+			findings, ran = rule.checkRedirect(ev)
+			out.Findings = append(out.Findings, findings...)
+		}
+		if ran {
+			out.Ran = append(out.Ran, rule.ID)
 		}
 	}
 	return out
@@ -74,7 +112,7 @@ func (rule *Rule) level() vo.ValidationLevel {
 func (rule *Rule) finding(url, format string, args ...any) vo.CheckFinding {
 	return vo.CheckFinding{
 		Rule:    rule.ID,
-		Ref:     rule.Ref,
+		Tags:    slices.Clone(rule.Tags),
 		Level:   rule.level(),
 		URL:     url,
 		Message: fmt.Sprintf(format, args...),
@@ -143,15 +181,17 @@ func first(values []string) string {
 	return values[0]
 }
 
-func (rule *Rule) checkRedirect(ev vo.ResponseEvidence) []vo.CheckFinding {
+// checkRedirect also says whether the rule applies: only to a chain that starts
+// on its from scheme
+func (rule *Rule) checkRedirect(ev vo.ResponseEvidence) ([]vo.CheckFinding, bool) {
 	if len(ev.Hops) == 0 {
-		return nil
+		return nil, false
 	}
 	start, end := ev.Hops[0], ev.Hops[len(ev.Hops)-1]
 	su, errStart := url.Parse(start.URL)
 	eu, errEnd := url.Parse(end.URL)
 	if errStart != nil || errEnd != nil || su.Scheme != rule.From || !rule.When.matches(start) {
-		return nil
+		return nil, false
 	}
 	redirects := len(ev.Hops) - 1
 	var out []vo.CheckFinding
@@ -164,7 +204,7 @@ func (rule *Rule) checkRedirect(ev vo.ResponseEvidence) []vo.CheckFinding {
 	if eu.Scheme != rule.To {
 		out = append(out, rule.finding(start.URL, "ends on %s, want %s", eu.Scheme, rule.To))
 	}
-	return out
+	return out, true
 }
 
 func (rule *Rule) checkHeader(h vo.Hop) []vo.CheckFinding {

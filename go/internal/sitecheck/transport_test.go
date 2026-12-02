@@ -9,14 +9,14 @@ import (
 )
 
 func TestProto(t *testing.T) {
-	r := mustLoad(t, "rules:\n  - id: h2\n    ref: AC-02.1\n    type: proto\n    expect: HTTP/2.0\n")
+	r := mustLoad(t, "rules:\n  - id: h2\n    tags: [AC-02.1]\n    type: proto\n    expect: HTTP/2.0\n")
 	assert.Empty(t, r.EvaluateResponse(evidence(hop("https://a/", 200)), "page"))
 
 	h1 := hop("https://a/", 200)
 	h1.Proto = "HTTP/1.1"
 	findings := r.EvaluateResponse(evidence(h1), "page")
 	require.Len(t, findings, 1)
-	assert.Equal(t, "AC-02.1", findings[0].Ref)
+	assert.Equal(t, []string{"AC-02.1"}, findings[0].Tags)
 	assert.Contains(t, findings[0].Message, "HTTP/1.1, want HTTP/2.0")
 }
 

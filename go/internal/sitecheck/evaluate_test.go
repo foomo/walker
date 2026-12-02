@@ -36,7 +36,7 @@ func TestHeader_Count(t *testing.T) {
 	r := mustLoad(t, `
 rules:
   - id: hsts-once
-    ref: AC-01.2
+    tags: [AC-01.2]
     type: header
     name: Strict-Transport-Security
     count: 1
@@ -47,7 +47,7 @@ rules:
 	findings := r.EvaluateResponse(evidence(hop("https://www.manor.ch/", 200, hsts, hsts)), "page")
 	require.Len(t, findings, 1)
 	assert.Equal(t, "hsts-once", findings[0].Rule)
-	assert.Equal(t, "AC-01.2", findings[0].Ref)
+	assert.Equal(t, []string{"AC-01.2"}, findings[0].Tags)
 	assert.Equal(t, vo.ValidationLevelError, findings[0].Level)
 	assert.Equal(t, "https://www.manor.ch/", findings[0].URL)
 	assert.Contains(t, findings[0].Message, "2 header lines, want 1")
@@ -184,4 +184,11 @@ func TestSeverityBecomesLevel(t *testing.T) {
 	findings := r.EvaluateResponse(evidence(hop("https://a/", 200)), "page")
 	require.Len(t, findings, 1)
 	assert.Equal(t, vo.ValidationLevelWarning, findings[0].Level)
+}
+
+func TestFindingsCarryAllTagsOfTheRule(t *testing.T) {
+	r := mustLoad(t, "rules:\n  - id: a\n    tags: [AC-01.1, AC-01.2, security]\n    type: header\n    name: X-Missing\n    count: 1\n")
+	findings := r.EvaluateResponse(evidence(hop("https://a/", 200)), "page")
+	require.Len(t, findings, 1)
+	assert.Equal(t, []string{"AC-01.1", "AC-01.2", "security"}, findings[0].Tags)
 }

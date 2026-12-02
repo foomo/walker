@@ -7,3 +7,5 @@ xcuserdata/
 DerivedData/
 gotsrpc
 .build/
+/tmp/
+docs/superpowers/

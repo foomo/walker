@@ -36,3 +36,21 @@ func (r *Rules) NeedsHTTP2() bool {
 	}
 	return false
 }
+
+// RuleInfo names a rule for reports.
+type RuleInfo struct {
+	ID, Type string
+	Tags     []string
+}
+
+// Active lists the rules that run: not the ones a decision switches off.
+func (r *Rules) Active() []RuleInfo {
+	var out []RuleInfo
+	for i := range r.List {
+		rule := &r.List[i]
+		if r.active(rule) {
+			out = append(out, RuleInfo{ID: rule.ID, Tags: slices.Clone(rule.Tags), Type: rule.Type})
+		}
+	}
+	return out
+}

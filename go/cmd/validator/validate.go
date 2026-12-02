@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,13 +12,14 @@ import (
 	"time"
 
 	"github.com/foomo/walker/go/internal/ci"
-	"github.com/foomo/walker/go/internal/semanticshape"
+	"github.com/foomo/walker/go/internal/sitecheck"
 )
 
 func (c *cli) validate(args []string) int {
 	var (
 		out         outputFlags
-		shapeRoot   string
+		spec        specFlags
+		tags        tagFlags
 		list        string
 		opts        ci.ValidateOptions
 		headers     = http.Header{}
@@ -25,7 +27,8 @@ func (c *cli) validate(args []string) int {
 		concurrency int
 	)
 	fs.SetOutput(c.stderr)
-	fs.StringVar(&shapeRoot, "shape-root", "", "directory of the semantic shapes (required)")
+	spec.register(fs, "directory of the semantic shapes")
+	tags.register(fs)
 	fs.StringVar(&list, "list", "", "file with one url or file per line, # starts a comment")
 	fs.StringVar(&opts.Group, "group", "", "group of every page, default: the group header, then \"default\"")
 	fs.StringVar(&opts.GroupHeader, "group-header", "", "response header that names the group of a page")
@@ -48,8 +51,13 @@ func (c *cli) validate(args []string) int {
 	}
 	opts.Headers, opts.Concurrency = headers, concurrency
 
-	if shapeRoot == "" {
-		fmt.Fprintln(c.stderr, "validate: --shape-root is required")
+	shapeRoot, checksFile, err := spec.resolve()
+	if err != nil {
+		fmt.Fprintln(c.stderr, "validate:", err)
+		return 1
+	}
+	if shapeRoot == "" && checksFile == "" {
+		fmt.Fprintln(c.stderr, "validate: nothing to check against, pass --spec, --shape-root or --checks")
 		return 1
 	}
 	policy, formatter, err := out.resolve()
@@ -65,18 +73,22 @@ func (c *cli) validate(args []string) int {
 		}
 		targets = append(targets, listed...)
 	}
-	if len(targets) == 0 {
+	root, rules, ok := c.loadSpec("validate", shapeRoot, checksFile)
+	if !ok {
+		return 1
+	}
+	if root, rules, ok = c.selectTags("validate", tags, root, rules); !ok {
+		return 1
+	}
+	if len(targets) == 0 && (rules == nil || len(rules.Probes) == 0) {
 		fmt.Fprintln(c.stderr, "validate: no pages to validate, pass urls or files or --list")
 		return 1
 	}
-	root, err := semanticshape.LoadRoot(shapeRoot)
-	if err != nil {
-		c.log.Error("could not load the shape root", "root", shapeRoot)
-		fmt.Fprintln(c.stderr, err)
-		return 1
-	}
+	opts.Checks = rules
 
-	run := ci.Run{Results: ci.ValidatePages(root, targets, opts), Policy: policy, ShapeRoot: shapeRoot}
+	results := ci.ValidatePages(root, targets, opts)
+	hosts := ci.CheckHosts(context.Background(), rules, results, sitecheck.HostProber{})
+	run := ci.Run{Results: results, Hosts: hosts, Policy: policy, ShapeRoot: shapeRoot, Rules: activeRules(rules)}
 	return c.finish(out, formatter, run)
 }
 
@@ -96,4 +108,11 @@ func readList(path string) ([]string, error) {
 		targets = append(targets, line)
 	}
 	return targets, scanner.Err()
+}
+
+func activeRules(rules *sitecheck.Rules) []sitecheck.RuleInfo {
+	if rules == nil {
+		return nil
+	}
+	return rules.Active()
 }

@@ -1,26 +1,30 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"fmt"
 	"net/url"
 
 	"github.com/foomo/walker/go/internal/ci"
 	"github.com/foomo/walker/go/internal/config"
-	"github.com/foomo/walker/go/internal/semanticshape"
+	"github.com/foomo/walker/go/internal/sitecheck"
 )
 
 func (c *cli) crawl(args []string) int {
 	var (
 		out                   outputFlags
-		baseURL, shapeRoot    string
+		baseURL               string
+		spec                  specFlags
+		tags                  tagFlags
 		groupHeader           string
 		concurrency, maxPages int
 		fs                    = flag.NewFlagSet("crawl", flag.ContinueOnError)
 	)
 	fs.SetOutput(c.stderr)
 	fs.StringVar(&baseURL, "base-url", "", "replace the base url of the target, for a preview deployment; its paths stay")
-	fs.StringVar(&shapeRoot, "shape-root", "", "replace the shaperoot of the config")
+	spec.register(fs, "replace the shaperoot of the config")
+	tags.register(fs)
 	fs.StringVar(&groupHeader, "group-header", "", "replace the groupheader of the config")
 	fs.IntVar(&concurrency, "concurrency", 0, "replace the concurrency of the config")
 	fs.IntVar(&maxPages, "max-pages", 0, "stop after this many pages and fail, 0 is no limit")
@@ -53,8 +57,16 @@ func (c *cli) crawl(args []string) int {
 	if baseURL != "" {
 		conf.Target.BaseURL = baseURL
 	}
+	shapeRoot, checksFile, err := spec.resolve()
+	if err != nil {
+		fmt.Fprintln(c.stderr, "crawl:", err)
+		return 1
+	}
 	if shapeRoot != "" {
 		conf.ShapeRoot = shapeRoot
+	}
+	if checksFile != "" {
+		conf.Checks = checksFile
 	}
 	if groupHeader != "" {
 		conf.GroupHeader = groupHeader
@@ -62,22 +74,27 @@ func (c *cli) crawl(args []string) int {
 	if concurrency > 0 {
 		conf.Concurrency = concurrency
 	}
-	if conf.ShapeRoot == "" {
-		fmt.Fprintln(c.stderr, "crawl: the config has no shaperoot, pass --shape-root")
+	if conf.ShapeRoot == "" && conf.Checks == "" {
+		fmt.Fprintln(c.stderr, "crawl: the config has no shaperoot or checks, pass --spec, --shape-root or --checks")
 		return 1
 	}
-	if _, err := semanticshape.LoadRoot(conf.ShapeRoot); err != nil {
-		c.log.Error("could not load the shape root", "root", conf.ShapeRoot)
-		fmt.Fprintln(c.stderr, err)
+	root, rules, ok := c.loadSpec("crawl", conf.ShapeRoot, conf.Checks)
+	if !ok {
+		return 1
+	}
+	if root, rules, ok = c.selectTags("crawl", tags, root, rules); !ok {
 		return 1
 	}
 
-	results, truncated, err := ci.Crawl(conf, ci.CrawlOptions{MaxPages: maxPages})
+	// like the walker, the crawl does not verify TLS, and neither do its probes
+	probe := ci.ValidateOptions{Agent: conf.Agent, Insecure: true, Concurrency: conf.Concurrency}
+	results, truncated, err := ci.Crawl(context.Background(), conf, ci.CrawlOptions{MaxPages: maxPages, ShapeRoot: root, Checks: rules, Probe: probe})
 	if err != nil {
 		c.log.Error("could not crawl", "target", conf.Target.BaseURL, "error", err)
 		return 2
 	}
-	run := ci.Run{Results: results, Policy: policy, ShapeRoot: conf.ShapeRoot, Truncated: truncated}
+	hosts := ci.CheckHosts(context.Background(), rules, results, sitecheck.HostProber{})
+	run := ci.Run{Results: results, Hosts: hosts, Policy: policy, ShapeRoot: conf.ShapeRoot, Truncated: truncated, Rules: activeRules(rules)}
 	return c.finish(out, formatter, run)
 }
 
