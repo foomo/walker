@@ -12,14 +12,16 @@ import (
 )
 
 type annotation struct {
-	level    string
-	file     string
-	line     int
-	title    string
-	message  string
-	pages    int
-	first    string
-	lastPage string
+	level   string
+	file    string
+	line    int
+	title   string
+	message string
+	pages   int
+	first   string
+	// firstSource is the page that referenced first, for checks of subresources
+	firstSource string
+	lastPage    string
 }
 
 type annotationKey struct {
@@ -52,11 +54,11 @@ func FormatGitHub(w io.Writer, run Run) error {
 			}
 			for _, f := range r.Report.Findings {
 				level := annotationLevel(string(f.Severity))
-				key := annotationKey{level: level, source: f.Source, rule: f.Rule, message: f.Message}
+				key := annotationKey{level: level, source: f.Source, rule: label(f.Rule, f.Tags), message: f.Message}
 				a, ok := byKey[key]
 				if !ok {
 					file, line := splitSource(f.Source)
-					a = &annotation{level: level, file: annotationFile(run.ShapeRoot, file), line: line, title: f.Rule, message: f.Message, first: r.URL}
+					a = &annotation{level: level, file: annotationFile(run.ShapeRoot, file), line: line, title: key.rule, message: f.Message, first: r.URL}
 					byKey[key] = a
 					annotations = append(annotations, a)
 				}
@@ -71,7 +73,7 @@ func FormatGitHub(w io.Writer, run Run) error {
 			key := annotationKey{level: level, rule: ruleLabel(f), message: f.Message}
 			a, ok := byKey[key]
 			if !ok {
-				a = &annotation{level: level, title: key.rule, message: f.Message, first: f.URL}
+				a = &annotation{level: level, title: key.rule, message: f.Message, first: f.URL, firstSource: f.Source}
 				byKey[key] = a
 				annotations = append(annotations, a)
 			}
@@ -87,7 +89,7 @@ func FormatGitHub(w io.Writer, run Run) error {
 			key := annotationKey{level: level, rule: ruleLabel(f), message: f.Message}
 			a, ok := byKey[key]
 			if !ok {
-				a = &annotation{level: level, title: key.rule, message: f.Message, first: f.URL}
+				a = &annotation{level: level, title: key.rule, message: f.Message, first: f.URL, firstSource: f.Source}
 				byKey[key] = a
 				annotations = append(annotations, a)
 			}
@@ -108,9 +110,13 @@ func FormatGitHub(w io.Writer, run Run) error {
 }
 
 func (a *annotation) command() string {
-	message := a.first + ": " + a.message
+	first := a.first
+	if a.firstSource != "" {
+		first += " on " + a.firstSource
+	}
+	message := first + ": " + a.message
 	if a.pages > 1 {
-		message = fmt.Sprintf("%s (%d pages, first: %s)", a.message, a.pages, a.first)
+		message = fmt.Sprintf("%s (%d pages, first: %s)", a.message, a.pages, first)
 	}
 	var props []string
 	if a.file != "" {

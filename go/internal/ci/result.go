@@ -2,6 +2,7 @@ package ci
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/foomo/walker/go/internal/semanticshape"
 	"github.com/foomo/walker/go/internal/sitecheck"
@@ -33,6 +34,12 @@ type PageResult struct {
 	Ran []string
 	// Hosts are the https hosts the page touched, for CheckHosts
 	Hosts []string
+	// Subresources are what the page references for the subresource rules,
+	// they are fetched once all pages are done and the findings added to Checks
+	// of the page that referenced them
+	Subresources []vo.SubresourceRef
+	// CrossPage are the values the page contributes to the cross-page rules
+	CrossPage []vo.CrossPageValue
 }
 
 // HostResult is what CheckHosts found out about a host.
@@ -137,6 +144,10 @@ type Run struct {
 	Color bool
 	// Rules are the site checks that ran, the JUnit report has a test case for each
 	Rules []sitecheck.RuleInfo
+	// Started and Duration are of the run itself: loading, crawling and
+	// checking, not reading the spec. Zero when unknown, the formats leave them out.
+	Started  time.Time
+	Duration time.Duration
 }
 
 type Summary struct {

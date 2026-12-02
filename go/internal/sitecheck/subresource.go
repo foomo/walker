@@ -1,0 +1,199 @@
+package sitecheck
+
+import (
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"sort"
+	"strings"
+
+	"github.com/PuerkitoBio/goquery"
+	"github.com/foomo/walker/go/internal/vo"
+)
+
+// CollectSubresources lists the urls of the page that the subresource rules
+// select, for each rule once and sorted. Relative urls resolve against pageURL;
+// data: uris, fragments and anything but http(s) are left out.
+func (r *Rules) CollectSubresources(doc *goquery.Document, pageURL *url.URL) []vo.SubresourceRef {
+	var refs []vo.SubresourceRef
+	for i := range r.List {
+		rule := &r.List[i]
+		if rule.Type != "subresource" || !r.active(rule) {
+			continue
+		}
+		found := map[string]bool{}
+		for _, selector := range rule.Select {
+			doc.Find(selector).Each(func(_ int, s *goquery.Selection) {
+				var raw []string
+				if src, ok := s.Attr("src"); ok {
+					raw = append(raw, src)
+				}
+				if srcset, ok := s.Attr("srcset"); ok {
+					raw = append(raw, srcsetURLs(srcset)...)
+				}
+				for _, value := range raw {
+					if u := resolveSubresource(pageURL, value); u != "" {
+						found[u] = true
+					}
+				}
+			})
+		}
+		urls := make([]string, 0, len(found))
+		for u := range found {
+			urls = append(urls, u)
+		}
+		sort.Strings(urls)
+		for _, u := range urls {
+			refs = append(refs, vo.SubresourceRef{Rule: rule.ID, URL: u})
+		}
+	}
+	return refs
+}
+
+func resolveSubresource(pageURL *url.URL, raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" || strings.HasPrefix(raw, "#") {
+		return ""
+	}
+	u, err := pageURL.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return ""
+	}
+	u.Fragment, u.User = "", nil
+	return u.String()
+}
+
+// srcsetURLs are the candidate urls of a srcset value. A candidate ends at
+// whitespace and its descriptor at the next comma, so a comma inside a url
+// (w_100,h_100) does not split it, a comma at the end of a url does.
+func srcsetURLs(srcset string) []string {
+	var urls []string
+	for rest := srcset; ; {
+		rest = strings.TrimLeft(rest, " \t\r\n\f,")
+		if rest == "" {
+			return urls
+		}
+		end := strings.IndexAny(rest, " \t\r\n\f")
+		if end < 0 {
+			end = len(rest)
+		}
+		candidate := rest[:end]
+		rest = rest[end:]
+		if trimmed := strings.TrimRight(candidate, ","); trimmed != candidate {
+			// no descriptor, the comma ended the candidate
+			candidate = trimmed
+		} else if comma := strings.IndexByte(rest, ','); comma >= 0 {
+			rest = rest[comma+1:]
+		} else {
+			rest = ""
+		}
+		if candidate != "" {
+			urls = append(urls, candidate)
+		}
+	}
+}
+
+// PageRefs are the subresource urls one page references.
+type PageRefs struct {
+	Page string
+	Refs []vo.SubresourceRef
+}
+
+// SubresourceTarget is one url a subresource rule checks.
+type SubresourceTarget struct {
+	Rule string
+	URL  string
+	// Source is the page that referenced the url, the first one in sorted order
+	Source string
+	// Headers are the request headers of the rule
+	Headers http.Header
+
+	rule *Rule
+}
+
+// FetchKey is the same for targets that need the same response: the url and
+// the request headers.
+func (t SubresourceTarget) FetchKey() string {
+	names := make([]string, 0, len(t.Headers))
+	for name := range t.Headers {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	var b strings.Builder
+	b.WriteString(t.URL)
+	for _, name := range names {
+		fmt.Fprintf(&b, "\n%s: %s", name, strings.Join(t.Headers[name], ", "))
+	}
+	return b.String()
+}
+
+// SelectSubresources decides what is fetched: for every rule the distinct urls
+// of all pages, sorted, cut to its sample (0 keeps them all). The result is in
+// the order of the rules, then by url, so two runs check the same urls.
+func (r *Rules) SelectSubresources(pages []PageRefs) []SubresourceTarget {
+	sources := map[string]map[string]string{}
+	for _, page := range pages {
+		for _, ref := range page.Refs {
+			byURL := sources[ref.Rule]
+			if byURL == nil {
+				byURL = map[string]string{}
+				sources[ref.Rule] = byURL
+			}
+			if first, ok := byURL[ref.URL]; !ok || page.Page < first {
+				byURL[ref.URL] = page.Page
+			}
+		}
+	}
+	var targets []SubresourceTarget
+	for i := range r.List {
+		rule := &r.List[i]
+		byURL := sources[rule.ID]
+		if rule.Type != "subresource" || len(byURL) == 0 {
+			continue
+		}
+		urls := make([]string, 0, len(byURL))
+		for u := range byURL {
+			urls = append(urls, u)
+		}
+		sort.Strings(urls)
+		if rule.Sample > 0 && len(urls) > rule.Sample {
+			urls = urls[:rule.Sample]
+		}
+		headers := rule.requestHeaders()
+		for _, u := range urls {
+			targets = append(targets, SubresourceTarget{Rule: rule.ID, URL: u, Source: byURL[u], Headers: headers, rule: rule})
+		}
+	}
+	return targets
+}
+
+func (rule *Rule) requestHeaders() http.Header {
+	if rule.Request == nil || len(rule.Request.Headers) == 0 {
+		return nil
+	}
+	h := http.Header{}
+	for name, value := range rule.Request.Headers {
+		h.Set(name, value)
+	}
+	return h
+}
+
+// CheckSubresource runs the check of the rule on the response to the request of t.
+// The findings are about t.URL, also if the response came after redirects.
+func (t SubresourceTarget) CheckSubresource(ev vo.ResponseEvidence) []vo.CheckFinding {
+	findings, _ := t.rule.evaluate(t.rule.Check, ev)
+	return t.located(findings)
+}
+
+// Failed is the finding for a subresource that could not be fetched.
+func (t SubresourceTarget) Failed(err error) vo.CheckFinding {
+	return t.located([]vo.CheckFinding{t.rule.finding(t.URL, "request failed: %v", err)})[0]
+}
+
+func (t SubresourceTarget) located(findings []vo.CheckFinding) []vo.CheckFinding {
+	for i := range findings {
+		findings[i].URL, findings[i].Source = t.URL, t.Source
+	}
+	return findings
+}

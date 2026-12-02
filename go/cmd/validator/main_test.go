@@ -350,3 +350,17 @@ func TestValidateBaseURLRejectsWhatIsNotAPath(t *testing.T) {
 	assert.Equal(t, 1, code)
 	assert.Contains(t, stderr, "scheme://host")
 }
+
+func TestRunsReportTheirDuration(t *testing.T) {
+	srv := demoServer(t)
+	_, stdout, stderr := runCLI(t, "validate", "--shape-root", demoshop.ShapesDir(), "--group-header="+demoshop.GroupHeader, "--format", "json", srv.URL+"/")
+	var got struct{ StartedAt string }
+	require.NoError(t, json.Unmarshal([]byte(stdout), &got), stderr)
+	assert.NotEmpty(t, got.StartedAt)
+
+	_, stdout, _ = runCLI(t, "validate", "--shape-root", demoshop.ShapesDir(), "--group-header="+demoshop.GroupHeader, srv.URL+"/")
+	assert.Contains(t, stdout, "done in ")
+
+	_, stdout, _ = runCLI(t, "crawl", "--shape-root", demoshop.ShapesDir(), demoConfig(t, srv.URL))
+	assert.Contains(t, stdout, "done in ")
+}

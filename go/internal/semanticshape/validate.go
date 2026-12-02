@@ -28,6 +28,7 @@ func (r *Root) validate(group string, htmlBytes []byte, trace bool) (*Report, *T
 	v := &validator{
 		shape:  s,
 		page:   p,
+		filter: r.filter,
 		report: &Report{Group: group, Shape: s.path, Components: map[string]*ComponentSummary{}},
 	}
 	var root *TraceNode
@@ -44,7 +45,9 @@ func (r *Root) validate(group string, htmlBytes []byte, trace bool) (*Report, *T
 			"matches the selectors of "+strings.Join(paths, ", ")+" - narrow a selector or add a marker")
 	}
 	points, scores := v.validateElements(p.doc, s.elements, "", false, scope{})
-	v.report.Score = &ScoreNode{Points: points, Max: s.max, Children: scores}
+	if r.filter == nil {
+		v.report.Score = &ScoreNode{Points: points, Max: s.max, Children: scores}
+	}
 	for _, f := range v.report.Findings {
 		v.report.Penalty += f.Penalty
 		if f.Component != "" {
@@ -65,6 +68,9 @@ type validator struct {
 	// trace is the current trace node, nil while not tracing
 	trace      *TraceNode
 	traceStack []*TraceNode
+	// filter and frames decide which findings are reported, see tags.go
+	filter *tagFilter
+	frames []tagFrame
 }
 
 // scope of the validation: the innermost component instance
@@ -75,7 +81,12 @@ type scope struct {
 }
 
 func (v *validator) add(sc scope, sev Severity, penalty int, rule, path string, n *html.Node, source, message string) {
+	tags, reports := v.current()
+	if !reports {
+		return
+	}
 	f := &Finding{
+		Tags:      tags,
 		Severity:  capSeverity(sev, sc.ceiling),
 		Penalty:   penalty,
 		Rule:      rule,
@@ -201,6 +212,7 @@ func (v *validator) charge(e *element, penalty int, budget *int) int {
 }
 
 func (v *validator) validateMatches(ctx *html.Node, e *element, path string, sc scope) (int, *ScoreNode) {
+	defer v.push(e)()
 	nodes := v.page.candidates(ctx, e)
 	tn := v.enterElement(e, path)
 	defer v.leave(tn)
@@ -212,6 +224,7 @@ func (v *validator) validateMatches(ctx *html.Node, e *element, path string, sc 
 	}
 	score := &ScoreNode{Path: joinPath(path, e.label), Max: e.max}
 	total := 0
+	duplicates := v.duplicates(counted, e)
 	for i, n := range counted {
 		nodePath := joinPath(path, indexed(e.label, i, len(nodes)))
 		if e.kind == kindComp {
@@ -227,7 +240,7 @@ func (v *validator) validateMatches(ctx *html.Node, e *element, path string, sc 
 			mt.match(n)
 		}
 		points := 0
-		if v.checkNode(n, e, nodePath, sc) {
+		if v.checkNode(n, e, nodePath, sc, duplicates[n]) {
 			points = v.ownPoints(n, e)
 		}
 		p, s := v.validateElements(n, e.children, nodePath, e.open, sc)
@@ -248,8 +261,37 @@ func (v *validator) validateMatches(ctx *html.Node, e *element, path string, sc 
 	return total, score
 }
 
+// duplicate is a value that an attribute rule unique saw more often than allowed
+type duplicate struct {
+	rule  *attrRule
+	value string
+}
+
+// duplicates finds the nodes whose value of a unique attribute rule is a
+// repetition, comparing the nodes of one element in document order
+func (v *validator) duplicates(nodes []*html.Node, e *element) map[*html.Node][]duplicate {
+	var out map[*html.Node][]duplicate
+	for _, ar := range e.attrRules {
+		if ar.unique == nil {
+			continue
+		}
+		seen := map[string]int{}
+		for _, n := range nodes {
+			val, _ := attr(n, ar.attr)
+			if seen[val] > ar.unique.maxDuplicates {
+				if out == nil {
+					out = map[*html.Node][]duplicate{}
+				}
+				out[n] = append(out[n], duplicate{ar, val})
+			}
+			seen[val]++
+		}
+	}
+	return out
+}
+
 // checkNode checks the text and attribute rules of a node, true if all pass
-func (v *validator) checkNode(n *html.Node, e *element, path string, sc scope) bool {
+func (v *validator) checkNode(n *html.Node, e *element, path string, sc scope, duplicates []duplicate) bool {
 	ok := true
 	if !e.text.empty() {
 		for _, f := range e.text.check(v.page.text(n)) {
@@ -271,6 +313,17 @@ func (v *validator) checkNode(n *html.Node, e *element, path string, sc scope) b
 			v.add(sc, sev, v.penaltyFor(sev, penalty), "attr:"+check.name, path+"@"+ar.attr, n, e.source, messages[i])
 			ok = false
 		}
+	}
+	for _, d := range duplicates {
+		sev, penalty := e.severity, e.penalty
+		if d.rule.severity != "" {
+			sev = d.rule.severity
+		}
+		if d.rule.penalty >= 0 {
+			penalty = d.rule.penalty
+		}
+		v.add(sc, sev, v.penaltyFor(sev, penalty), "attr:unique", path+"@"+d.rule.attr, n, e.source, fmt.Sprintf("duplicate value %q", d.value))
+		ok = false
 	}
 	return ok
 }
@@ -309,16 +362,19 @@ func (v *validator) validateContentModel(ctx *html.Node, e *element, path string
 		use  int
 		path string
 	}
+	defer v.push(e)()
 	tn := v.enterElement(e, path)
 	defer v.leave(tn)
 	var all []found
 	counted := map[*html.Node]bool{}
 	for i, use := range e.children {
 		nodes := v.page.candidates(ctx, use)
+		popUse := v.push(use)
 		for _, n := range v.checkOccurrence(ctx, use, nodes, path, sc, "occurrence") {
 			counted[n] = true
 		}
 		v.reportSurplus(use, nodes, path, sc, "occurrence")
+		popUse()
 		for j, n := range nodes {
 			all = append(all, found{node: n, use: i, path: joinPath(path, indexed(use.label, j, len(nodes)))})
 		}

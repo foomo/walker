@@ -33,6 +33,10 @@ type Root struct {
 	componentList []*component
 	markers       map[string]*component
 	shapes        map[string]*shape
+	// tags are all tags of the shape elements, see Tags
+	tags map[string]bool
+	// filter narrows the findings by tag, nil for all, see WithTags
+	filter *tagFilter
 }
 
 // LoadRoot loads and compiles all shapes below dir. Problems in shape files
@@ -51,6 +55,7 @@ func LoadRootOverlay(dir string, overlay map[string][]byte) (*Root, error) {
 		components: map[string]*component{},
 		markers:    map[string]*component{},
 		shapes:     map[string]*shape{},
+		tags:       map[string]bool{},
 	}
 	var errs LintErrors
 	// plain .html files - shape files before they were named *.semanticshape.html

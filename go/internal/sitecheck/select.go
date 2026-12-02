@@ -30,12 +30,19 @@ func (r *Rules) Select(tags, skip []string) (*Rules, error) {
 	known := r.Tags()
 	for _, tag := range tags {
 		if !slices.Contains(known, tag) {
-			if len(known) == 0 {
-				return nil, fmt.Errorf("no rule has the tag %q, the rules have no tags", tag)
-			}
-			return nil, fmt.Errorf("no rule has the tag %q, the tags are: %s", tag, strings.Join(known, ", "))
+			return nil, UnknownTagError(tag, known)
 		}
 	}
+	selected := r.Narrow(tags, skip)
+	if len(selected.List) == 0 {
+		return nil, NoRuleLeftError(tags, skip)
+	}
+	return selected, nil
+}
+
+// Narrow is Select without the checks for unknown tags and an empty result. An
+// empty result has no hosts and probes either, nothing is left to look at.
+func (r *Rules) Narrow(tags, skip []string) *Rules {
 	hasAny := func(rule Rule, wanted []string) bool {
 		return slices.ContainsFunc(rule.Tags, func(t string) bool { return slices.Contains(wanted, t) })
 	}
@@ -48,9 +55,22 @@ func (r *Rules) Select(tags, skip []string) (*Rules, error) {
 		selected.List = append(selected.List, rule)
 	}
 	if len(selected.List) == 0 {
-		return nil, fmt.Errorf("no rule is left after selecting the tags %s and skipping %s", quoteList(tags), quoteList(skip))
+		selected.Hosts, selected.Probes = nil, nil
 	}
-	return &selected, nil
+	return &selected
+}
+
+// UnknownTagError is the error for a tag that none of the known tags is.
+func UnknownTagError(tag string, known []string) error {
+	if len(known) == 0 {
+		return fmt.Errorf("no rule has the tag %q, the rules have no tags", tag)
+	}
+	return fmt.Errorf("no rule has the tag %q, the tags are: %s", tag, strings.Join(known, ", "))
+}
+
+// NoRuleLeftError is the error for a selection that leaves nothing to run.
+func NoRuleLeftError(tags, skip []string) error {
+	return fmt.Errorf("no rule is left after selecting the tags %s and skipping %s", quoteList(tags), quoteList(skip))
 }
 
 func quoteList(tags []string) string {

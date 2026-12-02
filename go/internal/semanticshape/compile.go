@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/andybalholm/cascadia"
 	"golang.org/x/net/html"
@@ -59,6 +60,8 @@ type element struct {
 	max      int // maximum score, computed after compiling
 	nodeMax  int // maximum score of one matched node
 	rules    string
+	// tags label the findings of this element, see Root.WithTags
+	tags []string
 }
 
 // wildcard is the scope of a val:wildcard - the wrappers to skip
@@ -133,12 +136,12 @@ func keySet(groups ...[]string) map[string]bool {
 }
 
 var allowedRules = map[kind]map[string]bool{
-	kindElement:  keySet(occurrenceKeys, textKeys, scoreKeys, findingKeys, []string{"attr", "attr-*", "open"}),
-	kindSelector: keySet(occurrenceKeys, textKeys, scoreKeys, findingKeys, []string{"attr", "attr-*", "open"}),
-	kindChoice:   keySet(occurrenceKeys, []string{"score-max"}, findingKeys),
-	kindSequence: keySet([]string{"score-max"}, findingKeys),
-	kindComp:     keySet(occurrenceKeys, []string{"score-max"}, findingKeys, []string{"open"}),
-	kindLD:       keySet(occurrenceKeys, []string{"score", "score-max"}, findingKeys),
+	kindElement:  keySet(occurrenceKeys, textKeys, scoreKeys, findingKeys, []string{"attr", "attr-*", "open", "tags"}),
+	kindSelector: keySet(occurrenceKeys, textKeys, scoreKeys, findingKeys, []string{"attr", "attr-*", "open", "tags"}),
+	kindChoice:   keySet(occurrenceKeys, []string{"score-max", "tags"}, findingKeys),
+	kindSequence: keySet([]string{"score-max", "tags"}, findingKeys),
+	kindComp:     keySet(occurrenceKeys, []string{"score-max", "tags"}, findingKeys, []string{"open"}),
+	kindLD:       keySet(occurrenceKeys, []string{"score", "score-max", "tags"}, findingKeys),
 	kindProp:     keySet([]string{"optional", "every"}, textKeys, []string{"value", "score", "severity", "penalty"}),
 }
 
@@ -297,6 +300,10 @@ func (c *compiler) applyRules(n *rawNode, e *element, rules []html.Attribute, in
 				c.errorf(n, "value: %s", err)
 				continue
 			}
+			if vr.unique != nil {
+				c.errorf(n, "value: unique only works on attributes of the matched nodes")
+				continue
+			}
 			e.value = vr
 		case "score":
 			if v, ok := number(a); ok {
@@ -329,6 +336,14 @@ func (c *compiler) applyRules(n *rawNode, e *element, rules []html.Attribute, in
 			if v, ok := number(a); ok {
 				e.penaltyMax = v
 			}
+		case "tags":
+			e.tags = splitTags(a.Val)
+			if len(e.tags) == 0 {
+				c.errorf(n, "tags needs at least one tag")
+			}
+			for _, tag := range e.tags {
+				c.root.tags[tag] = true
+			}
 		case "open":
 			e.open = true
 		case "every":
@@ -353,6 +368,11 @@ func (c *compiler) applyRules(n *rawNode, e *element, rules []html.Attribute, in
 	if e.occ.max != unbounded && e.occ.min > e.occ.max {
 		c.errorf(n, "min %d is greater than max %d", e.occ.min, e.occ.max)
 	}
+}
+
+// splitTags splits a tags value on spaces and commas
+func splitTags(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
 }
 
 func (c *compiler) compileNodes(nodes []*rawNode, parent *rawNode, skip *wildcard, inChoice bool) (elements []*element) {

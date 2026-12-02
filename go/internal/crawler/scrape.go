@@ -134,6 +134,10 @@ func scrape(
 			result.Checks = append(result.Checks, outcome.Findings...)
 			result.RulesRun = append(result.RulesRun, outcome.Ran...)
 			result.Hosts = checks.HostsOf(result.Evidence, nextDoc, &pageURL)
+			result.Subresources = checks.CollectSubresources(nextDoc, &pageURL)
+			if requested, errParse := url.Parse(targetURL); errParse == nil {
+				result.CrossPage = checks.CollectCrossPage(nextDoc, requested)
+			}
 		}
 
 		linkList, normalizedLinkList, errExtract := extractLinks(doc, baseURL)

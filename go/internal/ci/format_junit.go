@@ -4,17 +4,20 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 )
 
 type junitSuite struct {
-	XMLName  xml.Name    `xml:"testsuite"`
-	Name     string      `xml:"name,attr"`
-	Tests    int         `xml:"tests,attr"`
-	Failures int         `xml:"failures,attr"`
-	Errors   int         `xml:"errors,attr"`
-	Skipped  int         `xml:"skipped,attr"`
-	Cases    []junitCase `xml:"testcase"`
+	XMLName   xml.Name    `xml:"testsuite"`
+	Name      string      `xml:"name,attr"`
+	Tests     int         `xml:"tests,attr"`
+	Failures  int         `xml:"failures,attr"`
+	Errors    int         `xml:"errors,attr"`
+	Skipped   int         `xml:"skipped,attr"`
+	Time      string      `xml:"time,attr,omitempty"`
+	Timestamp string      `xml:"timestamp,attr,omitempty"`
+	Cases     []junitCase `xml:"testcase"`
 }
 
 type junitSuites struct {
@@ -48,6 +51,13 @@ func FormatJUnit(w io.Writer, run Run) error {
 		Failures: s.Failed,
 		Errors:   s.Errors,
 		Skipped:  s.Skipped,
+	}
+	// only this suite carries the time: tools add up the suites of a file
+	if run.Duration > 0 {
+		suite.Time = strconv.FormatFloat(run.Duration.Seconds(), 'f', 3, 64)
+	}
+	if !run.Started.IsZero() {
+		suite.Timestamp = run.Started.UTC().Format("2006-01-02T15:04:05")
 	}
 	for _, r := range run.Results {
 		c := junitCase{Classname: r.Group, Name: r.URL}
@@ -103,7 +113,7 @@ func junitChecks(run Run) junitSuite {
 		for _, r := range run.Results {
 			for _, f := range r.Checks {
 				if f.Rule == rule.ID && run.Policy.counts(f.Level) {
-					lines = append(lines, f.URL+": "+f.Message)
+					lines = append(lines, where(f)+": "+f.Message)
 					pages[r.URL] = true
 				}
 			}
@@ -148,11 +158,11 @@ func junitFindings(r PageResult) string {
 	var lines []string
 	if r.Report != nil {
 		for _, f := range r.Report.Findings {
-			lines = append(lines, fmt.Sprintf("%s %s %s: %s (%s)", f.Severity, f.Rule, f.Path, f.Message, f.Source))
+			lines = append(lines, fmt.Sprintf("%s %s %s: %s (%s)", f.Severity, label(f.Rule, f.Tags), f.Path, f.Message, f.Source))
 		}
 	}
 	for _, f := range r.Checks {
-		lines = append(lines, fmt.Sprintf("%s %s: %s (%s)", f.Level, ruleLabel(f), f.Message, f.URL))
+		lines = append(lines, fmt.Sprintf("%s %s: %s (%s)", f.Level, ruleLabel(f), f.Message, where(f)))
 	}
 	return strings.Join(lines, "\n")
 }

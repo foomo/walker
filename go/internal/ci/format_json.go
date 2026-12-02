@@ -3,15 +3,18 @@ package ci
 import (
 	"encoding/json"
 	"io"
+	"time"
 )
 
 type jsonReport struct {
-	Truncated bool        `json:"truncated"`
-	ShapeRoot string      `json:"shapeRoot"`
-	Summary   jsonSummary `json:"summary"`
-	Rules     []jsonRule  `json:"rules,omitempty"`
-	Hosts     []jsonHost  `json:"hosts,omitempty"`
-	Pages     []jsonPage  `json:"pages"`
+	StartedAt  string      `json:"startedAt,omitempty"`
+	DurationMs int64       `json:"durationMs,omitempty"`
+	Truncated  bool        `json:"truncated"`
+	ShapeRoot  string      `json:"shapeRoot"`
+	Summary    jsonSummary `json:"summary"`
+	Rules      []jsonRule  `json:"rules,omitempty"`
+	Hosts      []jsonHost  `json:"hosts,omitempty"`
+	Pages      []jsonPage  `json:"pages"`
 }
 
 type jsonSummary struct {
@@ -62,6 +65,7 @@ type jsonCheck struct {
 	Rule    string   `json:"rule"`
 	Tags    []string `json:"tags,omitempty"`
 	URL     string   `json:"url"`
+	Source  string   `json:"source,omitempty"`
 	Message string   `json:"message"`
 }
 
@@ -72,13 +76,14 @@ type jsonScore struct {
 }
 
 type jsonFinding struct {
-	Severity string `json:"severity"`
-	Rule     string `json:"rule"`
-	Path     string `json:"path"`
-	Message  string `json:"message"`
-	Locator  string `json:"locator"`
-	Source   string `json:"source"`
-	Penalty  int    `json:"penalty"`
+	Severity string   `json:"severity"`
+	Rule     string   `json:"rule"`
+	Tags     []string `json:"tags,omitempty"`
+	Path     string   `json:"path"`
+	Message  string   `json:"message"`
+	Locator  string   `json:"locator"`
+	Source   string   `json:"source"`
+	Penalty  int      `json:"penalty"`
 }
 
 func FormatJSON(w io.Writer, run Run) error {
@@ -89,10 +94,14 @@ func FormatJSON(w io.Writer, run Run) error {
 		Summary:   jsonSummary{Pages: s.Pages, Validated: s.Validated, Checked: s.Checked, Skipped: s.Skipped, Errors: s.Errors, Failed: s.Failed, Hosts: s.Hosts, HostsFailed: s.HostsFailed, HostsSkipped: s.HostsSkipped},
 		Pages:     make([]jsonPage, 0, len(run.Results)),
 	}
+	if !run.Started.IsZero() {
+		doc.StartedAt = run.Started.UTC().Format(time.RFC3339)
+	}
+	doc.DurationMs = run.Duration.Milliseconds()
 	for _, h := range run.Hosts {
 		host := jsonHost{Host: h.Host, Skipped: h.Skipped, Reason: h.Reason, Failed: len(run.Policy.BreaksHost(h)) > 0}
 		for _, f := range h.Checks {
-			host.Checks = append(host.Checks, jsonCheck{Level: string(f.Level), Rule: f.Rule, Tags: f.Tags, URL: f.URL, Message: f.Message})
+			host.Checks = append(host.Checks, jsonCheck{Level: string(f.Level), Rule: f.Rule, Tags: f.Tags, URL: f.URL, Source: f.Source, Message: f.Message})
 		}
 		doc.Hosts = append(doc.Hosts, host)
 	}
@@ -113,7 +122,7 @@ func FormatJSON(w io.Writer, run Run) error {
 			Probe:    r.Probe,
 		}
 		for _, f := range r.Checks {
-			page.Checks = append(page.Checks, jsonCheck{Level: string(f.Level), Rule: f.Rule, Tags: f.Tags, URL: f.URL, Message: f.Message})
+			page.Checks = append(page.Checks, jsonCheck{Level: string(f.Level), Rule: f.Rule, Tags: f.Tags, URL: f.URL, Source: f.Source, Message: f.Message})
 		}
 		if r.Report != nil {
 			page.Shape = r.Report.Shape
@@ -125,6 +134,7 @@ func FormatJSON(w io.Writer, run Run) error {
 				page.Findings = append(page.Findings, jsonFinding{
 					Severity: string(f.Severity),
 					Rule:     f.Rule,
+					Tags:     f.Tags,
 					Path:     f.Path,
 					Message:  f.Message,
 					Locator:  f.Locator,

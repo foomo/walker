@@ -48,4 +48,9 @@ type ScrapeResult struct {
 	// Hosts are the https hosts the response and its subresources touch, set
 	// when the checks have host rules
 	Hosts []string
+	// Subresources are the urls the page references for the subresource rules
+	// of the checks, they are fetched once after the walk
+	Subresources []SubresourceRef
+	// CrossPage are the values the page contributes to the cross-page rules
+	CrossPage []CrossPageValue
 }

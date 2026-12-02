@@ -28,4 +28,21 @@ type CheckFinding struct {
 	Level   ValidationLevel
 	URL     string
 	Message string
+	// Source is the page that referenced the url, for the rules that fetch what
+	// a page references; empty for the rest
+	Source string
+}
+
+// SubresourceRef is a url a page references that a subresource rule selected.
+type SubresourceRef struct {
+	Rule string
+	URL  string
+}
+
+// CrossPageValue is what a page contributes to a cross-page rule: the entity
+// it belongs to and the values read from it, sorted and distinct.
+type CrossPageValue struct {
+	Rule   string
+	Entity string
+	Values []string
 }

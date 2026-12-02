@@ -246,3 +246,33 @@ func TestCrawlTagLeavesOutTheShapesOfTheConfig(t *testing.T) {
 	assert.NotContains(t, stdout, "html/head", "a tag selection validates no shapes")
 	assert.Contains(t, stdout, "validated 0")
 }
+
+func TestValidateTagsSelectShapeElements(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte(`<html><head></head><body><h1>x</h1><img src="/a.jpg"></body></html>`))
+	}))
+	t.Cleanup(srv.Close)
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "shapes"), 0o755))
+	shape := `<html><head></head><body>
+		<val:selector for="img:not([alt])" forbidden tags="AC-62.1"/>
+		<h1 val:forbidden val:tags="AC-65.1"/>
+	</body></html>`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "shapes", "default.semanticshape.html"), []byte(shape), 0o644))
+
+	code, stdout, stderr := runCLI(t, "validate", "--spec", dir, "--tag", "AC-62.1", srv.URL+"/")
+	assert.Equal(t, 3, code, stdout+stderr)
+	assert.Contains(t, stdout, "occurrence [AC-62.1]")
+	assert.NotContains(t, stdout, "AC-65.1")
+	assert.Contains(t, stdout, "no score")
+
+	code, stdout, _ = runCLI(t, "validate", "--spec", dir, "--skip-tag", "AC-62.1", srv.URL+"/")
+	assert.Equal(t, 3, code)
+	assert.Contains(t, stdout, "[AC-65.1]")
+	assert.NotContains(t, stdout, "AC-62.1")
+
+	code, _, stderr = runCLI(t, "validate", "--spec", dir, "--tag", "nope", srv.URL+"/")
+	assert.Equal(t, 1, code)
+	assert.Contains(t, stderr, `no rule has the tag "nope", the tags are: AC-62.1, AC-65.1`)
+}

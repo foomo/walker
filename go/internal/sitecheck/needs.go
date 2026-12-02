@@ -15,7 +15,7 @@ func (r *Rules) HeaderNames() []string {
 		if !r.active(rule) || rule.hostScoped() {
 			continue
 		}
-		if rule.Type == "header" {
+		if rule.Type == "header" || (rule.Type == "subresource" && rule.Check == "header") {
 			names[http.CanonicalHeaderKey(rule.Name)] = true
 		}
 		if rule.When.ContentType != "" {

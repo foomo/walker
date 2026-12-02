@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/andybalholm/cascadia"
 	yaml "gopkg.in/yaml.v3"
 )
 
@@ -47,9 +48,21 @@ type Rule struct {
 	Verify     bool        `yaml:"verify"`
 	Names      []string    `yaml:"names"`
 	MinDays    int         `yaml:"min-days"`
+	Select     StringList  `yaml:"select"`
+	Sample     int         `yaml:"sample"`
+	Request    *Request    `yaml:"request"`
+	Check      string      `yaml:"check"`
+	GroupBy    string      `yaml:"group-by"`
+	Attr       string      `yaml:"attr"`
 
 	line     int
 	keyLines map[string]int
+	groupRe  *regexp.Regexp
+}
+
+// Request is what a subresource rule changes about its requests.
+type Request struct {
+	Headers map[string]string `yaml:"headers"`
 }
 
 type When struct {
@@ -102,6 +115,7 @@ func (e LintErrors) Error() string {
 var ruleTypes = map[string]bool{
 	"header": true, "proto": true, "status": true, "redirect": true,
 	"subresource-scheme": true, "link-scheme": true, "tls": true, "certificate": true,
+	"subresource": true, "cross-page": true,
 }
 
 var yamlLine = regexp.MustCompile(`line (\d+): (.*)`)
@@ -277,6 +291,10 @@ func lintType(rule *Rule, add func(string, string, ...any)) {
 		if rule.Forbid == "" {
 			add("", "forbid is required")
 		}
+	case "subresource":
+		lintSubresource(rule, add)
+	case "cross-page":
+		lintCrossPage(rule, add)
 	case "tls":
 		if len(rule.Accept) == 0 && len(rule.Refuse) == 0 {
 			add("", "needs accept or refuse")
@@ -290,5 +308,65 @@ func lintType(rule *Rule, add func(string, string, ...any)) {
 		if !rule.Verify && len(rule.Names) == 0 && rule.MinDays <= 0 {
 			add("", "certificate rule needs one of verify, names, min-days")
 		}
+	}
+}
+
+// subresourceChecks are the response rule types a subresource rule can run
+var subresourceChecks = []string{"header", "status", "redirect"}
+
+func lintSubresource(rule *Rule, add func(string, string, ...any)) {
+	if len(rule.Select) == 0 {
+		add("select", "select is required")
+	}
+	for _, sel := range rule.Select {
+		if _, err := cascadia.Compile(sel); err != nil || strings.TrimSpace(sel) == "" {
+			add("select", "invalid selector %q", sel)
+		}
+	}
+	if rule.Sample < 0 {
+		add("sample", "sample must not be negative")
+	}
+	if rule.Request != nil {
+		for name := range rule.Request.Headers {
+			if strings.TrimSpace(name) == "" {
+				add("request", "header names must not be empty")
+			}
+		}
+	}
+	switch {
+	case rule.Check == "":
+		add("check", "check is required, one of %s", strings.Join(subresourceChecks, ", "))
+	case !slices.Contains(subresourceChecks, rule.Check):
+		add("check", "unknown check %q, want %s", rule.Check, strings.Join(subresourceChecks, ", "))
+	default:
+		inner := *rule
+		inner.Type = rule.Check
+		lintType(&inner, add)
+	}
+}
+
+func lintCrossPage(rule *Rule, add func(string, string, ...any)) {
+	if rule.GroupBy == "" {
+		add("group-by", "group-by is required")
+	} else if re, err := regexp.Compile(rule.GroupBy); err != nil {
+		add("group-by", "regex: %v", err)
+	} else if re.NumSubexp() < 1 {
+		add("group-by", "group-by needs a capture group, it names the entity")
+	} else {
+		rule.groupRe = re
+	}
+	if len(rule.Select) == 0 {
+		add("select", "select is required")
+	}
+	for _, sel := range rule.Select {
+		if _, err := cascadia.Compile(sel); err != nil || strings.TrimSpace(sel) == "" {
+			add("select", "invalid selector %q", sel)
+		}
+	}
+	if rule.Attr == "" {
+		add("attr", "attr is required")
+	}
+	if len(rule.Expect) > 1 || (len(rule.Expect) == 1 && rule.Expect[0] != "same") {
+		add("expect", "expect is same, the only mode")
 	}
 }

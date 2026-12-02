@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 
+	"github.com/foomo/walker/go/internal/ci"
 	"github.com/foomo/walker/go/internal/semanticshape"
 	"github.com/foomo/walker/go/internal/sitecheck"
 )
@@ -98,11 +99,11 @@ type tagFlags struct {
 }
 
 func (t *tagFlags) register(fs *flag.FlagSet) {
-	fs.Func("tag", "run only the checks with this tag, repeatable; shapes have no tags and are left out", func(s string) error {
+	fs.Func("tag", "run only the checks and shape elements with this tag, repeatable", func(s string) error {
 		t.tags = append(t.tags, s)
 		return nil
 	})
-	fs.Func("skip-tag", "leave out the checks with this tag, repeatable, wins over --tag", func(s string) error {
+	fs.Func("skip-tag", "leave out the checks and shape elements with this tag, repeatable, wins over --tag", func(s string) error {
 		t.skip = append(t.skip, s)
 		return nil
 	})
@@ -114,27 +115,24 @@ func (c *cli) selectTags(command string, t tagFlags, root *semanticshape.Root, r
 	if len(t.tags) == 0 && len(t.skip) == 0 {
 		return root, rules, true
 	}
-	if rules == nil {
+	known := ci.Tags(root, rules)
+	if len(known) == 0 {
 		if len(t.tags) > 0 {
-			fmt.Fprintf(c.stderr, "%s: --tag selects site checks and there are none, pass --spec with a checks.yaml or --checks\n", command)
+			fmt.Fprintf(c.stderr, "%s: --tag selects checks and shape elements by their tags and there are none, pass --spec or --checks with tagged rules\n", command)
 			return nil, nil, false
 		}
 		return root, rules, true
 	}
-	selected, err := rules.Select(t.tags, t.skip)
+	selectedRoot, selected, err := ci.SelectTags(root, rules, t.tags, t.skip)
 	if err != nil {
 		fmt.Fprintf(c.stderr, "%s: %v\n", command, err)
 		return nil, nil, false
 	}
-	known := rules.Tags()
 	for _, tag := range t.skip {
 		if !slices.Contains(known, tag) {
 			c.log.Warn("no rule has this tag, nothing is skipped", "tag", tag)
 		}
 	}
-	if len(t.tags) > 0 {
-		root = nil
-	}
-	c.log.Info("selected checks", "tags", t.tags, "skip", t.skip, "rules", len(selected.List))
-	return root, selected, true
+	c.log.Info("selected checks", "tags", t.tags, "skip", t.skip)
+	return selectedRoot, selected, true
 }

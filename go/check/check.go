@@ -74,39 +74,33 @@ func Load(dir string) (*Spec, error) {
 	return spec, nil
 }
 
-// Tags lists the tags of the checks, sorted.
+// Tags lists the tags of the checks and the shapes, sorted.
 func (s *Spec) Tags() []string {
-	if s == nil || s.checks == nil {
+	if s == nil {
 		return nil
 	}
-	return s.checks.Tags()
+	return ci.Tags(s.shapes, s.checks)
 }
 
-// Select returns a spec that runs only some of the checks: with tags, the checks
-// that have at least one of them, and without the checks that have any of
-// skipTags, which wins. Shapes have no tags, so a selection by tags leaves them
-// out; skipping tags keeps them. A tag that no check has is an error - selecting
-// nothing would pass for the wrong reason. The spec itself is not changed.
+// Select returns a spec that runs only some of the checks and shape elements:
+// with tags, those that have at least one of them, and without those that have
+// any of skipTags, which wins. A selection by tags keeps the shape elements that
+// carry a tag, the others report nothing, and the pages get no score. A tag that
+// neither a check nor a shape element has is an error - selecting nothing would
+// pass for the wrong reason. The spec itself is not changed.
 func (s *Spec) Select(tags, skipTags []string) (*Spec, error) {
 	if s == nil {
 		return nil, errors.New("no spec")
 	}
-	selected := *s
-	if len(tags) > 0 {
-		selected.shapes, selected.shapesDir = nil, ""
-	}
-	if s.checks == nil {
-		if len(tags) > 0 {
-			return nil, errors.New("the spec has no checks to select tags from")
-		}
-		return &selected, nil
-	}
-	rules, err := s.checks.Select(tags, skipTags)
+	shapes, checks, err := ci.SelectTags(s.shapes, s.checks, tags, skipTags)
 	if err != nil {
 		return nil, err
 	}
-	selected.checks = rules
-	return &selected, nil
+	selected := &Spec{shapes: shapes, checks: checks}
+	if shapes != nil {
+		selected.shapesDir = s.shapesDir
+	}
+	return selected, nil
 }
 
 // Options are shared by Pages and Crawl.
@@ -115,11 +109,20 @@ type Options struct {
 	GroupHeader string
 	// Group applies to every target of Pages, instead of the header
 	Group string
+	// Groups are the shape groups of single targets of Pages, keyed by the
+	// target exactly as passed (a path if BaseURL is set). The group of a target
+	// is Groups[target], else Group, else the response header, else "default".
+	Groups map[string]string
 	// BaseURL is scheme://host, Pages only: the targets are then paths like
 	// "/product/1" and the probes of the spec that are paths are joined to it
 	BaseURL string
 	// Agent is the user agent, default foomo-walker
 	Agent string
+	// Headers are sent with every request of Pages, and with the probes and the
+	// subresources of Crawl: authentication, cookies. The crawler fetches its own
+	// pages without them. A header of a subresource rule replaces the one of
+	// the same name here.
+	Headers http.Header
 	// Concurrency is the number of requests in flight, default 4 for Pages
 	// and 2 for Crawl - a crawl can take a site down
 	Concurrency int
@@ -167,16 +170,28 @@ func Pages(ctx context.Context, spec *Spec, targets []string, opts Options) (*Re
 	if len(targets) == 0 && (spec.checks == nil || len(spec.checks.Probes) == 0) {
 		return nil, errors.New("no targets")
 	}
+	groups := opts.Groups
 	if opts.BaseURL != "" {
-		if targets, err = ci.ResolvePaths(opts.BaseURL, targets); err != nil {
+		resolved, err := ci.ResolvePaths(opts.BaseURL, targets)
+		if err != nil {
 			return nil, err
 		}
+		groups = make(map[string]string, len(opts.Groups))
+		for i, target := range targets {
+			if group, ok := opts.Groups[target]; ok {
+				groups[resolved[i]] = group
+			}
+		}
+		targets = resolved
 	}
+	started := time.Now()
 	results := ci.ValidatePages(spec.shapes, targets, ci.ValidateOptions{
 		BaseURL:     opts.BaseURL,
 		Group:       opts.Group,
+		Groups:      groups,
 		GroupHeader: opts.GroupHeader,
 		Agent:       opts.Agent,
+		Headers:     opts.Headers,
 		Timeout:     opts.Timeout,
 		Insecure:    opts.Insecure,
 		Concurrency: opts.Concurrency,
@@ -184,7 +199,7 @@ func Pages(ctx context.Context, spec *Spec, targets []string, opts Options) (*Re
 		Client:      opts.Client,
 		Context:     ctx,
 	})
-	return newResult(spec, policy, results, ci.CheckHosts(ctx, spec.checks, results, opts.hostProber()), false), nil
+	return newResult(spec, policy, results, ci.CheckHosts(ctx, spec.checks, results, opts.hostProber()), false, started), nil
 }
 
 func (o Options) hostProber() sitecheck.HostProber {
@@ -250,14 +265,15 @@ func Crawl(ctx context.Context, spec *Spec, site Site, opts Options) (*Result, e
 		MaxPages:  site.MaxPages,
 		ShapeRoot: spec.shapes,
 		Checks:    spec.checks,
-		Probe:     ci.ValidateOptions{Agent: agent, Timeout: opts.Timeout, Insecure: true, Concurrency: concurrency, Client: opts.Client},
+		Probe:     ci.ValidateOptions{Agent: agent, Headers: opts.Headers, Timeout: opts.Timeout, Insecure: true, Concurrency: concurrency, Client: opts.Client},
 	}
 	if site.MaxPages > 0 {
 		crawlOpts.PollEvery = 100 * time.Millisecond
 	}
+	started := time.Now()
 	results, truncated, err := ci.Crawl(ctx, conf, crawlOpts)
 	if err != nil {
 		return nil, err
 	}
-	return newResult(spec, policy, results, ci.CheckHosts(ctx, spec.checks, results, opts.hostProber()), truncated), nil
+	return newResult(spec, policy, results, ci.CheckHosts(ctx, spec.checks, results, opts.hostProber()), truncated, started), nil
 }

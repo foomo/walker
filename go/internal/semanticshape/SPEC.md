@@ -251,12 +251,42 @@ the value `""`.
 | `one-of:a\|b\|c` | value equals one of the alternatives |
 | `url` / `url:absolute` | value parses as a URL / as an absolute `http(s)` URL |
 | `regex:<re>` | Go regexp matches. Must be the **last** rule: everything after `regex:` is the expression, unescaped, including `;` and `:` |
+| `unique`, `unique:max-duplicates=n` | the value differs from every other matched node's, see below |
 | `severity:<s>`, `penalty:<n>` | not checks: override severity / penalty for this attribute's findings |
 
 Finding rule: `attr:<rule>`, path suffix `@<name>`, e.g. `html/head/meta[name=description]@content`.
 
+`unique` is the one attribute rule that looks at all nodes an element matched
+instead of one. In document order, a node whose value was seen more than
+`max-duplicates` times before it (default 0) is a finding, naming the value.
+`<val:selector for="main img" attr-alt="unique"/>` gives n-1 findings for n
+identical alts and none for n distinct ones; with `unique:max-duplicates=1` one
+duplicate passes. Empty values compare like any other value, so images without
+alt text repeat each other. Only the nodes that count (the first `max`) are
+compared. `unique` is not allowed in the `value` of a `val:prop`.
+
 `val:attr="name; rules"` (v1) is still accepted. It allows only one attribute
 per element, because an element can't carry `val:attr` twice.
+
+### 4.3.1 Tags
+
+`val:tags="AC-62.1 req-10"` (`tags="…"` on `val:*` elements) labels an element.
+Tags are separated by spaces or commas, are not inherited, and are carried by
+every finding the element produces (`Finding.Tags`, shown as `rule [tag, tag]`
+in the text and JUnit report, as `tags` in JSON, in the title of a GitHub
+annotation). The validator takes them to narrow a run (`Root.WithTags`,
+`--tag` / `--skip-tag` of the validator, `check.Spec.Select`):
+
+- with `include`, only elements that carry one of the tags produce findings;
+  their ancestors stay for structure and produce none of their own
+- an element that carries a skipped tag, and everything below it, produces no
+  findings; skipping wins over including
+- the maximum score is not computed for such a run, `Report.Score` is nil, because
+  it would count elements that were left out
+- a tag that no shape element and no check has is an error of the selection
+
+`val:tags` is allowed on elements, `val:selector`, `val:comp`, `val:choice`,
+`val:sequence` and `val:ld`.
 
 ### 4.4 Severity and penalty
 

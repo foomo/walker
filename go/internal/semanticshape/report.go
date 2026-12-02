@@ -23,6 +23,8 @@ type Finding struct {
 	Component string
 	// Source is the shape file and line of the rule
 	Source string
+	// Tags are the tags of the shape element that produced the finding
+	Tags []string
 }
 
 // ScoreNode is the score of a shape element, for drill down
@@ -80,14 +82,21 @@ func percent(points, max int) string {
 // Print the report as text
 func (r *Report) Print(w io.Writer) {
 	fmt.Fprintf(w, "shape %s (group %s)\n", r.Shape, r.Group)
-	fmt.Fprintf(w, "score %d/%d (%s), penalty %d, findings: %d error, %d warn, %d info\n",
-		r.Score.Points, r.Score.Max, percent(r.Score.Points, r.Score.Max), r.Penalty,
-		r.Count(SeverityError), r.Count(SeverityWarn), r.Count(SeverityInfo))
+	score := "no score"
+	if r.Score != nil {
+		score = fmt.Sprintf("score %d/%d (%s)", r.Score.Points, r.Score.Max, percent(r.Score.Points, r.Score.Max))
+	}
+	fmt.Fprintf(w, "%s, penalty %d, findings: %d error, %d warn, %d info\n",
+		score, r.Penalty, r.Count(SeverityError), r.Count(SeverityWarn), r.Count(SeverityInfo))
 	if len(r.Findings) > 0 {
 		fmt.Fprintln(w)
 		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 		for _, f := range r.Findings {
-			fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\n", f.Severity, f.Penalty, f.Rule, f.Path, f.Message)
+			rule := f.Rule
+			if len(f.Tags) > 0 {
+				rule += " [" + strings.Join(f.Tags, ", ") + "]"
+			}
+			fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\n", f.Severity, f.Penalty, rule, f.Path, f.Message)
 			fmt.Fprintf(tw, "\t\t\t%s\t%s\n", f.Locator, f.Source)
 		}
 		tw.Flush()
@@ -113,6 +122,9 @@ func (r *Report) Print(w io.Writer) {
 		for _, c := range s.Children {
 			printScore(c, depth+1)
 		}
+	}
+	if r.Score == nil {
+		return
 	}
 	for _, s := range r.Score.Children {
 		printScore(s, 0)

@@ -5,6 +5,7 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/foomo/walker/go/internal/ci"
 	"github.com/foomo/walker/go/internal/sitecheck"
@@ -33,10 +34,12 @@ type Finding struct {
 	Level string
 	// Rule is the shape rule or the id of the check
 	Rule string
-	// Tags are the free-form tags of a check, eg the criteria it serves
+	// Tags are the free-form tags of a check or of the shape element, eg the
+	// criteria it serves
 	Tags    []string
 	Message string
-	// Source is the shape file and line of a shape finding
+	// Source is the shape file and line of a shape finding; for a check of a
+	// subresource it is the page that referenced the url
 	Source string
 	// URL is the url the finding is about: for a check, the request or the
 	// redirect hop that broke the rule
@@ -104,8 +107,8 @@ type Result struct {
 	run ci.Run
 }
 
-func newResult(spec *Spec, policy ci.Policy, results []ci.PageResult, hosts []ci.HostResult, truncated bool) *Result {
-	run := ci.Run{Results: results, Hosts: hosts, Policy: policy, ShapeRoot: spec.shapesDir, Truncated: truncated}
+func newResult(spec *Spec, policy ci.Policy, results []ci.PageResult, hosts []ci.HostResult, truncated bool, started time.Time) *Result {
+	run := ci.Run{Results: results, Hosts: hosts, Policy: policy, ShapeRoot: spec.shapesDir, Truncated: truncated, Started: started, Duration: time.Since(started)}
 	if spec.checks != nil {
 		run.Rules = spec.checks.Active()
 	}
@@ -122,7 +125,7 @@ func newResult(spec *Spec, policy ci.Policy, results []ci.PageResult, hosts []ci
 func convertHost(h ci.HostResult, policy ci.Policy) Host {
 	host := Host{Host: h.Host, Skipped: h.Skipped, Reason: h.Reason, Reasons: policy.BreaksHost(h), Passed: sitecheck.Outcome{Findings: h.Checks, Ran: h.Ran}.Passed()}
 	for _, f := range h.Checks {
-		host.Findings = append(host.Findings, Finding{Kind: "check", Level: checkLevel(f.Level), Rule: f.Rule, Tags: f.Tags, Message: f.Message, URL: f.URL})
+		host.Findings = append(host.Findings, Finding{Kind: "check", Level: checkLevel(f.Level), Rule: f.Rule, Tags: f.Tags, Message: f.Message, Source: f.Source, URL: f.URL})
 	}
 	host.Failed = len(host.Reasons) > 0
 	return host
@@ -142,11 +145,11 @@ func convertPage(r ci.PageResult, policy ci.Policy) Page {
 			p.Score = &Score{Points: r.Report.Score.Points, Max: r.Report.Score.Max, Percent: r.Report.Percent()}
 		}
 		for _, f := range r.Report.Findings {
-			p.Findings = append(p.Findings, Finding{Kind: "shape", Level: string(f.Severity), Rule: f.Rule, Message: f.Message, Source: f.Source, URL: r.URL})
+			p.Findings = append(p.Findings, Finding{Kind: "shape", Level: string(f.Severity), Rule: f.Rule, Tags: f.Tags, Message: f.Message, Source: f.Source, URL: r.URL})
 		}
 	}
 	for _, f := range r.Checks {
-		p.Findings = append(p.Findings, Finding{Kind: "check", Level: checkLevel(f.Level), Rule: f.Rule, Tags: f.Tags, Message: f.Message, URL: f.URL})
+		p.Findings = append(p.Findings, Finding{Kind: "check", Level: checkLevel(f.Level), Rule: f.Rule, Tags: f.Tags, Message: f.Message, Source: f.Source, URL: f.URL})
 	}
 	p.Passed = sitecheck.Outcome{Findings: r.Checks, Ran: r.Ran}.Passed()
 	p.Reasons = policy.Breaks(r)
@@ -160,6 +163,9 @@ func checkLevel(l vo.ValidationLevel) string {
 	}
 	return string(l)
 }
+
+// Duration is how long the run took: loading, crawling and the host checks.
+func (r *Result) Duration() time.Duration { return r.run.Duration }
 
 // ExitCode is 0 for a clean result, 2 if a page could not be checked, the crawl
 // was cut short or nothing was checked, and 3 if the policy is broken.

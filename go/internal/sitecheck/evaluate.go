@@ -55,37 +55,43 @@ func (r *Rules) CheckResponse(ev vo.ResponseEvidence, kind string) Outcome {
 		if !r.active(rule) || rule.hostScoped() || (rule.When.Kind != "" && rule.When.Kind != kind) {
 			continue
 		}
-		ran := false
-		switch rule.Type {
-		case "header":
-			for _, h := range rule.hops(ev) {
-				ran = true
-				out.Findings = append(out.Findings, rule.checkHeader(h)...)
-			}
-		case "proto":
-			for _, h := range rule.hops(ev) {
-				ran = true
-				if !slices.Contains(rule.Expect, h.Proto) {
-					out.Findings = append(out.Findings, rule.finding(h.URL, "protocol %s, want %s", h.Proto, strings.Join(rule.Expect, " or ")))
-				}
-			}
-		case "status":
-			for _, h := range rule.hops(ev) {
-				ran = true
-				if !slices.ContainsFunc(rule.Expect, func(p string) bool { return statusMatches(p, h.Status) }) {
-					out.Findings = append(out.Findings, rule.finding(h.URL, "status %d, want %s", h.Status, strings.Join(rule.Expect, " or ")))
-				}
-			}
-		case "redirect":
-			var findings []vo.CheckFinding
-			findings, ran = rule.checkRedirect(ev)
-			out.Findings = append(out.Findings, findings...)
-		}
+		findings, ran := rule.evaluate(rule.Type, ev)
+		out.Findings = append(out.Findings, findings...)
 		if ran {
 			out.Ran = append(out.Ran, rule.ID)
 		}
 	}
 	return out
+}
+
+// evaluate runs the assertion of kind (header, proto, status or redirect) of
+// the rule on the hops of one request and says whether it applied. A subresource
+// rule runs its check on the response of the subresource this way.
+func (rule *Rule) evaluate(kind string, ev vo.ResponseEvidence) (findings []vo.CheckFinding, ran bool) {
+	switch kind {
+	case "header":
+		for _, h := range rule.hops(ev) {
+			ran = true
+			findings = append(findings, rule.checkHeader(h)...)
+		}
+	case "proto":
+		for _, h := range rule.hops(ev) {
+			ran = true
+			if !slices.Contains(rule.Expect, h.Proto) {
+				findings = append(findings, rule.finding(h.URL, "protocol %s, want %s", h.Proto, strings.Join(rule.Expect, " or ")))
+			}
+		}
+	case "status":
+		for _, h := range rule.hops(ev) {
+			ran = true
+			if !slices.ContainsFunc(rule.Expect, func(p string) bool { return statusMatches(p, h.Status) }) {
+				findings = append(findings, rule.finding(h.URL, "status %d, want %s", h.Status, strings.Join(rule.Expect, " or ")))
+			}
+		}
+	case "redirect":
+		findings, ran = rule.checkRedirect(ev)
+	}
+	return findings, ran
 }
 
 func (r *Rules) active(rule *Rule) bool {

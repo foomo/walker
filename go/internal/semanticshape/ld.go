@@ -11,6 +11,7 @@ import (
 // validateLD validates the JSON-LD objects of a type, page wide or inside the
 // current component instance
 func (v *validator) validateLD(ctx *html.Node, e *element, path string, sc scope) (int, *ScoreNode) {
+	defer v.push(e)()
 	var (
 		objects []ldObject
 		scripts []*html.Node

@@ -117,9 +117,17 @@ type valueCheck struct {
 
 // valueRules is a parsed rule list, used for attributes and JSON-LD values
 type valueRules struct {
-	checks   []valueCheck
+	checks []valueCheck
+	// unique is set by the rule unique, it needs all nodes of an element
+	unique   *uniqueRule
 	severity Severity // "" = the element's severity
 	penalty  int      // -1 = the element's penalty
+}
+
+// uniqueRule makes the values of the nodes of one element differ: a node whose
+// value was seen more than maxDuplicates times before it is a finding
+type uniqueRule struct {
+	maxDuplicates int
 }
 
 // attrRule validates the value of one attribute
@@ -200,6 +208,17 @@ func parseValueRules(spec string) (rules valueRules, err error) {
 			default:
 				return rules, fmt.Errorf("unknown url rule %q, expected url or url:absolute", arg)
 			}
+		case "unique":
+			u := &uniqueRule{}
+			if hasArg && arg != "" {
+				key, value, _ := strings.Cut(arg, "=")
+				n, errAtoi := strconv.Atoi(strings.TrimSpace(value))
+				if strings.TrimSpace(key) != "max-duplicates" || errAtoi != nil || n < 0 {
+					return rules, fmt.Errorf("unknown unique option %q, expected unique or unique:max-duplicates=n", arg)
+				}
+				u.maxDuplicates = n
+			}
+			rules.unique = u
 		case "regex":
 			re, errCompile := regexp.Compile(strings.TrimSpace(arg))
 			if errCompile != nil {

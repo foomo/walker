@@ -87,7 +87,11 @@ loop:
 		startURLs = append(startURLs, strings.TrimRight(c.Target.BaseURL, "/")+p)
 	}
 	results = FromStatus(status, startURLs)
-	return append(results, crawlProbes(ctx, results, c.Target.BaseURL, opts)...), truncated, nil
+	results = append(results, crawlProbes(ctx, results, c.Target.BaseURL, opts)...)
+	across := opts.Probe
+	across.Checks, across.Context = opts.Checks, ctx
+	checkAcrossPages(opts.Checks, results, across)
+	return results, truncated, nil
 }
 
 // idleSchedule is a 24h interval whose first slot starts at now, so the walker
@@ -140,7 +144,7 @@ func FromStatus(st vo.Status, startURLs []string) []PageResult {
 			url = key
 		}
 		seen[url] = true
-		res := PageResult{URL: url, Status: r.Code, Group: r.Group, Checks: r.Checks, Ran: r.RulesRun, Hosts: r.Hosts}
+		res := PageResult{URL: url, Status: r.Code, Group: r.Group, Checks: r.Checks, Ran: r.RulesRun, Hosts: r.Hosts, Subresources: r.Subresources, CrossPage: r.CrossPage}
 		loadFailure := ""
 		switch {
 		case r.Error != "":

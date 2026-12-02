@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"strings"
+	"time"
 
 	"github.com/foomo/walker/go/internal/vo"
 )
@@ -90,6 +91,9 @@ func FormatText(w io.Writer, run Run) error {
 		}
 		line(code, "hosts %d, failed %d, not checked %d", s.Hosts, s.HostsFailed, s.HostsSkipped)
 	}
+	if run.Duration > 0 {
+		line(ansiDim, "done in %s", run.Duration.Round(100*time.Millisecond))
+	}
 	return out.err
 }
 
@@ -109,7 +113,7 @@ func checkLines(out *errWriter, p painter, ran []string, findings []vo.CheckFind
 		case vo.ValidationLevelWarning:
 			code = ansiYellow
 		}
-		out.printf("%s\n", p.paint(code, fmt.Sprintf("check %s %s: %s (%s)", f.Level, ruleLabel(f), f.Message, f.URL)))
+		out.printf("%s\n", p.paint(code, fmt.Sprintf("check %s %s: %s (%s)", f.Level, ruleLabel(f), f.Message, where(f))))
 	}
 	seen := map[string]bool{}
 	for _, id := range ran {
@@ -138,3 +142,11 @@ func label(id string, tags []string) string {
 }
 
 func ruleLabel(f vo.CheckFinding) string { return label(f.Rule, f.Tags) }
+
+// where is the url of a finding, followed by the page that referenced it
+func where(f vo.CheckFinding) string {
+	if f.Source == "" {
+		return f.URL
+	}
+	return f.URL + ", on " + f.Source
+}

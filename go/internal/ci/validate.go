@@ -28,7 +28,10 @@ const (
 type ValidateOptions struct {
 	// Group applies to every target; empty takes it from the response header
 	// GroupHeader, then "default"
-	Group       string
+	Group string
+	// Groups are the groups of single targets, keyed by the target as passed to
+	// ValidatePages; they win over Group
+	Groups      map[string]string
 	GroupHeader string
 	Agent       string
 	Headers     http.Header
@@ -71,21 +74,8 @@ func Probes(urls []string, opts ValidateOptions) []PageResult {
 }
 
 func fetchAll(root *semanticshape.Root, targets, probes []string, opts ValidateOptions) []PageResult {
-	if opts.Agent == "" {
-		opts.Agent = "foomo-walker"
-	}
-	if opts.Timeout <= 0 {
-		opts.Timeout = 30 * time.Second
-	}
-	if opts.Concurrency <= 0 {
-		opts.Concurrency = 4
-	}
-	client := opts.Client
-	if client == nil {
-		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: opts.Insecure}
-		client = &http.Client{Timeout: opts.Timeout, Transport: transport}
-	}
+	opts = opts.withDefaults()
+	client := opts.httpClient()
 
 	all := append(slices.Clone(targets), probes...)
 	results := make([]PageResult, len(all))
@@ -105,7 +95,30 @@ func fetchAll(root *semanticshape.Root, targets, probes []string, opts ValidateO
 		}()
 	}
 	wg.Wait()
+	checkAcrossPages(opts.Checks, results, opts)
 	return results
+}
+
+func (opts ValidateOptions) withDefaults() ValidateOptions {
+	if opts.Agent == "" {
+		opts.Agent = "foomo-walker"
+	}
+	if opts.Timeout <= 0 {
+		opts.Timeout = 30 * time.Second
+	}
+	if opts.Concurrency <= 0 {
+		opts.Concurrency = 4
+	}
+	return opts
+}
+
+func (opts ValidateOptions) httpClient() *http.Client {
+	if opts.Client != nil {
+		return opts.Client
+	}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: opts.Insecure}
+	return &http.Client{Timeout: opts.Timeout, Transport: transport}
 }
 
 type loaded struct {
@@ -147,9 +160,16 @@ func validatePage(root *semanticshape.Root, client *http.Client, target string, 
 			res.Checks = append(res.Checks, outcome.Findings...)
 			res.Ran = mergeRan(res.Ran, outcome.Ran)
 			res.Hosts = opts.Checks.HostsOf(page.evidence, doc, &pageURL)
+			res.Subresources = opts.Checks.CollectSubresources(doc, &pageURL)
+			if requested, errParse := url.Parse(target); errParse == nil {
+				res.CrossPage = opts.Checks.CollectCrossPage(doc, requested)
+			}
 		}
 	}
-	group := opts.Group
+	group := opts.Groups[target]
+	if group == "" {
+		group = opts.Group
+	}
 	if group == "" {
 		group = page.group
 	}
@@ -193,6 +213,11 @@ func probeURL(client *http.Client, target string, opts ValidateOptions) PageResu
 }
 
 func get(client *http.Client, target string, opts ValidateOptions) (*http.Response, error) {
+	return getWith(client, target, opts, nil)
+}
+
+// getWith is get with request headers that replace the ones of opts
+func getWith(client *http.Client, target string, opts ValidateOptions, headers http.Header) (*http.Response, error) {
 	ctx := opts.Context
 	if ctx == nil {
 		ctx = context.Background()
@@ -203,6 +228,9 @@ func get(client *http.Client, target string, opts ValidateOptions) (*http.Respon
 	}
 	req.Header.Set("User-Agent", opts.Agent)
 	for k, v := range opts.Headers {
+		req.Header[http.CanonicalHeaderKey(k)] = v
+	}
+	for k, v := range headers {
 		req.Header[http.CanonicalHeaderKey(k)] = v
 	}
 	return client.Do(req)

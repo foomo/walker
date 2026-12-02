@@ -204,6 +204,30 @@ Rule types (the full set of the first version):
   `embed`, `object`) with a forbidden scheme, `ignore` for exceptions. Plain
   `a href` is a separate warning-level `link-scheme` type, because a link is a
   navigation and costs a redirect, not mixed content.
+- `subresource`: fetches what the pages reference and checks the responses.
+  `select` (CSS selectors, one or a list) picks elements of each page; their
+  `src` and every candidate url of their `srcset` are resolved against the
+  final page url (`data:` uris, fragments and anything but http(s) are
+  dropped). `check` is `header`, `status` or `redirect` and takes the fields of
+  that rule type, so the assertion code is shared. `request.headers` are sent
+  with the request, replacing the global ones of the same name. `sample: n`
+  keeps the first n distinct urls of the run in sorted order (0 = all), so two
+  runs check the same urls. A url is fetched once per distinct (url, request
+  headers) pair over the whole run, whatever the number of rules and pages; the
+  body is not read. A finding's `url` is the subresource, `source` the page that
+  referenced it (the first in sorted order); the rule counts as run only on a
+  page that is the source of a selected url. A failed request is a finding.
+  Findings and passes are attached to the source page, after all pages are
+  done (`ci` `checkAcrossPages`, in `Pages` and in `Crawl`).
+- `cross-page`: the same entity on several pages has the same values.
+  `group-by` is a regex on the path of the requested url (not the final one,
+  without the query) with a capture group that names the entity; only matching
+  pages take part. `select` and `attr` read a sorted set of values from each
+  page, `expect: same` (the only mode, the default) compares them. A group of
+  one page is not evaluated. The reference is the most common set, on a tie
+  the one of the first page in sorted order; every other page gets a finding
+  that names the entity, the pages it differs from and the extra and missing
+  values.
 - `tls` (host): versions that must complete or must fail a handshake.
 - `certificate` (host): verified chain, names covered, days left. A missing
   intermediate is a verify failure, which is stricter than a browser that

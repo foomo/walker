@@ -4,6 +4,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"time"
 
 	"github.com/foomo/walker/go/internal/ci"
 	"github.com/foomo/walker/go/internal/config"
@@ -87,13 +88,14 @@ func (c *cli) crawl(args []string) int {
 
 	// like the walker, the crawl does not verify TLS, and neither do its probes
 	probe := ci.ValidateOptions{Agent: conf.Agent, Insecure: true, Concurrency: conf.Concurrency}
+	started := time.Now()
 	results, truncated, err := ci.Crawl(context.Background(), conf, ci.CrawlOptions{MaxPages: maxPages, ShapeRoot: root, Checks: rules, Probe: probe})
 	if err != nil {
 		c.log.Error("could not crawl", "target", conf.Target.BaseURL, "error", err)
 		return 2
 	}
 	hosts := ci.CheckHosts(context.Background(), rules, results, sitecheck.HostProber{})
-	run := ci.Run{Results: results, Hosts: hosts, Policy: policy, ShapeRoot: conf.ShapeRoot, Truncated: truncated, Rules: activeRules(rules)}
+	run := ci.Run{Results: results, Hosts: hosts, Policy: policy, ShapeRoot: conf.ShapeRoot, Truncated: truncated, Rules: activeRules(rules), Started: started, Duration: time.Since(started)}
 	return c.finish(out, formatter, run)
 }
 

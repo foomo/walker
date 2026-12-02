@@ -95,9 +95,10 @@ func (c *cli) validate(args []string) int {
 	}
 	opts.Checks = rules
 
+	started := time.Now()
 	results := ci.ValidatePages(root, targets, opts)
 	hosts := ci.CheckHosts(context.Background(), rules, results, sitecheck.HostProber{})
-	run := ci.Run{Results: results, Hosts: hosts, Policy: policy, ShapeRoot: shapeRoot, Rules: activeRules(rules)}
+	run := ci.Run{Results: results, Hosts: hosts, Policy: policy, ShapeRoot: shapeRoot, Rules: activeRules(rules), Started: started, Duration: time.Since(started)}
 	return c.finish(out, formatter, run)
 }
 

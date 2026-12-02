@@ -584,3 +584,18 @@ func TestCrawlFetchesRelativeProbesFromTheBaseURL(t *testing.T) {
 	assert.True(t, probe.Probe)
 	assert.Equal(t, 404, probe.Status)
 }
+
+func TestResultsKnowHowLongTheyTook(t *testing.T) {
+	srv := demoServer(t)
+	spec := load(t, passingChecks)
+	res, err := check.Pages(context.Background(), spec, []string{srv.URL + "/"}, check.Options{GroupHeader: demoshop.GroupHeader})
+	require.NoError(t, err)
+	assert.Positive(t, res.Duration())
+
+	res, err = check.Crawl(context.Background(), spec, check.Site{BaseURL: srv.URL}, check.Options{GroupHeader: demoshop.GroupHeader})
+	require.NoError(t, err)
+	assert.Positive(t, res.Duration())
+	var buf bytes.Buffer
+	require.NoError(t, res.Write(&buf, "text"))
+	assert.Contains(t, buf.String(), "done in ")
+}
