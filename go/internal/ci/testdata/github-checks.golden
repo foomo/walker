@@ -1,0 +1,2 @@
+::error title=hsts [AC-01.1]::Strict-Transport-Security: 2 header lines, want 1 (2 pages, first: https://x/)
+::warning title=mixed::https://x/other: img src=http://i/a.jpg uses http

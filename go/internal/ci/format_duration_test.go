@@ -23,6 +23,7 @@ func TestFormatsLeaveOutAnUnknownDuration(t *testing.T) {
 		var buf bytes.Buffer
 		require.NoError(t, format(&buf, sampleRun()), name)
 		assert.NotContains(t, buf.String(), "done in", name)
+		assert.NotContains(t, buf.String(), "Time:", name)
 		assert.NotContains(t, buf.String(), "durationMs", name)
 		assert.NotContains(t, buf.String(), "timestamp=", name)
 	}
@@ -31,7 +32,7 @@ func TestFormatsLeaveOutAnUnknownDuration(t *testing.T) {
 func TestFormatTextSaysHowLongItTook(t *testing.T) {
 	var buf bytes.Buffer
 	require.NoError(t, FormatText(&buf, timedRun()))
-	assert.Contains(t, buf.String(), "done in 12.3s")
+	assert.Contains(t, buf.String(), "Time:      12.3s\n")
 }
 
 func TestFormatJSONHasTheDuration(t *testing.T) {

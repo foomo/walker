@@ -1,0 +1,3 @@
+::warning title=mixed::https://x/: img src=http://i/a.jpg uses http
+::error title=hsts [AC-01.1]::https://x/other: 0 header lines, want 1
+::error title=tls [AC-03.1]::b.test: TLS 1.0 is accepted, want it refused

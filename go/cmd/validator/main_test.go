@@ -227,7 +227,7 @@ func TestCrawlExitCodes(t *testing.T) {
 		want   int
 		stdout string
 	}{
-		{"fail-on none", []string{"crawl", "--fail-on", "none", cfg}, 0, "pages "},
+		{"fail-on none", []string{"crawl", "--fail-on", "none", cfg}, 0, "Pages:     "},
 		{"demo shop pages break their shapes", []string{"crawl", cfg}, 3, "failed:"},
 		{"error findings", []string{"crawl", "--shape-root", failingGroupsShapeRoot(t), cfg}, 3, "failed:"},
 		{"group without a shape", []string{"crawl", "--shape-root", failingShapeRoot(t), cfg}, 2, "the default shape would apply"},
@@ -359,8 +359,8 @@ func TestRunsReportTheirDuration(t *testing.T) {
 	assert.NotEmpty(t, got.StartedAt)
 
 	_, stdout, _ = runCLI(t, "validate", "--shape-root", demoshop.ShapesDir(), "--group-header="+demoshop.GroupHeader, srv.URL+"/")
-	assert.Contains(t, stdout, "done in ")
+	assert.Contains(t, stdout, "Time:      ")
 
 	_, stdout, _ = runCLI(t, "crawl", "--shape-root", demoshop.ShapesDir(), demoConfig(t, srv.URL))
-	assert.Contains(t, stdout, "done in ")
+	assert.Contains(t, stdout, "Time:      ")
 }

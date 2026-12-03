@@ -1,0 +1,111 @@
+{
+  "truncated": false,
+  "shapeRoot": "",
+  "summary": {
+    "pages": 2,
+    "validated": 0,
+    "checked": 2,
+    "skipped": 0,
+    "errors": 0,
+    "failed": 1,
+    "hosts": 2,
+    "hostsFailed": 1,
+    "hostsSkipped": 1
+  },
+  "rules": [
+    {
+      "id": "hsts",
+      "tags": [
+        "AC-01.1"
+      ],
+      "type": "header"
+    },
+    {
+      "id": "mixed",
+      "type": "subresource-scheme"
+    },
+    {
+      "id": "tls",
+      "tags": [
+        "AC-03.1"
+      ],
+      "type": "tls"
+    }
+  ],
+  "hosts": [
+    {
+      "host": "a.test",
+      "failed": false
+    },
+    {
+      "host": "b.test",
+      "failed": true,
+      "checks": [
+        {
+          "level": "error",
+          "rule": "tls",
+          "tags": [
+            "AC-03.1"
+          ],
+          "url": "b.test",
+          "message": "TLS 1.0 is accepted, want it refused"
+        }
+      ]
+    },
+    {
+      "host": "cdn.other",
+      "skipped": true,
+      "reason": "not in ownhosts",
+      "failed": false
+    }
+  ],
+  "pages": [
+    {
+      "url": "https://x/",
+      "status": 200,
+      "group": "",
+      "shape": "",
+      "state": "checked",
+      "reason": "",
+      "failed": false,
+      "reasons": [],
+      "score": null,
+      "penalty": 0,
+      "findings": [],
+      "checks": [
+        {
+          "level": "warning",
+          "rule": "mixed",
+          "url": "https://x/",
+          "message": "img src=http://i/a.jpg uses http"
+        }
+      ]
+    },
+    {
+      "url": "https://x/other",
+      "status": 200,
+      "group": "",
+      "shape": "",
+      "state": "checked",
+      "reason": "",
+      "failed": true,
+      "reasons": [
+        "1 check errors"
+      ],
+      "score": null,
+      "penalty": 0,
+      "findings": [],
+      "checks": [
+        {
+          "level": "error",
+          "rule": "hsts",
+          "tags": [
+            "AC-01.1"
+          ],
+          "url": "https://x/other",
+          "message": "0 header lines, want 1"
+        }
+      ]
+    }
+  ]
+}

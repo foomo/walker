@@ -247,7 +247,7 @@ func TestWriteFormats(t *testing.T) {
 
 	var text bytes.Buffer
 	require.NoError(t, res.Write(&text, "text"))
-	assert.Contains(t, text.String(), "check error hsts [AC-01.1]")
+	assert.Contains(t, text.String(), "❌ hsts [AC-01.1]")
 
 	var js bytes.Buffer
 	require.NoError(t, res.Write(&js, "json"))
@@ -462,6 +462,30 @@ func TestPagesSaysWhichChecksPassed(t *testing.T) {
 	assert.NotEmpty(t, res.Pages[0].Findings)
 }
 
+func TestPagesCarryTheTagsOfThePassedChecks(t *testing.T) {
+	srv := demoServer(t)
+	res, err := check.Pages(context.Background(), checksOnlySpec(t, passingChecks), []string{srv.URL + "/"}, check.Options{})
+	require.NoError(t, err)
+	assert.Equal(t, []check.Check{{ID: "group-header", Tags: []string{"AC-9.1"}}}, res.Pages[0].PassedChecks)
+	assert.Equal(t, []string{"group-header"}, res.Pages[0].Passed, "Passed stays the list of ids")
+
+	res, err = check.Pages(context.Background(), checksOnlySpec(t, failingChecks), []string{srv.URL + "/"}, check.Options{})
+	require.NoError(t, err)
+	assert.Empty(t, res.Pages[0].PassedChecks)
+}
+
+func TestHostsCarryTheTagsOfThePassedChecks(t *testing.T) {
+	srv := demoServer(t)
+	dial, roots := hostServer(t, tls.VersionTLS12)
+	res, err := check.Pages(context.Background(), checksOnlySpec(t, hostChecks), []string{srv.URL + "/"}, check.Options{Dial: dial, RootCAs: roots})
+	require.NoError(t, err)
+	assert.Equal(t, []check.Check{
+		{ID: "tls", Tags: []string{"AC-03.1"}},
+		{ID: "cert", Tags: []string{"AC-03.3"}},
+		{ID: "h2", Tags: []string{"AC-02.2"}},
+	}, res.Hosts[0].PassedChecks)
+}
+
 func TestHostsSayWhichChecksPassed(t *testing.T) {
 	srv := demoServer(t)
 	dial, roots := hostServer(t, tls.VersionTLS12)
@@ -479,9 +503,9 @@ func TestWriteColor(t *testing.T) {
 	require.NoError(t, res.Write(&plain, "text"))
 	require.NoError(t, res.WriteColor(&colored))
 	assert.NotContains(t, plain.String(), "\x1b[")
-	assert.Contains(t, plain.String(), "check ok group-header [AC-9.1]")
-	assert.Contains(t, colored.String(), "\x1b[32mcheck ok group-header [AC-9.1]\x1b[0m")
-	assert.Contains(t, colored.String(), "\x1b[31mcheck error hsts [AC-01.1]")
+	assert.Contains(t, plain.String(), "  • ✅ group-header [AC-9.1]")
+	assert.Contains(t, colored.String(), "\x1b[32m  • ✅ group-header [AC-9.1]\x1b[0m")
+	assert.Contains(t, colored.String(), "\x1b[31m  • ❌ hsts [AC-01.1]")
 }
 
 func TestFindingsHaveTheTagsOfTheirRule(t *testing.T) {
@@ -597,5 +621,5 @@ func TestResultsKnowHowLongTheyTook(t *testing.T) {
 	assert.Positive(t, res.Duration())
 	var buf bytes.Buffer
 	require.NoError(t, res.Write(&buf, "text"))
-	assert.Contains(t, buf.String(), "done in ")
+	assert.Contains(t, buf.String(), "Time:      ")
 }

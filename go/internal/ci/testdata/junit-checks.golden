@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="walker-shapes" tests="3" failures="2" errors="0" skipped="0">
+    <testcase classname="default" name="https://x/">
+      <failure message="1 check errors" type="check">error hsts [AC-01.1]: Strict-Transport-Security: 2 header lines, want 1 (https://x/)</failure>
+    </testcase>
+    <testcase classname="" name="https://x/sitemap.xml">
+      <failure message="1 check errors" type="check">error hsts [AC-01.1]: Strict-Transport-Security: 2 header lines, want 1 (https://x/sitemap.xml)</failure>
+    </testcase>
+    <testcase classname="default" name="https://x/other"></testcase>
+  </testsuite>
+  <testsuite name="walker-checks" tests="2" failures="1" errors="0" skipped="0">
+    <testcase classname="walker-checks" name="hsts [AC-01.1]">
+      <failure message="2 findings on 2 pages" type="check">https://x/: Strict-Transport-Security: 2 header lines, want 1&#xA;https://x/sitemap.xml: Strict-Transport-Security: 2 header lines, want 1</failure>
+    </testcase>
+    <testcase classname="walker-checks" name="mixed"></testcase>
+  </testsuite>
+</testsuites>

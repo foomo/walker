@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="walker-shapes" tests="3" failures="1" errors="1" skipped="1">
+  <testcase classname="product" name="https://shop/product/1">
+    <failure message="1 error findings" type="shape">error min-length /head/title: too short (groups/product.semanticshape.html:12)</failure>
+  </testcase>
+  <testcase classname="" name="https://shop/static/app.css">
+    <skipped message="not html"></skipped>
+  </testcase>
+  <testcase classname="" name="https://shop/gone">
+    <error message="the page returned 404 Not Found" type="load"></error>
+  </testcase>
+</testsuite>

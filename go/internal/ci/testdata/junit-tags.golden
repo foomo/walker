@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuites>
+  <testsuite name="walker-shapes" tests="1" failures="1" errors="0" skipped="0">
+    <testcase classname="" name="https://x/">
+      <failure message="1 check errors" type="check">error hsts [AC-01.1, security]: m (https://x/)</failure>
+    </testcase>
+  </testsuite>
+  <testsuite name="walker-checks" tests="2" failures="1" errors="0" skipped="0">
+    <testcase classname="walker-checks" name="hsts [AC-01.1, security]">
+      <failure message="1 findings on 1 pages" type="check">https://x/: m</failure>
+    </testcase>
+    <testcase classname="walker-checks" name="plain"></testcase>
+  </testsuite>
+</testsuites>

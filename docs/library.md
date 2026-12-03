@@ -102,7 +102,7 @@ rules:
 
 Every rule can carry `tags`, a list of free-form strings: a ticket or criterion
 id, `security`, a team. They show in brackets after the id in every report
-(`check error hsts [AC-01.1, security]: ...`), are part of the JUnit test case
+(`❌ hsts [AC-01.1, security]: ...`), are part of the JUnit test case
 name, and are in the json. A single tag may be written without brackets. They
 mean nothing to walker, so what they say is up to your project.
 
@@ -191,29 +191,33 @@ shape. All other flags (`--header` for tokens, `--agent`, `--insecure`,
 and exit codes with.
 
 A run looks like this (shortened). Every check that ran gets a line, so a pass
-can be told from a check that did not apply:
+can be told from a check that did not apply. A finding that repeats on a page is
+one line with its count, the summary still counts every finding:
 
 ```
 http://localhost:8080/
-  html/head 34/34
-  ...
-check ok content-type [AC-00.1]
-check error hsts [AC-01.1]: Strict-Transport-Security: 0 header lines, want 1 (http://localhost:8080/)
-failed: 1 check errors
+  • score 80% (8/10)
+  • ✅ content-type [AC-00.1]
+  • ❌ hsts [AC-01.1]: Strict-Transport-Security: 0 header lines, want 1 (http://localhost:8080/)
+  • ❌ attr:min-length [AC-62.2]: got 0, expected at least 10 (default.semanticshape.html:5) (×7)
+  • ❌ failed: 7 error findings, 1 check errors
 
 host www.example.com
-check ok tls [AC-03.1]
-check ok certificate [AC-03.3]
+  • ✅ tls [AC-03.1]
+  • ✅ certificate [AC-03.3]
 
 host cdn.other.com
-not checked: not in ownhosts
+  • ⏭️ not checked: not in ownhosts
 
-pages 1, validated 1, skipped 0, errors 0, failed 1
-hosts 1, failed 0, not checked 1
+Pages:     1 failed, 1 total
+Hosts:     1 skipped, 1 passed, 2 total
+Checks:    1 failed, 3 passed, 4 total
+Findings:  8 errors, 8 total
+Time:      0.4s
 ```
 
 On a terminal the text report is colored: passes green, errors red, warnings
-yellow, what was skipped or not checked dim, and the summary green or red.
+yellow, what was skipped or not checked dim, and the counts of the summary bold.
 `--color auto` (the default) colors only a terminal, not a pipe or `--output`, and
 honors `NO_COLOR` and `TERM=dumb`; `--color always` and `never` force it. Only the
 text report has colors, `json`, `junit` and `github` never do.
@@ -388,7 +392,8 @@ func TestStaging(t *testing.T) {
 a shape `Score`, `State`, `Failed`), `ExitCode()`, `Failed()`, `Summary()`,
 `Failures()` and `Write(w, format)`; `Hosts` has the host results. `Options` also
 takes `RootCAs` and `Dial` for the host checks. `Page.Passed` and `Host.Passed` are
-the checks that ran and found nothing; `res.WriteColor(os.Stdout)` prints the
+the ids of the checks that ran and found nothing, `PassedChecks` the same with their
+tags (`check.Check{ID, Tags}`); `res.WriteColor(os.Stdout)` prints the
 colored text report for a terminal. Go doc has the rest: `go doc
 github.com/foomo/walker/go/check`.
 

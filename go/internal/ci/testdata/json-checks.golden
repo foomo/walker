@@ -1,0 +1,101 @@
+{
+  "truncated": false,
+  "shapeRoot": "",
+  "summary": {
+    "pages": 3,
+    "validated": 0,
+    "checked": 3,
+    "skipped": 0,
+    "errors": 0,
+    "failed": 2
+  },
+  "rules": [
+    {
+      "id": "hsts",
+      "tags": [
+        "AC-01.1"
+      ],
+      "type": "header"
+    },
+    {
+      "id": "mixed",
+      "type": "subresource-scheme"
+    }
+  ],
+  "pages": [
+    {
+      "url": "https://x/",
+      "status": 200,
+      "group": "default",
+      "shape": "",
+      "state": "checked",
+      "reason": "",
+      "failed": true,
+      "reasons": [
+        "1 check errors"
+      ],
+      "score": null,
+      "penalty": 0,
+      "findings": [],
+      "checks": [
+        {
+          "level": "error",
+          "rule": "hsts",
+          "tags": [
+            "AC-01.1"
+          ],
+          "url": "https://x/",
+          "message": "Strict-Transport-Security: 2 header lines, want 1"
+        }
+      ]
+    },
+    {
+      "url": "https://x/sitemap.xml",
+      "status": 200,
+      "group": "",
+      "shape": "",
+      "state": "checked",
+      "reason": "",
+      "failed": true,
+      "reasons": [
+        "1 check errors"
+      ],
+      "score": null,
+      "penalty": 0,
+      "findings": [],
+      "probe": true,
+      "checks": [
+        {
+          "level": "error",
+          "rule": "hsts",
+          "tags": [
+            "AC-01.1"
+          ],
+          "url": "https://x/sitemap.xml",
+          "message": "Strict-Transport-Security: 2 header lines, want 1"
+        }
+      ]
+    },
+    {
+      "url": "https://x/other",
+      "status": 200,
+      "group": "default",
+      "shape": "",
+      "state": "checked",
+      "reason": "",
+      "failed": false,
+      "reasons": [],
+      "score": null,
+      "penalty": 0,
+      "findings": [],
+      "checks": [
+        {
+          "level": "warning",
+          "rule": "mixed",
+          "url": "https://x/other",
+          "message": "img src=http://i/a.jpg uses http"
+        }
+      ]
+    }
+  ]
+}

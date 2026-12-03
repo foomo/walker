@@ -46,6 +46,12 @@ type Finding struct {
 	URL string
 }
 
+// Check is a rule that ran and found nothing.
+type Check struct {
+	ID   string
+	Tags []string
+}
+
 // Score is the shape score of a page.
 type Score struct {
 	Points, Max int
@@ -68,6 +74,8 @@ type Page struct {
 	// Passed are the ids of the checks that ran on the page and found nothing; a
 	// check that did not apply to it (a probe-only check on a page) is in neither
 	Passed []string
+	// PassedChecks are the same checks as Passed, with their tags
+	PassedChecks []Check
 	// Failed is true if the page broke the policy or could not be checked
 	Failed bool
 	// Reasons is why the page broke the policy
@@ -86,6 +94,8 @@ type Host struct {
 	Findings []Finding
 	// Passed are the ids of the host checks that ran and found nothing
 	Passed []string
+	// PassedChecks are the same checks as Passed, with their tags
+	PassedChecks []Check
 	// Failed is true if the host broke the policy
 	Failed  bool
 	Reasons []string
@@ -112,26 +122,38 @@ func newResult(spec *Spec, policy ci.Policy, results []ci.PageResult, hosts []ci
 	if spec.checks != nil {
 		run.Rules = spec.checks.Active()
 	}
+	tags := map[string][]string{}
+	for _, rule := range run.Rules {
+		tags[rule.ID] = rule.Tags
+	}
 	res := &Result{Truncated: truncated, run: run}
 	for _, r := range results {
-		res.Pages = append(res.Pages, convertPage(r, policy))
+		res.Pages = append(res.Pages, convertPage(r, policy, tags))
 	}
 	for _, h := range hosts {
-		res.Hosts = append(res.Hosts, convertHost(h, policy))
+		res.Hosts = append(res.Hosts, convertHost(h, policy, tags))
 	}
 	return res
 }
 
-func convertHost(h ci.HostResult, policy ci.Policy) Host {
+func passedChecks(ids []string, tags map[string][]string) (checks []Check) {
+	for _, id := range ids {
+		checks = append(checks, Check{ID: id, Tags: tags[id]})
+	}
+	return checks
+}
+
+func convertHost(h ci.HostResult, policy ci.Policy, tags map[string][]string) Host {
 	host := Host{Host: h.Host, Skipped: h.Skipped, Reason: h.Reason, Reasons: policy.BreaksHost(h), Passed: sitecheck.Outcome{Findings: h.Checks, Ran: h.Ran}.Passed()}
 	for _, f := range h.Checks {
 		host.Findings = append(host.Findings, Finding{Kind: "check", Level: checkLevel(f.Level), Rule: f.Rule, Tags: f.Tags, Message: f.Message, Source: f.Source, URL: f.URL})
 	}
+	host.PassedChecks = passedChecks(host.Passed, tags)
 	host.Failed = len(host.Reasons) > 0
 	return host
 }
 
-func convertPage(r ci.PageResult, policy ci.Policy) Page {
+func convertPage(r ci.PageResult, policy ci.Policy, tags map[string][]string) Page {
 	state := StateChecked
 	switch r.State {
 	case ci.StateSkipped:
@@ -152,6 +174,7 @@ func convertPage(r ci.PageResult, policy ci.Policy) Page {
 		p.Findings = append(p.Findings, Finding{Kind: "check", Level: checkLevel(f.Level), Rule: f.Rule, Tags: f.Tags, Message: f.Message, Source: f.Source, URL: f.URL})
 	}
 	p.Passed = sitecheck.Outcome{Findings: r.Checks, Ran: r.Ran}.Passed()
+	p.PassedChecks = passedChecks(p.Passed, tags)
 	p.Reasons = policy.Breaks(r)
 	p.Failed = state == StateError || len(p.Reasons) > 0
 	return p

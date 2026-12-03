@@ -1,0 +1,68 @@
+{
+  "truncated": false,
+  "shapeRoot": "shapes",
+  "summary": {
+    "pages": 3,
+    "validated": 1,
+    "skipped": 1,
+    "errors": 1,
+    "failed": 1
+  },
+  "pages": [
+    {
+      "url": "https://shop/product/1",
+      "status": 200,
+      "group": "product",
+      "shape": "groups/product.semanticshape.html",
+      "state": "validated",
+      "reason": "",
+      "failed": true,
+      "reasons": [
+        "1 error findings"
+      ],
+      "score": {
+        "points": 8,
+        "max": 10,
+        "percent": 80
+      },
+      "penalty": 5,
+      "findings": [
+        {
+          "severity": "error",
+          "rule": "min-length",
+          "path": "/head/title",
+          "message": "too short",
+          "locator": "html > head > title",
+          "source": "groups/product.semanticshape.html:12",
+          "penalty": 5
+        }
+      ]
+    },
+    {
+      "url": "https://shop/static/app.css",
+      "status": 200,
+      "group": "",
+      "shape": "",
+      "state": "skipped",
+      "reason": "not html",
+      "failed": false,
+      "reasons": [],
+      "score": null,
+      "penalty": 0,
+      "findings": []
+    },
+    {
+      "url": "https://shop/gone",
+      "status": 404,
+      "group": "",
+      "shape": "",
+      "state": "error",
+      "reason": "the page returned 404 Not Found",
+      "failed": false,
+      "reasons": [],
+      "score": null,
+      "penalty": 0,
+      "findings": []
+    }
+  ]
+}

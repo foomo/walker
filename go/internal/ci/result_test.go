@@ -100,7 +100,7 @@ func TestSummary(t *testing.T) {
 			{State: StateError},
 		},
 	}
-	assert.Equal(t, Summary{Pages: 4, Validated: 2, Skipped: 1, Errors: 1, Failed: 1}, run.Summary())
+	assert.Equal(t, Summary{Pages: 4, Validated: 2, Skipped: 1, Errors: 1, Failed: 1, PagesFailed: 2, PagesSkipped: 1, PagesPassed: 1, FindingErrors: 1}, run.Summary())
 }
 
 func TestRunProblems(t *testing.T) {

@@ -3,34 +3,91 @@ package ci
 import (
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/foomo/walker/go/internal/semanticshape"
 	"github.com/foomo/walker/go/internal/vo"
 )
 
 const (
-	ansiBold   = "1"
-	ansiDim    = "2"
-	ansiRed    = "31"
-	ansiGreen  = "32"
-	ansiYellow = "33"
-	ansiCyan   = "36"
+	ansiBold       = "1"
+	ansiDim        = "2"
+	ansiRed        = "31"
+	ansiGreen      = "32"
+	ansiYellow     = "33"
+	ansiBoldRed    = "1;31"
+	ansiBoldYellow = "1;33"
+	ansiBoldGreen  = "1;32"
+)
+
+const (
+	iconPassed  = "✅"
+	iconError   = "❌"
+	iconWarning = "⚠️"
+	iconInfo    = "ℹ️"
+	iconSkipped = "⏭️"
+
+	bullet       = "  • "
+	summaryLabel = 11
 )
 
 type painter struct{ on bool }
 
 func (p painter) paint(code, s string) string {
-	if !p.on {
+	if !p.on || code == "" {
 		return s
 	}
 	return "\x1b[" + code + "m" + s + "\x1b[0m"
 }
 
-// FormatText writes the report for people: the url or host, the shape report,
-// a line for every check that ran, and why a page failed. With run.Color the
-// lines are colored: passes green, errors red, warnings yellow, what was not
-// looked at dim.
+// textLine is one bulleted line of a page or host section. A finding that
+// repeats is one line whose count grows.
+type textLine struct {
+	code, icon, text string
+	count            int
+}
+
+func (l *textLine) render(p painter) string {
+	text := l.text
+	if l.count > 1 {
+		text += " (×" + strconv.Itoa(l.count) + ")"
+	}
+	if l.icon != "" {
+		text = l.icon + " " + text
+	}
+	return p.paint(l.code, bullet+text)
+}
+
+// section collects the lines of a page or host, merging findings that are
+// identical in level, rule, message, url and source
+type section struct {
+	lines []*textLine
+	index map[string]*textLine
+}
+
+func (s *section) add(code, icon, text string) {
+	s.lines = append(s.lines, &textLine{code: code, icon: icon, text: text, count: 1})
+}
+
+func (s *section) addFinding(level, rule, message, url, source, code, icon, text string) {
+	key := strings.Join([]string{level, rule, message, url, source}, "\x00")
+	if l, ok := s.index[key]; ok {
+		l.count++
+		return
+	}
+	if s.index == nil {
+		s.index = map[string]*textLine{}
+	}
+	s.add(code, icon, text)
+	s.index[key] = s.lines[len(s.lines)-1]
+}
+
+// FormatText writes the report for people: a section for every page and host
+// with a bulleted line per check that ran, per finding and per state, then a
+// summary. With run.Color the lines are colored: passes green, errors red,
+// warnings yellow, what was not looked at dim.
 func FormatText(w io.Writer, run Run) error {
 	out := &errWriter{w: w}
 	p := painter{run.Color}
@@ -38,82 +95,67 @@ func FormatText(w io.Writer, run Run) error {
 	for _, rule := range run.Rules {
 		tags[rule.ID] = rule.Tags
 	}
-	line := func(code, format string, args ...any) {
-		out.printf("%s\n", p.paint(code, fmt.Sprintf(format, args...)))
+	flush := func(heading string, s *section) {
+		out.printf("%s\n", p.paint(ansiBold, heading))
+		for _, l := range s.lines {
+			out.printf("%s\n", l.render(p))
+		}
+		out.printf("\n")
 	}
 
 	for _, r := range run.Results {
-		line(ansiBold, "%s", r.URL)
+		var s section
 		switch r.State {
-		case StateValidated:
-			if r.Report != nil {
-				r.Report.Print(out)
-			}
 		case StateSkipped:
-			line(ansiDim, "skipped: %s", r.Reason)
+			s.add(ansiDim, iconSkipped, "skipped: "+r.Reason)
 		case StateError:
-			line(ansiRed, "error: %s", r.Reason)
+			s.add(ansiRed, iconError, "error: "+r.Reason)
 		}
-		checkLines(out, p, r.Ran, r.Checks, tags)
+		if r.Report != nil && r.Report.Score != nil && r.Report.Score.Max > 0 {
+			s.add("", "", fmt.Sprintf("score %s%% (%d/%d)", percentText(r.Report.Percent()), r.Report.Score.Points, r.Report.Score.Max))
+		}
+		checkLines(&s, r.Ran, r.Checks, tags)
+		if r.State == StateValidated && r.Report != nil {
+			shapeLines(&s, r.URL, r.Report)
+		}
 		if reasons := run.Policy.Breaks(r); len(reasons) > 0 {
-			line(ansiRed, "failed: %s", strings.Join(reasons, ", "))
+			s.add(ansiRed, iconError, "failed: "+strings.Join(reasons, ", "))
 		}
-		out.printf("\n")
+		flush(r.URL, &s)
 	}
 	for _, h := range run.Hosts {
-		line(ansiBold, "host %s", h.Host)
+		var s section
 		if h.Skipped {
-			line(ansiDim, "not checked: %s", h.Reason)
+			s.add(ansiDim, iconSkipped, "not checked: "+h.Reason)
 		}
-		checkLines(out, p, h.Ran, h.Checks, tags)
+		checkLines(&s, h.Ran, h.Checks, tags)
 		if reasons := run.Policy.BreaksHost(h); len(reasons) > 0 {
-			line(ansiRed, "failed: %s", strings.Join(reasons, ", "))
+			s.add(ansiRed, iconError, "failed: "+strings.Join(reasons, ", "))
 		}
+		flush("host "+h.Host, &s)
+	}
+	problems := run.Problems()
+	for _, problem := range problems {
+		out.printf("%s\n", p.paint(ansiRed, problem))
+	}
+	if len(problems) > 0 {
 		out.printf("\n")
 	}
-	for _, problem := range run.Problems() {
-		line(ansiRed, "%s", problem)
-	}
-	s := run.Summary()
-	checked := ""
-	if s.Checked > 0 {
-		checked = fmt.Sprintf("checked %d, ", s.Checked)
-	}
-	code := ansiGreen
-	if s.Failed > 0 || s.Errors > 0 {
-		code = ansiRed
-	}
-	line(code, "pages %d, validated %d, %sskipped %d, errors %d, failed %d", s.Pages, s.Validated, checked, s.Skipped, s.Errors, s.Failed)
-	if len(run.Hosts) > 0 {
-		code = ansiGreen
-		if s.HostsFailed > 0 {
-			code = ansiRed
-		}
-		line(code, "hosts %d, failed %d, not checked %d", s.Hosts, s.HostsFailed, s.HostsSkipped)
-	}
-	if run.Duration > 0 {
-		line(ansiDim, "done in %s", run.Duration.Round(100*time.Millisecond))
-	}
+	printSummary(out, p, run)
 	return out.err
 }
 
-// checkLines prints the checks of a page or host in the order of the rules: a
-// green line for each that ran and found nothing, the findings of the others.
+// checkLines adds the checks of a page or host in the order of the rules: a
+// line for each that ran and found nothing, the findings of the others.
 // Findings of rules that are not in ran come last.
-func checkLines(out *errWriter, p painter, ran []string, findings []vo.CheckFinding, tags map[string][]string) {
+func checkLines(s *section, ran []string, findings []vo.CheckFinding, tags map[string][]string) {
 	byRule := map[string][]vo.CheckFinding{}
 	for _, f := range findings {
 		byRule[f.Rule] = append(byRule[f.Rule], f)
 	}
 	finding := func(f vo.CheckFinding) {
-		code := ansiCyan
-		switch f.Level {
-		case vo.ValidationLevelError:
-			code = ansiRed
-		case vo.ValidationLevelWarning:
-			code = ansiYellow
-		}
-		out.printf("%s\n", p.paint(code, fmt.Sprintf("check %s %s: %s (%s)", f.Level, ruleLabel(f), f.Message, where(f))))
+		code, icon := levelStyle(string(f.Level))
+		s.addFinding(string(f.Level), f.Rule, f.Message, f.URL, f.Source, code, icon, findingText(f.Rule, f.Tags, f.Message, where(f)))
 	}
 	seen := map[string]bool{}
 	for _, id := range ran {
@@ -124,13 +166,39 @@ func checkLines(out *errWriter, p painter, ran []string, findings []vo.CheckFind
 			}
 			continue
 		}
-		out.printf("%s\n", p.paint(ansiGreen, "check ok "+label(id, tags[id])))
+		s.add(ansiGreen, iconPassed, label(id, tags[id]))
 	}
 	for _, f := range findings {
 		if !seen[f.Rule] {
 			finding(f)
 		}
 	}
+}
+
+func shapeLines(s *section, url string, report *semanticshape.Report) {
+	for _, f := range report.Findings {
+		code, icon := levelStyle(string(f.Severity))
+		s.addFinding(string(f.Severity), f.Rule, f.Message, url, f.Source, code, icon, findingText(f.Rule, f.Tags, f.Message, f.Source))
+	}
+}
+
+func levelStyle(level string) (code, icon string) {
+	switch level {
+	case "error":
+		return ansiRed, iconError
+	case "warning", "warn":
+		return ansiYellow, iconWarning
+	}
+	return ansiDim, iconInfo
+}
+
+// findingText is "rule [tags]: message (where)"
+func findingText(rule string, tags []string, message, where string) string {
+	text := label(rule, tags) + ": " + message
+	if where != "" {
+		text += " (" + where + ")"
+	}
+	return text
 }
 
 // label is the id of a check followed by its tags in brackets, if it has any
@@ -149,4 +217,75 @@ func where(f vo.CheckFinding) string {
 		return f.URL
 	}
 	return f.URL + ", on " + f.Source
+}
+
+// percentText is a percentage with at most one decimal: 80, 83.3
+func percentText(v float64) string {
+	return strconv.FormatFloat(float64(int(v*10+0.5))/10, 'f', -1, 64)
+}
+
+func printSummary(out *errWriter, p painter, run Run) {
+	s := run.Summary()
+	count := func(n int, word, code string) string {
+		text := fmt.Sprintf("%d %s", n, word)
+		if code == "" {
+			return text
+		}
+		return p.paint(code, text)
+	}
+	row := func(label string, parts ...string) {
+		out.printf("%-*s%s\n", summaryLabel, label, strings.Join(parts, ", "))
+	}
+	// parts of a row are in the order failed, skipped, passed, total; zero is left out
+	parts := func(failed, skipped, passed, total int) []string {
+		var out []string
+		if failed > 0 {
+			out = append(out, count(failed, "failed", ansiBoldRed))
+		}
+		if skipped > 0 {
+			out = append(out, count(skipped, "skipped", ansiBoldYellow))
+		}
+		if passed > 0 {
+			out = append(out, count(passed, "passed", ansiBoldGreen))
+		}
+		return append(out, count(total, "total", ""))
+	}
+
+	row("Pages:", parts(s.PagesFailed, s.PagesSkipped, s.PagesPassed, s.Pages)...)
+	if len(run.Hosts) > 0 {
+		row("Hosts:", parts(s.HostsFailed, s.HostsSkipped, s.HostsPassed, len(run.Hosts))...)
+	}
+	if checks := s.ChecksFailed + s.ChecksPassed; checks > 0 {
+		row("Checks:", parts(s.ChecksFailed, 0, s.ChecksPassed, checks)...)
+	}
+	if total := s.Findings(); total > 0 {
+		var levels []string
+		if s.FindingErrors > 0 {
+			levels = append(levels, count(s.FindingErrors, plural("error", s.FindingErrors), ""))
+		}
+		if s.FindingWarnings > 0 {
+			levels = append(levels, count(s.FindingWarnings, plural("warning", s.FindingWarnings), ""))
+		}
+		if s.FindingInfos > 0 {
+			levels = append(levels, count(s.FindingInfos, "info", ""))
+		}
+		row("Findings:", append(levels, count(total, "total", ""))...)
+	}
+	if run.Duration > 0 {
+		row("Time:", durationText(run.Duration))
+	}
+}
+
+func plural(word string, n int) string {
+	if n == 1 {
+		return word
+	}
+	return word + "s"
+}
+
+func durationText(d time.Duration) string {
+	if d = d.Round(time.Millisecond); d < time.Second {
+		return fmt.Sprintf("%dms", d.Milliseconds())
+	}
+	return fmt.Sprintf("%.1fs", d.Round(100*time.Millisecond).Seconds())
 }

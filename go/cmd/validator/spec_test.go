@@ -53,13 +53,13 @@ func TestValidateSpecAndChecks(t *testing.T) {
 		stdout string
 		stderr string
 	}{
-		{"shapes and a passing check", []string{"validate", "--spec", specDir(t, true, passingCheck), groupHeader, page}, 0, "pages 1, validated 1, skipped 0", ""},
-		{"shapes and a failing check", []string{"validate", "--spec", specDir(t, true, failingCheck), groupHeader, page}, 3, "check error hsts [AC-01.1]", ""},
-		{"fail-on none reports but passes", []string{"validate", "--spec", specDir(t, true, failingCheck), groupHeader, "--fail-on", "none", page}, 0, "check error hsts", ""},
-		{"only checks, passing", []string{"validate", "--spec", specDir(t, false, passingCheck), page}, 0, "checked 1", ""},
-		{"only checks, failing", []string{"validate", "--spec", specDir(t, false, failingCheck), page}, 3, "check error hsts", ""},
-		{"--checks without a spec", []string{"validate", "--checks", checksFile(t, failingCheck), page}, 3, "check error hsts", ""},
-		{"probes need no page", []string{"validate", "--spec", probeSpec}, 0, "checked 1", ""},
+		{"shapes and a passing check", []string{"validate", "--spec", specDir(t, true, passingCheck), groupHeader, page}, 0, "Pages:     1 passed, 1 total", ""},
+		{"shapes and a failing check", []string{"validate", "--spec", specDir(t, true, failingCheck), groupHeader, page}, 3, "❌ hsts [AC-01.1]", ""},
+		{"fail-on none reports but passes", []string{"validate", "--spec", specDir(t, true, failingCheck), groupHeader, "--fail-on", "none", page}, 0, "❌ hsts", ""},
+		{"only checks, passing", []string{"validate", "--spec", specDir(t, false, passingCheck), page}, 0, "Checks:    1 passed, 1 total", ""},
+		{"only checks, failing", []string{"validate", "--spec", specDir(t, false, failingCheck), page}, 3, "❌ hsts", ""},
+		{"--checks without a spec", []string{"validate", "--checks", checksFile(t, failingCheck), page}, 3, "❌ hsts", ""},
+		{"probes need no page", []string{"validate", "--spec", probeSpec}, 0, "Checks:    1 passed, 1 total", ""},
 		{"explicit shape root wins over the spec", []string{"validate", "--spec", specDir(t, true, passingCheck), "--shape-root", failingShapeRoot(t), page}, 3, "failed:", ""},
 		{"empty spec", []string{"validate", "--spec", t.TempDir(), page}, 1, "", "neither"},
 		{"missing spec dir", []string{"validate", "--spec", filepath.Join(t.TempDir(), "nope"), page}, 1, "", ""},
@@ -109,10 +109,10 @@ func TestCrawlSpecAndChecks(t *testing.T) {
 		stdout string
 		stderr string
 	}{
-		{"checks only, passing", []string{"crawl", "--spec", specDir(t, false, passingCheck), bare}, 0, "checked", ""},
-		{"checks only, failing", []string{"crawl", "--spec", specDir(t, false, failingCheck), bare}, 3, "check error hsts [AC-01.1]", ""},
-		{"--checks flag", []string{"crawl", "--checks", checksFile(t, failingCheck), bare}, 3, "check error hsts", ""},
-		{"the checks key of the config", []string{"crawl", withKey}, 3, "check error hsts", ""},
+		{"checks only, passing", []string{"crawl", "--spec", specDir(t, false, passingCheck), bare}, 0, "Checks:    ", ""},
+		{"checks only, failing", []string{"crawl", "--spec", specDir(t, false, failingCheck), bare}, 3, "❌ hsts [AC-01.1]", ""},
+		{"--checks flag", []string{"crawl", "--checks", checksFile(t, failingCheck), bare}, 3, "❌ hsts", ""},
+		{"the checks key of the config", []string{"crawl", withKey}, 3, "❌ hsts", ""},
 		{"probes are fetched after the crawl", []string{"crawl", "--spec", probeSpec, bare}, 0, srv.URL + "/gone", ""},
 		{"empty spec", []string{"crawl", "--spec", t.TempDir(), bare}, 1, "", "neither"},
 		{"lint error in the checks", []string{"crawl", "--spec", specDir(t, false, "rules:\n  - id: a\n    type: nope\n"), bare}, 1, "", "checks.yaml"},
@@ -138,7 +138,7 @@ func TestValidateProbesTheHostsOfTheSpec(t *testing.T) {
 	code, stdout, stderr := runCLI(t, "validate", "--spec", specDir(t, false, rules), srv.URL+"/")
 	assert.Equal(t, 0, code, stdout+stderr)
 	assert.Contains(t, stdout, "host "+host)
-	assert.Contains(t, stdout, "hosts 1, failed 0, not checked 0")
+	assert.Contains(t, stdout, "Hosts:     1 passed, 1 total")
 
 	down := "hosts: ['127.0.0.1:1']\nrules:\n  - id: tls\n    tags: [AC-03.1]\n    type: tls\n    accept: ['1.2']\n"
 	code, stdout, stderr = runCLI(t, "validate", "--spec", specDir(t, false, down), srv.URL+"/")
@@ -177,14 +177,14 @@ func TestValidateRunsOnlyTheTagsAsked(t *testing.T) {
 		in, out  []string
 		inStderr string
 	}{
-		{"a tag that passes", []string{"--tag", "basic"}, 0, []string{"check ok group-header [basic]"}, []string{"hsts", "html/head"}, ""},
-		{"a tag that fails", []string{"--tag", "security"}, 3, []string{"check error hsts [security]"}, []string{"group-header", "html/head"}, ""},
-		{"several tags", []string{"--tag", "basic", "--tag", "security"}, 3, []string{"check ok group-header", "check error hsts"}, nil, ""},
-		{"skip a tag", []string{"--skip-tag", "security"}, 0, []string{"check ok group-header", "html/head"}, []string{"hsts"}, ""},
-		{"skip wins", []string{"--tag", "basic", "--tag", "security", "--skip-tag", "security"}, 0, []string{"check ok group-header"}, []string{"hsts"}, ""},
-		{"no flag runs everything", nil, 3, []string{"check ok group-header", "check error hsts", "html/head"}, nil, ""},
+		{"a tag that passes", []string{"--tag", "basic"}, 0, []string{"✅ group-header [basic]"}, []string{"hsts", "score "}, ""},
+		{"a tag that fails", []string{"--tag", "security"}, 3, []string{"❌ hsts [security]"}, []string{"group-header", "score "}, ""},
+		{"several tags", []string{"--tag", "basic", "--tag", "security"}, 3, []string{"✅ group-header", "❌ hsts"}, nil, ""},
+		{"skip a tag", []string{"--skip-tag", "security"}, 0, []string{"✅ group-header", "score "}, []string{"hsts"}, ""},
+		{"skip wins", []string{"--tag", "basic", "--tag", "security", "--skip-tag", "security"}, 0, []string{"✅ group-header"}, []string{"hsts"}, ""},
+		{"no flag runs everything", nil, 3, []string{"✅ group-header", "❌ hsts", "score "}, nil, ""},
 		{"a tag nobody has", []string{"--tag", "securty"}, 1, nil, nil, `no rule has the tag "securty"`},
-		{"a skipped tag nobody has only warns", []string{"--skip-tag", "securty"}, 3, []string{"check error hsts"}, nil, "securty"},
+		{"a skipped tag nobody has only warns", []string{"--skip-tag", "securty"}, 3, []string{"❌ hsts"}, nil, "securty"},
 		{"nothing left", []string{"--tag", "basic", "--skip-tag", "basic"}, 1, nil, nil, "no rule is left"},
 	}
 	for _, tt := range tests {
@@ -225,7 +225,7 @@ func TestCrawlRunsOnlyTheTagsAsked(t *testing.T) {
 
 	code, stdout, _ = runCLI(t, "crawl", "--spec", spec, "--tag", "security", bare)
 	assert.Equal(t, 3, code)
-	assert.Contains(t, stdout, "check error hsts [security]")
+	assert.Contains(t, stdout, "❌ hsts [security]")
 
 	code, _, stderr = runCLI(t, "crawl", "--spec", spec, "--tag", "nope", bare)
 	assert.Equal(t, 1, code)
@@ -243,8 +243,8 @@ func TestCrawlTagLeavesOutTheShapesOfTheConfig(t *testing.T) {
 
 	code, stdout, stderr := runCLI(t, "crawl", cfg, "--spec", spec, "--tag", "basic")
 	assert.Equal(t, 0, code, stdout+stderr)
-	assert.NotContains(t, stdout, "html/head", "a tag selection validates no shapes")
-	assert.Contains(t, stdout, "validated 0")
+	assert.NotContains(t, stdout, "score ", "a tag selection validates no shapes")
+	assert.Contains(t, stdout, "  • ✅ group-header [basic]")
 }
 
 func TestValidateTagsSelectShapeElements(t *testing.T) {
@@ -265,7 +265,7 @@ func TestValidateTagsSelectShapeElements(t *testing.T) {
 	assert.Equal(t, 3, code, stdout+stderr)
 	assert.Contains(t, stdout, "occurrence [AC-62.1]")
 	assert.NotContains(t, stdout, "AC-65.1")
-	assert.Contains(t, stdout, "no score")
+	assert.NotContains(t, stdout, "score ", "a tag selection drops the score")
 
 	code, stdout, _ = runCLI(t, "validate", "--spec", dir, "--skip-tag", "AC-62.1", srv.URL+"/")
 	assert.Equal(t, 3, code)

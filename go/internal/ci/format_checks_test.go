@@ -40,10 +40,10 @@ func render(t *testing.T, f Formatter, run Run) string {
 
 func TestFormatTextListsCheckFindings(t *testing.T) {
 	out := render(t, FormatText, checksRun())
-	assert.Contains(t, out, "check error hsts [AC-01.1]: "+hstsMessage+" (https://x/)")
-	assert.Contains(t, out, "check warning mixed: img src=http://i/a.jpg uses http (https://x/other)")
-	assert.Contains(t, out, "failed: 1 check errors")
-	assert.Contains(t, out, "pages 3, validated 0, checked 3, skipped 0, errors 0, failed 2")
+	assert.Contains(t, out, "  • ❌ hsts [AC-01.1]: "+hstsMessage+" (https://x/)")
+	assert.Contains(t, out, "  • ⚠️ mixed: img src=http://i/a.jpg uses http (https://x/other)")
+	assert.Contains(t, out, "  • ❌ failed: 1 check errors")
+	assert.Contains(t, out, "Pages:     2 failed, 1 passed, 3 total\n")
 }
 
 func TestFormatJSONHasCheckFindings(t *testing.T) {
@@ -141,8 +141,8 @@ func manyTagsRun() Run {
 
 func TestSeveralTagsAreOneBracket(t *testing.T) {
 	text := render(t, FormatText, manyTagsRun())
-	assert.Contains(t, text, "check error hsts [AC-01.1, security]: m (https://x/)")
-	assert.Contains(t, text, "check ok plain\n", "a rule without tags has no brackets")
+	assert.Contains(t, text, "  • ❌ hsts [AC-01.1, security]: m (https://x/)")
+	assert.Contains(t, text, "  • ✅ plain\n", "a rule without tags has no brackets")
 
 	junit := render(t, FormatJUnit, manyTagsRun())
 	assert.Contains(t, junit, `name="hsts [AC-01.1, security]"`)

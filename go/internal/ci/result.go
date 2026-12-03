@@ -161,7 +161,29 @@ type Summary struct {
 	Hosts        int
 	HostsFailed  int
 	HostsSkipped int
+
+	// PagesFailed, PagesSkipped and PagesPassed split Pages: a page that could
+	// not be checked or broke the policy is failed, else a skipped one is
+	// skipped, the rest passed
+	PagesFailed  int
+	PagesSkipped int
+	PagesPassed  int
+	// HostsPassed is the hosts that were probed and did not break the policy
+	HostsPassed int
+	// ChecksFailed and ChecksPassed count rule evaluations: a rule with a
+	// finding on a page or host is one failed, a rule that ran without one is
+	// one passed
+	ChecksFailed int
+	ChecksPassed int
+	// FindingErrors, FindingWarnings and FindingInfos count every finding of
+	// every page and host, shape and check
+	FindingErrors   int
+	FindingWarnings int
+	FindingInfos    int
 }
+
+// Findings is the number of findings of all levels
+func (s Summary) Findings() int { return s.FindingErrors + s.FindingWarnings + s.FindingInfos }
 
 func (r Run) Summary() (s Summary) {
 	s.Pages = len(r.Results)
@@ -176,8 +198,30 @@ func (r Run) Summary() (s Summary) {
 		case StateError:
 			s.Errors++
 		}
-		if len(r.Policy.Breaks(res)) > 0 {
+		broken := len(r.Policy.Breaks(res)) > 0
+		if broken {
 			s.Failed++
+		}
+		switch {
+		case broken || res.State == StateError:
+			s.PagesFailed++
+		case res.State == StateSkipped:
+			s.PagesSkipped++
+		default:
+			s.PagesPassed++
+		}
+		s.countChecks(res.Ran, res.Checks)
+		if res.Report != nil {
+			for _, f := range res.Report.Findings {
+				switch f.Severity {
+				case semanticshape.SeverityError:
+					s.FindingErrors++
+				case semanticshape.SeverityWarn:
+					s.FindingWarnings++
+				case semanticshape.SeverityInfo:
+					s.FindingInfos++
+				}
+			}
 		}
 	}
 	for _, h := range r.Hosts {
@@ -189,9 +233,28 @@ func (r Run) Summary() (s Summary) {
 			s.HostsFailed++
 		default:
 			s.Hosts++
+			s.HostsPassed++
 		}
+		s.countChecks(h.Ran, h.Checks)
 	}
 	return s
+}
+
+func (s *Summary) countChecks(ran []string, findings []vo.CheckFinding) {
+	failed := map[string]bool{}
+	for _, f := range findings {
+		failed[f.Rule] = true
+		switch f.Level {
+		case vo.ValidationLevelError:
+			s.FindingErrors++
+		case vo.ValidationLevelWarning:
+			s.FindingWarnings++
+		case vo.ValidationLevelInfo:
+			s.FindingInfos++
+		}
+	}
+	s.ChecksFailed += len(failed)
+	s.ChecksPassed += len(sitecheck.Outcome{Findings: findings, Ran: ran}.Passed())
 }
 
 // ExitCode is 0 for a clean run, 2 if a page could not be validated, the

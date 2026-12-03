@@ -57,12 +57,12 @@ func TestPolicyBreaksShapeAndCheckReasonsTogether(t *testing.T) {
 
 func TestRunWithCheckedPages(t *testing.T) {
 	clean := Run{Results: []PageResult{checked()}}
-	assert.Equal(t, Summary{Pages: 1, Checked: 1}, clean.Summary())
+	assert.Equal(t, Summary{Pages: 1, Checked: 1, PagesPassed: 1}, clean.Summary())
 	assert.Equal(t, 0, clean.ExitCode(), "a run that only checks is not 'nothing validated'")
 	assert.Empty(t, clean.Problems())
 
 	broken := Run{Results: []PageResult{checked(checkFinding(vo.ValidationLevelError)), checked()}}
-	assert.Equal(t, Summary{Pages: 2, Checked: 2, Failed: 1}, broken.Summary())
+	assert.Equal(t, Summary{Pages: 2, Checked: 2, Failed: 1, PagesFailed: 1, PagesPassed: 1, ChecksFailed: 1, FindingErrors: 1}, broken.Summary())
 	assert.Equal(t, 3, broken.ExitCode())
 
 	nothing := Run{Results: []PageResult{{State: StateSkipped}}}

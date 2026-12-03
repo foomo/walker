@@ -140,15 +140,15 @@ func hostsRun() Run {
 func TestFormatTextListsHosts(t *testing.T) {
 	out := render(t, FormatText, hostsRun())
 	assert.Contains(t, out, "host a.test\n")
-	assert.Contains(t, out, "check error tls [AC-03.1]: TLS 1.0 is accepted, want it refused (a.test)")
-	assert.Contains(t, out, "host cdn.other.com\nnot checked: not in ownhosts")
-	assert.Contains(t, out, "hosts 1, failed 1, not checked 1")
+	assert.Contains(t, out, "  • ❌ tls [AC-03.1]: TLS 1.0 is accepted, want it refused (a.test)")
+	assert.Contains(t, out, "host cdn.other.com\n  • ⏭️ not checked: not in ownhosts")
+	assert.Contains(t, out, "Hosts:     1 failed, 1 skipped, 2 total\n")
 }
 
 func TestFormatTextWithoutHostsIsUnchanged(t *testing.T) {
 	out := render(t, FormatText, checksRun())
 	assert.NotContains(t, out, "host ")
-	assert.NotContains(t, out, "hosts ")
+	assert.NotContains(t, out, "Hosts:")
 }
 
 func TestFormatJSONHasHosts(t *testing.T) {

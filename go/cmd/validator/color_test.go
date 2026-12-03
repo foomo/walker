@@ -47,11 +47,11 @@ func TestColorFlag(t *testing.T) {
 
 	code, stdout, stderr := runCLI(t, "validate", "--spec", spec, "--color", "always", page)
 	assert.Equal(t, 0, code, stderr)
-	assert.Contains(t, stdout, "\x1b[32mcheck ok group-header [AC-9.1]\x1b[0m")
+	assert.Contains(t, stdout, "\x1b[32m  • ✅ group-header [AC-9.1]\x1b[0m")
 
 	_, stdout, _ = runCLI(t, "validate", "--spec", spec, "--color", "never", page)
 	assert.NotContains(t, stdout, "\x1b[")
-	assert.Contains(t, stdout, "check ok group-header [AC-9.1]")
+	assert.Contains(t, stdout, "  • ✅ group-header [AC-9.1]")
 
 	_, stdout, _ = runCLI(t, "validate", "--spec", spec, page)
 	assert.NotContains(t, stdout, "\x1b[", "auto, and the test's stdout is a buffer")
@@ -69,5 +69,5 @@ func TestColorFlagOnCrawl(t *testing.T) {
 	bare := writeConfig(t, "target: "+srv.URL+"/\nignorerobots: true\nconcurrency: 1\n")
 	code, stdout, stderr := runCLI(t, "crawl", "--spec", specDir(t, false, failingCheck), "--color", "always", bare)
 	assert.Equal(t, 3, code, stderr)
-	assert.Contains(t, stdout, "\x1b[31mcheck error hsts [AC-01.1]")
+	assert.Contains(t, stdout, "\x1b[31m  • ❌ hsts [AC-01.1]")
 }

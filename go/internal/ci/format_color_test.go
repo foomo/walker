@@ -1,7 +1,6 @@
 package ci
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/foomo/walker/go/internal/sitecheck"
@@ -30,19 +29,19 @@ func passFailRun() Run {
 
 func TestFormatTextShowsThePassedRulesInRuleOrder(t *testing.T) {
 	out := render(t, FormatText, passFailRun())
-	page := "https://x/\ncheck ok hsts [AC-01.1]\ncheck warning mixed: img src=http://i/a.jpg uses http (https://x/)\n"
+	page := "https://x/\n  • ✅ hsts [AC-01.1]\n  • ⚠️ mixed: img src=http://i/a.jpg uses http (https://x/)\n"
 	assert.Contains(t, out, page, "a passed rule and a finding, in the order of the rules")
-	assert.Contains(t, out, "https://x/other\ncheck error hsts [AC-01.1]: 0 header lines, want 1 (https://x/other)\nfailed: 1 check errors\n")
-	assert.NotContains(t, out, "check ok mixed", "a rule with a finding did not pass")
+	assert.Contains(t, out, "https://x/other\n  • ❌ hsts [AC-01.1]: 0 header lines, want 1 (https://x/other)\n  • ❌ failed: 1 check errors\n")
+	assert.NotContains(t, out, "✅ mixed", "a rule with a finding did not pass")
 
-	assert.Contains(t, out, "host a.test\ncheck ok tls [AC-03.1]\n\n")
-	assert.Contains(t, out, "host b.test\ncheck error tls [AC-03.1]: TLS 1.0 is accepted, want it refused (b.test)\nfailed: 1 check errors\n")
-	assert.Contains(t, out, "host cdn.other\nnot checked: not in ownhosts\n")
+	assert.Contains(t, out, "host a.test\n  • ✅ tls [AC-03.1]\n\n")
+	assert.Contains(t, out, "host b.test\n  • ❌ tls [AC-03.1]: TLS 1.0 is accepted, want it refused (b.test)\n  • ❌ failed: 1 check errors\n")
+	assert.Contains(t, out, "host cdn.other\n  • ⏭️ not checked: not in ownhosts\n")
 }
 
 func TestFormatTextShowsNoPassesWithoutRan(t *testing.T) {
 	out := render(t, FormatText, checksRun())
-	assert.NotContains(t, out, "check ok")
+	assert.NotContains(t, out, "✅")
 }
 
 func TestFormatTextHasNoEscapeCodesUnlessAskedFor(t *testing.T) {
@@ -55,28 +54,13 @@ func TestFormatTextInColor(t *testing.T) {
 	out := render(t, FormatText, run)
 
 	assert.Contains(t, out, "\x1b[1mhttps://x/\x1b[0m\n", "the url is bold")
-	assert.Contains(t, out, "\x1b[32mcheck ok hsts [AC-01.1]\x1b[0m\n", "a pass is green")
-	assert.Contains(t, out, "\x1b[33mcheck warning mixed: img src=http://i/a.jpg uses http (https://x/)\x1b[0m\n", "a warning is yellow")
-	assert.Contains(t, out, "\x1b[31mcheck error hsts [AC-01.1]: 0 header lines, want 1 (https://x/other)\x1b[0m\n", "a failure is red")
-	assert.Contains(t, out, "\x1b[31mfailed: 1 check errors\x1b[0m\n")
-	assert.Contains(t, out, "\x1b[1mhost a.test\x1b[0m\n\x1b[32mcheck ok tls [AC-03.1]\x1b[0m\n")
-	assert.Contains(t, out, "\x1b[2mnot checked: not in ownhosts\x1b[0m\n", "what was not looked at is dim")
-
-	lines := strings.Split(strings.TrimSpace(out), "\n")
-	assert.Contains(t, lines[len(lines)-2], "\x1b[31mpages 2,", "the summary is red when something failed")
-}
-
-func TestFormatTextSummaryIsGreenWhenClean(t *testing.T) {
-	run := Run{
-		Color:   true,
-		Rules:   []sitecheck.RuleInfo{{ID: "hsts", Type: "header"}},
-		Results: []PageResult{{URL: "https://x/", State: StateChecked, Ran: []string{"hsts"}}},
-		Hosts:   []HostResult{{Host: "a.test"}},
-	}
-	out := render(t, FormatText, run)
-	assert.Contains(t, out, "\x1b[32mpages 1, validated 0, checked 1, skipped 0, errors 0, failed 0\x1b[0m\n")
-	assert.Contains(t, out, "\x1b[32mhosts 1, failed 0, not checked 0\x1b[0m\n")
-	assert.NotContains(t, out, "\x1b[31m")
+	assert.Contains(t, out, "\x1b[32m  • ✅ hsts [AC-01.1]\x1b[0m\n", "a pass is green")
+	assert.Contains(t, out, "\x1b[33m  • ⚠️ mixed: img src=http://i/a.jpg uses http (https://x/)\x1b[0m\n", "a warning is yellow")
+	assert.Contains(t, out, "\x1b[31m  • ❌ hsts [AC-01.1]: 0 header lines, want 1 (https://x/other)\x1b[0m\n", "a failure is red")
+	assert.Contains(t, out, "\x1b[31m  • ❌ failed: 1 check errors\x1b[0m\n")
+	assert.Contains(t, out, "\x1b[1mhost a.test\x1b[0m\n\x1b[32m  • ✅ tls [AC-03.1]\x1b[0m\n")
+	assert.Contains(t, out, "\x1b[2m  • ⏭️ not checked: not in ownhosts\x1b[0m\n", "what was not looked at is dim")
+	assert.Contains(t, out, "Pages:     \x1b[1;31m1 failed\x1b[0m, \x1b[1;32m1 passed\x1b[0m, 2 total\n", "the summary counts are colored")
 }
 
 func TestFormatTextColorsErrorsAndSkippedPages(t *testing.T) {
@@ -85,6 +69,6 @@ func TestFormatTextColorsErrorsAndSkippedPages(t *testing.T) {
 		{URL: "https://x/gone", State: StateSkipped, Reason: "HTTP 404"},
 	}}
 	out := render(t, FormatText, run)
-	assert.Contains(t, out, "\x1b[31merror: connection refused\x1b[0m\n")
-	assert.Contains(t, out, "\x1b[2mskipped: HTTP 404\x1b[0m\n")
+	assert.Contains(t, out, "\x1b[31m  • ❌ error: connection refused\x1b[0m\n")
+	assert.Contains(t, out, "\x1b[2m  • ⏭️ skipped: HTTP 404\x1b[0m\n")
 }

@@ -1,0 +1,2 @@
+::error file=shapes/groups/product.semanticshape.html,line=12,title=min-length::https://shop/product/1: too short
+::error::https://shop/gone: the page returned 404 Not Found

@@ -1,0 +1,55 @@
+{
+  "truncated": false,
+  "shapeRoot": "",
+  "summary": {
+    "pages": 1,
+    "validated": 0,
+    "checked": 1,
+    "skipped": 0,
+    "errors": 0,
+    "failed": 1
+  },
+  "rules": [
+    {
+      "id": "hsts",
+      "tags": [
+        "AC-01.1",
+        "security"
+      ],
+      "type": "header"
+    },
+    {
+      "id": "plain",
+      "type": "status"
+    }
+  ],
+  "pages": [
+    {
+      "url": "https://x/",
+      "status": 0,
+      "group": "",
+      "shape": "",
+      "state": "checked",
+      "reason": "",
+      "failed": true,
+      "reasons": [
+        "1 check errors"
+      ],
+      "score": null,
+      "penalty": 0,
+      "findings": [],
+      "checks": [
+        {
+          "level": "error",
+          "rule": "hsts",
+          "tags": [
+            "AC-01.1",
+            "security"
+          ],
+          "url": "https://x/",
+          "message": "m"
+        }
+      ]
+    }
+  ]
+}
