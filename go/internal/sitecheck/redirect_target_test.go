@@ -11,14 +11,14 @@ import (
 const canonicalRule = `
 rules:
   - id: canonical
-    tags: [AC-05.1]
+    tags: [canonical]
     type: redirect
     from: any
     max-hops: 1
     code: 301
     target:
       scheme: https
-      host: www.manor.ch
+      host: www.example.com
       lowercase-path: true
       strip-trailing-slash: true
 `
@@ -30,19 +30,19 @@ func TestRedirectTarget(t *testing.T) {
 		ev   []vo.Hop
 		want string
 	}{
-		{"apex to canonical", chain(hop("https://manor.ch/de/damen?a=B", 301), hop("https://www.manor.ch/de/damen?a=B", 200)), ""},
-		{"all violations in one hop", chain(hop("http://manor.ch/DE/Damen/Schuhe/", 301), hop("https://www.manor.ch/de/damen/schuhe", 200)), ""},
-		{"root keeps its slash", chain(hop("http://manor.ch/", 301), hop("https://www.manor.ch/", 200)), ""},
-		{"already canonical", chain(hop("https://www.manor.ch/de/damen", 200)), ""},
-		{"canonical redirects", chain(hop("https://www.manor.ch/de/damen", 301), hop("https://www.manor.ch/de/damen", 200)), "already canonical, redirects"},
-		{"302", chain(hop("https://manor.ch/de", 302), hop("https://www.manor.ch/de", 200)), "first redirect is 302, want 301"},
-		{"query changed", chain(hop("https://manor.ch/de?a=1&b=2", 301), hop("https://www.manor.ch/de?b=2&a=1", 200)), "want https://www.manor.ch/de?a=1&b=2"},
-		{"case kept", chain(hop("https://manor.ch/DE", 301), hop("https://www.manor.ch/DE", 200)), "want https://www.manor.ch/de"},
-		{"slash kept", chain(hop("https://manor.ch/de/", 301), hop("https://www.manor.ch/de/", 200)), "want https://www.manor.ch/de"},
-		{"two hops", chain(hop("http://manor.ch/de", 301), hop("https://manor.ch/de", 301), hop("https://www.manor.ch/de", 200)), "2 redirects, max 1"},
-		{"no redirect", chain(hop("http://manor.ch/de", 200)), "want https://www.manor.ch/de"},
-		{"escapes keep their case", chain(hop("https://manor.ch/de/Sch%C3%B6n", 301), hop("https://www.manor.ch/de/sch%C3%B6n", 200)), ""},
-		{"loop", chain(hop("https://manor.ch/de", 301), hop("https://manor.ch/de", 301), hop("https://manor.ch/de", 301)), "redirect loop"},
+		{"apex to canonical", chain(hop("https://example.com/de/damen?a=B", 301), hop("https://www.example.com/de/damen?a=B", 200)), ""},
+		{"all violations in one hop", chain(hop("http://example.com/DE/Damen/Schuhe/", 301), hop("https://www.example.com/de/damen/schuhe", 200)), ""},
+		{"root keeps its slash", chain(hop("http://example.com/", 301), hop("https://www.example.com/", 200)), ""},
+		{"already canonical", chain(hop("https://www.example.com/de/damen", 200)), ""},
+		{"canonical redirects", chain(hop("https://www.example.com/de/damen", 301), hop("https://www.example.com/de/damen", 200)), "already canonical, redirects"},
+		{"302", chain(hop("https://example.com/de", 302), hop("https://www.example.com/de", 200)), "first redirect is 302, want 301"},
+		{"query changed", chain(hop("https://example.com/de?a=1&b=2", 301), hop("https://www.example.com/de?b=2&a=1", 200)), "want https://www.example.com/de?a=1&b=2"},
+		{"case kept", chain(hop("https://example.com/DE", 301), hop("https://www.example.com/DE", 200)), "want https://www.example.com/de"},
+		{"slash kept", chain(hop("https://example.com/de/", 301), hop("https://www.example.com/de/", 200)), "want https://www.example.com/de"},
+		{"two hops", chain(hop("http://example.com/de", 301), hop("https://example.com/de", 301), hop("https://www.example.com/de", 200)), "2 redirects, max 1"},
+		{"no redirect", chain(hop("http://example.com/de", 200)), "want https://www.example.com/de"},
+		{"escapes keep their case", chain(hop("https://example.com/de/Sch%C3%B6n", 301), hop("https://www.example.com/de/sch%C3%B6n", 200)), ""},
+		{"loop", chain(hop("https://example.com/de", 301), hop("https://example.com/de", 301), hop("https://example.com/de", 301)), "redirect loop"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -67,24 +67,24 @@ rules:
   - id: apex
     type: redirect
     from: any
-    when: {host: manor.ch}
-    target: {scheme: https, host: www.manor.ch}
+    when: {host: example.com}
+    target: {scheme: https, host: www.example.com}
 `)
 	assert.Empty(t, r.CheckResponse(evidence(hop("https://other.ch/", 200)), "page").Ran)
-	assert.Equal(t, []string{"apex"}, r.CheckResponse(evidence(hop("https://manor.ch/", 301), hop("https://www.manor.ch/", 200)), "page").Ran)
+	assert.Equal(t, []string{"apex"}, r.CheckResponse(evidence(hop("https://example.com/", 301), hop("https://www.example.com/", 200)), "page").Ran)
 }
 
 func TestRedirectTarget_PathMapping(t *testing.T) {
 	r := mustLoad(t, `
 rules:
   - id: legacy
-    tags: [AC-05.5]
+    tags: [canonical]
     type: redirect
     from: any
     max-hops: 2
     target:
       scheme: https
-      host: www.manor.ch
+      host: www.example.com
       path-mapping: true
 `)
 	tests := []struct {
@@ -92,11 +92,11 @@ rules:
 		ev   []vo.Hop
 		want string
 	}{
-		{"host first", chain(hop("http://manor.ch/old", 301), hop("https://www.manor.ch/old", 301), hop("https://www.manor.ch/new", 200)), ""},
-		{"path first", chain(hop("http://manor.ch/old", 301), hop("http://manor.ch/new", 301), hop("https://www.manor.ch/new", 200)), "host and scheme come first"},
-		{"already on the host", chain(hop("https://www.manor.ch/old", 301), hop("https://www.manor.ch/new", 200)), ""},
-		{"three hops", chain(hop("http://manor.ch/old", 301), hop("https://manor.ch/old", 301), hop("https://www.manor.ch/old", 301), hop("https://www.manor.ch/new", 200)), "3 redirects, max 2"},
-		{"not redirected", chain(hop("http://manor.ch/old", 200)), "not redirected"},
+		{"host first", chain(hop("http://example.com/old", 301), hop("https://www.example.com/old", 301), hop("https://www.example.com/new", 200)), ""},
+		{"path first", chain(hop("http://example.com/old", 301), hop("http://example.com/new", 301), hop("https://www.example.com/new", 200)), "host and scheme come first"},
+		{"already on the host", chain(hop("https://www.example.com/old", 301), hop("https://www.example.com/new", 200)), ""},
+		{"three hops", chain(hop("http://example.com/old", 301), hop("https://example.com/old", 301), hop("https://www.example.com/old", 301), hop("https://www.example.com/new", 200)), "3 redirects, max 2"},
+		{"not redirected", chain(hop("http://example.com/old", 200)), "not redirected"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

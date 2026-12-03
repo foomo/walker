@@ -114,11 +114,11 @@ pool when the walk starts, together with `Rules.NeedsHTTP2()` for
 ### The rule file
 
 ```yaml
-ownhosts: ["manor.ch", "*.manor.ch"]
-hosts: [www.manor.ch, manor.ch]
+ownhosts: ["example.com", "*.example.com"]
+hosts: [www.example.com, example.com]
 probes:
-  - https://www.manor.ch/sitemap.xml
-  - https://www.manor.ch/static/app.css
+  - https://www.example.com/sitemap.xml
+  - https://www.example.com/static/app.css
 decisions:
   preload: false
   includesubdomains: false
@@ -126,21 +126,21 @@ decisions:
 
 rules:
   - id: hsts-present
-    tags: [AC-01.1]
+    tags: [Req-01.1]
     type: header
     name: Strict-Transport-Security
     when: {hop: any, scheme: https}
     count: 1
     value: {regex: '^max-age=(\d+)', min: 31536000}
   - id: hsts-includesubdomains
-    tags: [AC-01.3]
+    tags: [Req-01.3]
     type: header
     name: Strict-Transport-Security
     when: {hop: any, scheme: https}
     contains: includeSubDomains
     enabled-if: includesubdomains
   - id: hsts-no-includesubdomains
-    tags: [AC-01.3]
+    tags: [Req-01.3]
     type: header
     name: Strict-Transport-Security
     when: {hop: any, scheme: https}
@@ -152,25 +152,25 @@ rules:
     when: {hop: any, scheme: http}
     count: 0
   - id: h2
-    tags: [AC-02.1]
+    tags: [Req-02.1]
     type: proto
-    when: {hop: final, host: www.manor.ch}
+    when: {hop: final, host: www.example.com}
     expect: HTTP/2.0
   - id: h2-own-hosts
-    tags: [AC-02.2]
+    tags: [Req-02.2]
     type: proto
     scope: host
     expect: h2
   - id: tls
-    tags: [AC-03.1]
+    tags: [Req-03.1]
     type: tls
     accept: ["1.2", "1.3"]
     refuse: ["1.0", "1.1"]
   - id: cert
-    tags: [AC-03.3]
+    tags: [Req-03.3]
     type: certificate
     verify: true
-    names: [www.manor.ch, manor.ch]
+    names: [www.example.com, example.com]
     min-days: 30
   - id: http-redirect
     type: redirect
@@ -179,12 +179,12 @@ rules:
     hops: 1
     code: 301
   - id: no-mixed-content
-    tags: [AC-03.5]
+    tags: [Req-03.5]
     type: subresource-scheme
     forbid: http
     ignore: ["http://www.w3.org/"]
   - id: fixture-200
-    tags: [AC-CF.3]
+    tags: [Req-CF.3]
     type: status
     expect: [200]
     when: {kind: page}
@@ -199,6 +199,34 @@ Rule types (the full set of the first version):
 - `status`: expected status codes or classes (`3xx`) of a hop.
 - `redirect`: the chain from an `http://` start URL: number of hops, code,
   and that it lands on https. Runs on the `http://` form of each host's `/`.
+  Later additions to `redirect`: `from` may be `any`, `to` is optional with a
+  `target`, `max-hops` bounds the chain (exclusive with `hops`), and a repeated
+  url in the chain is always a finding (loop). `target` (`scheme`, `host`,
+  `lowercase-path`, `strip-trailing-slash`, the query is never touched, `%XX`
+  escapes keep their case, `/` keeps its slash) derives the expected url from the
+  requested one: a url that already is the target must not redirect, any other
+  must end on it, so a single rule covers canonical urls and every variant of
+  them. `target.path-mapping: true` is for legacy urls whose path changes: only
+  the first redirect is checked, it must land on the requested path with the
+  other normalizations applied (host and scheme first), and `max-hops` bounds
+  the rest.
+- `reference`: urls a page publishes, checked against patterns. `sources` is a
+  list of `{select, attr}` (the attribute of the selected elements) or
+  `{select, jsonld: [keys]}` (the string values of those keys anywhere inside
+  the JSON-LD of the selected scripts, so `url`, `@id` and the `item` of a
+  breadcrumb list). Values resolve against the final page url; anything that is
+  not an http(s) url is left alone, `ignore` takes prefixes. `forbid-url` is a
+  regex a value must not match, `require-url` one it must (at least one of the
+  two). A rule with nothing selected passes. It runs on every page, in the
+  crawler too (`CheckDocument`). A JSON-LD block that does not parse is skipped.
+- `sitemap`: the same `forbid-url` / `require-url` on the `loc` values and the
+  `xhtml:link` hrefs of a sitemap, which has to be a probe: its body is read
+  (only for a 2xx response, only when a sitemap rule is active) by `validator`
+  and `check`, not by the crawler. `when` (`url`, `host`) picks the sitemaps a
+  rule starts at, a body that is no sitemap is a finding. `follow: true` also
+  loads the sitemaps of an index (`sample` caps them per index, two levels at
+  most, each url once per run) and applies the rule to them; a finding then
+  names the sitemap it is in.
 - `subresource-scheme`: references in the document (`img`, `script`, `link`
   stylesheet/preload/icon, `source`/`srcset`, `iframe`, `video`, `audio`,
   `embed`, `object`) with a forbidden scheme, `ignore` for exceptions. Plain
@@ -259,7 +287,7 @@ key is a lint error.
   `MinVersion`), ALPN offered `h2, http/1.1`, a 5 s timeout, one verified
   dial for the certificate.
 - A finding says what was observed, not just that a rule failed:
-  `AC-01.1 hsts-present: 2 header lines, want 1 (https://www.manor.ch/404)`.
+  `Req-01.1 hsts-present: 2 header lines, want 1 (https://www.example.com/404)`.
 
 ### Where it runs
 
@@ -273,7 +301,7 @@ key is a lint error.
   targets itself and builds the evidence, so a fixed fixture list works without
   a crawl; `probes` are added to the targets. After the pages, hosts =
   `hosts` plus every host found in subresource references that matches
-  `ownhosts` (this is how "every Manor-controlled host" becomes a list); each
+  `ownhosts` (this is how "every host the site controls" becomes a list); each
   is probed once, in parallel with a small bound. Hosts outside `ownhosts` are
   listed as "not checked", never failed.
 - **Policy and output:** findings are `PageResult` findings of the CI spec;
@@ -286,7 +314,7 @@ key is a lint error.
   probes are slow and belong on demand, not in a cycle); the page findings show
   in the result inspector next to the shape findings. The app comes last.
 
-### Coverage of the Manor criteria (the first user)
+### Coverage of the launch criteria (the first user)
 
 | AC | Rule | Notes |
 |---|---|---|
@@ -348,7 +376,7 @@ Phases 1 and 2 are independent of the CI CLI and cover most criteria.
   performance numbers of the same crawl are measured on. A project that wants
   both runs the CI crawl with the rules and the walker without.
 - Hosts outside `ownhosts` are reported, not failed.
-- Checking CSS and JS bodies for `http://` (AC-03.5 names them) is limited to
+- Checking CSS and JS bodies for `http://` (Req-03.5 names them) is limited to
   the stylesheets and scripts a page references on `ownhosts`, fetched once per
   run, with `ignore` for XML namespace URLs. It is a second step inside phase 3,
   not part of the first cut of `subresource-scheme`.

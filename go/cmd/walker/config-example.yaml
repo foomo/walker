@@ -1,4 +1,4 @@
-target: https://manor.local.gd:3000
+target: https://example.local.gd:3000
 agent: foomo walker
 addr: :3001
 usecookies: false

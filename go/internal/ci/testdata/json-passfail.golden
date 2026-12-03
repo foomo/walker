@@ -16,7 +16,7 @@
     {
       "id": "hsts",
       "tags": [
-        "AC-01.1"
+        "Req-01.1"
       ],
       "type": "header"
     },
@@ -27,7 +27,7 @@
     {
       "id": "tls",
       "tags": [
-        "AC-03.1"
+        "Req-03.1"
       ],
       "type": "tls"
     }
@@ -45,7 +45,7 @@
           "level": "error",
           "rule": "tls",
           "tags": [
-            "AC-03.1"
+            "Req-03.1"
           ],
           "url": "b.test",
           "message": "TLS 1.0 is accepted, want it refused"
@@ -100,7 +100,7 @@
           "level": "error",
           "rule": "hsts",
           "tags": [
-            "AC-01.1"
+            "Req-01.1"
           ],
           "url": "https://x/other",
           "message": "0 header lines, want 1"

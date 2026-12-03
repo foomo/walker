@@ -1,0 +1,79 @@
+# Canonical host, scheme and URL form as site checks: every variant of a URL
+# reaches the canonical one in one 301, canonical URLs do not redirect, and
+# nothing the site publishes names the apex or http. A site adapts ownhosts,
+# hosts, probes and the target; the rules are the same for every site.
+#
+# Run it on a list that holds every URL in every variant (apex and www,
+# http and https, mixed case, trailing slash):
+#   validator validate --checks canonical-host.checks.yaml --list urls.txt
+ownhosts: ["example.com", "*.example.com"]
+hosts: [example.com, www.example.com]
+probes:
+  - https://example.com/robots.txt
+  - https://example.com/sitemap_index.xml
+  - https://www.example.com/sitemap_index.xml
+decisions:
+  # true: the list holds legacy URLs whose path changes (a migration mapping),
+  # which may take one more redirect, for the path
+  legacy-urls: false
+
+rules:
+  # a URL that is canonical does not redirect, any other ends on the canonical
+  # form in one 301, the query string untouched
+  - id: canonical-url
+    type: redirect
+    from: any
+    max-hops: 1
+    code: 301
+    target:
+      scheme: https
+      host: www.example.com
+      lowercase-path: true
+      strip-trailing-slash: true
+    when: {kind: page}
+    disabled-if: legacy-urls
+
+  # host and scheme first, the path mapping second, two redirects at most
+  - id: legacy-url
+    type: redirect
+    from: any
+    max-hops: 2
+    target:
+      scheme: https
+      host: www.example.com
+      path-mapping: true
+    when: {kind: page}
+    enabled-if: legacy-urls
+
+  - id: lands-on-200
+    type: status
+    expect: [200]
+    when: {kind: page}
+
+  # the apex has a valid certificate, so the redirect can be delivered
+  - id: apex-certificate
+    type: certificate
+    verify: true
+    names: [example.com, www.example.com]
+
+  # the apex serves no files of its own
+  - id: apex-redirects-files
+    type: status
+    expect: [301]
+    when: {kind: probe, hop: redirect, host: example.com}
+
+  # nothing a page or a sitemap publishes names the apex or http
+  - id: no-apex-references
+    type: reference
+    sources:
+      - {select: 'link[rel=canonical]', attr: href}
+      - {select: 'link[rel=alternate][hreflang]', attr: href}
+      - {select: 'meta[property="og:url"]', attr: content}
+      - {select: 'script[type="application/ld+json"]', jsonld: [url, "@id", item]}
+      - {select: 'a[href]', attr: href}
+    forbid-url: '^http://([a-z0-9-]+\.)*example\.com(/|$)|^https://example\.com(/|$)'
+  - id: sitemap-no-apex
+    type: sitemap
+    follow: true
+    when: {kind: probe, host: www.example.com}
+    forbid-url: '^http://([a-z0-9-]+\.)*example\.com(/|$)|^https://example\.com(/|$)'

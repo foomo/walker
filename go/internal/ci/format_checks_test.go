@@ -17,10 +17,10 @@ const hstsMessage = "Strict-Transport-Security: 2 header lines, want 1"
 
 func checksRun() Run {
 	hsts := func(url string) vo.CheckFinding {
-		return vo.CheckFinding{Rule: "hsts", Tags: []string{"AC-01.1"}, Level: vo.ValidationLevelError, URL: url, Message: hstsMessage}
+		return vo.CheckFinding{Rule: "hsts", Tags: []string{"Req-01.1"}, Level: vo.ValidationLevelError, URL: url, Message: hstsMessage}
 	}
 	return Run{
-		Rules: []sitecheck.RuleInfo{{ID: "hsts", Tags: []string{"AC-01.1"}, Type: "header"}, {ID: "mixed", Type: "subresource-scheme"}},
+		Rules: []sitecheck.RuleInfo{{ID: "hsts", Tags: []string{"Req-01.1"}, Type: "header"}, {ID: "mixed", Type: "subresource-scheme"}},
 		Results: []PageResult{
 			{URL: "https://x/", Status: 200, Group: "default", State: StateChecked, Checks: []vo.CheckFinding{hsts("https://x/")}},
 			{URL: "https://x/sitemap.xml", Status: 200, State: StateChecked, Probe: true, Checks: []vo.CheckFinding{hsts("https://x/sitemap.xml")}},
@@ -40,7 +40,7 @@ func render(t *testing.T, f Formatter, run Run) string {
 
 func TestFormatTextListsCheckFindings(t *testing.T) {
 	out := render(t, FormatText, checksRun())
-	assert.Contains(t, out, "  • ❌ hsts [AC-01.1]: "+hstsMessage+" (https://x/)")
+	assert.Contains(t, out, "  • ❌ hsts [Req-01.1]: "+hstsMessage+" (https://x/)")
 	assert.Contains(t, out, "  • ⚠️ mixed: img src=http://i/a.jpg uses http (https://x/other)")
 	assert.Contains(t, out, "  • ❌ failed: 1 check errors")
 	assert.Contains(t, out, "Pages:     2 failed, 1 passed, 3 total\n")
@@ -71,7 +71,7 @@ func TestFormatJSONHasCheckFindings(t *testing.T) {
 	assert.Equal(t, 3, doc.Summary.Checked)
 	assert.Equal(t, 2, doc.Summary.Failed)
 	require.Len(t, doc.Rules, 2)
-	assert.Equal(t, []string{"AC-01.1"}, doc.Rules[0].Tags)
+	assert.Equal(t, []string{"Req-01.1"}, doc.Rules[0].Tags)
 	require.Len(t, doc.Pages, 3)
 	assert.True(t, doc.Pages[1].Probe)
 	assert.True(t, doc.Pages[0].Failed)
@@ -110,7 +110,7 @@ func TestFormatJUnitHasOneCasePerRule(t *testing.T) {
 	assert.Equal(t, "walker-checks", doc.Suites[1].Name)
 	cases := doc.Suites[1].Cases
 	require.Len(t, cases, 2)
-	assert.Equal(t, "hsts [AC-01.1]", cases[0].Name)
+	assert.Equal(t, "hsts [Req-01.1]", cases[0].Name)
 	require.NotNil(t, cases[0].Failure)
 	assert.Equal(t, "2 findings on 2 pages", cases[0].Failure.Message)
 	assert.Contains(t, cases[0].Failure.Text, "https://x/sitemap.xml: "+hstsMessage)
@@ -125,31 +125,31 @@ func TestFormatJUnitWithoutRulesKeepsTheSingleSuite(t *testing.T) {
 
 func TestFormatGitHubAnnotatesCheckFindings(t *testing.T) {
 	out := render(t, FormatGitHub, checksRun())
-	assert.Contains(t, out, "::error title=hsts [AC-01.1]::"+hstsMessage+" (2 pages, first: https://x/)")
+	assert.Contains(t, out, "::error title=hsts [Req-01.1]::"+hstsMessage+" (2 pages, first: https://x/)")
 	assert.Contains(t, out, "::warning title=mixed::https://x/other: img src=http://i/a.jpg uses http")
 }
 
 func manyTagsRun() Run {
 	return Run{
-		Rules: []sitecheck.RuleInfo{{ID: "hsts", Tags: []string{"AC-01.1", "security"}, Type: "header"}, {ID: "plain", Type: "status"}},
+		Rules: []sitecheck.RuleInfo{{ID: "hsts", Tags: []string{"Req-01.1", "security"}, Type: "header"}, {ID: "plain", Type: "status"}},
 		Results: []PageResult{{
 			URL: "https://x/", State: StateChecked, Ran: []string{"hsts", "plain"},
-			Checks: []vo.CheckFinding{{Rule: "hsts", Tags: []string{"AC-01.1", "security"}, Level: vo.ValidationLevelError, URL: "https://x/", Message: "m"}},
+			Checks: []vo.CheckFinding{{Rule: "hsts", Tags: []string{"Req-01.1", "security"}, Level: vo.ValidationLevelError, URL: "https://x/", Message: "m"}},
 		}},
 	}
 }
 
 func TestSeveralTagsAreOneBracket(t *testing.T) {
 	text := render(t, FormatText, manyTagsRun())
-	assert.Contains(t, text, "  • ❌ hsts [AC-01.1, security]: m (https://x/)")
+	assert.Contains(t, text, "  • ❌ hsts [Req-01.1, security]: m (https://x/)")
 	assert.Contains(t, text, "  • ✅ plain\n", "a rule without tags has no brackets")
 
 	junit := render(t, FormatJUnit, manyTagsRun())
-	assert.Contains(t, junit, `name="hsts [AC-01.1, security]"`)
+	assert.Contains(t, junit, `name="hsts [Req-01.1, security]"`)
 	assert.Contains(t, junit, `name="plain"`)
 
 	gh := render(t, FormatGitHub, manyTagsRun())
-	assert.Contains(t, gh, "::error title=hsts [AC-01.1%2C security]::")
+	assert.Contains(t, gh, "::error title=hsts [Req-01.1%2C security]::")
 
 	var doc struct {
 		Rules []struct {
@@ -159,6 +159,6 @@ func TestSeveralTagsAreOneBracket(t *testing.T) {
 		Pages []struct{ Checks []struct{ Tags []string } }
 	}
 	require.NoError(t, json.Unmarshal([]byte(render(t, FormatJSON, manyTagsRun())), &doc))
-	assert.Equal(t, []string{"AC-01.1", "security"}, doc.Rules[0].Tags)
-	assert.Equal(t, []string{"AC-01.1", "security"}, doc.Pages[0].Checks[0].Tags)
+	assert.Equal(t, []string{"Req-01.1", "security"}, doc.Rules[0].Tags)
+	assert.Equal(t, []string{"Req-01.1", "security"}, doc.Pages[0].Checks[0].Tags)
 }

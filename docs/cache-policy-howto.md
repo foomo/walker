@@ -3,8 +3,8 @@
 How to turn the acceptance criteria of a cache requirement (hashed assets for a
 year, HTML revalidated within minutes, sitemaps within an hour, explicit max-age on
 redirects and errors, `Vary: Accept` on negotiated images, no `immutable`) into
-checks that run against a deployment. The criteria are those of "Req 4 / AC-04.1 to
-AC-04.10"; the rule file is `docs/cache-policy.checks.yaml`, which is the starting
+checks that run against a deployment. The criteria are those of "Req 4 / Req-04.1 to
+Req-04.10"; the rule file is `docs/cache-policy.checks.yaml`, which is the starting
 point, and `docs/superpowers/specs/2026-12-02-cache-policy-checks-design.md` says why
 the keys exist.
 
@@ -32,7 +32,7 @@ spec/
 Adapt these in `checks.yaml`, everything else stays:
 
 1. **`ownhosts`**: the shop domain, its asset hosts and the CDN host, as globs
-   (`"manor.ch"`, `"*.manor.ch"`, `"assets.manor.net"`). A rule with `own: true` only
+   (`"example.com"`, `"*.example.com"`, `"assets.example.net"`). A rule with `own: true` only
    reports on these hosts, so tag managers, analytics, the review platform and chat
    widgets never produce a finding, which is what the ticket's scope says. A
    third-party asset that is proxied through your own domain is on an own host and
@@ -46,8 +46,8 @@ Adapt these in `checks.yaml`, everything else stays:
    - URL does not match it: must not have a `max-age` above 604800 (04.2, second half).
    Getting this regex wrong is the likeliest way to get false failures or false passes,
    so check it first on a few URLs of each kind (see "Try it").
-3. **The tags.** Rules carry `tags: [AC-04.x]`. Add a requirement tag as well
-   (`tags: [req-4, AC-04.1]`) if you want to run or report the whole requirement at once.
+3. **The tags.** Rules carry `tags: [Req-04.x]`. Add a requirement tag as well
+   (`tags: [req-4, Req-04.1]`) if you want to run or report the whole requirement at once.
 4. **TTLs** if the ticket's numbers change: they are in the rules (`max: 300` for HTML,
    `3600` for sitemaps and 301/308, `300` for 404/410, `60` for JSON, `604800` for the
    unversioned limit).
@@ -79,15 +79,15 @@ after the pages and any status is fine. A probe written as a path is joined to
 
 ```yaml
 probes:
-  # AC-04.8: robots.txt, the sitemap index and every sitemap
+  # Req-04.8: robots.txt, the sitemap index and every sitemap
   - /robots.txt
   - /sitemap_index.xml
   - /sitemaps/de-products-1.xml
-  # AC-04.9: error pages and a sample of the redirect mapping
+  # Req-04.9: error pages and a sample of the redirect mapping
   - /de/this-page-does-not-exist     # 404
   - /de/removed-for-good             # 410
   - /de/old-product-url              # 301
-  # AC-04.10: the JSON endpoints the fixture pages call
+  # Req-04.10: the JSON endpoints the fixture pages call
   - /api/cart/summary
   - /api/product/12345/availability
 ```
@@ -101,12 +101,12 @@ adds probes from outside the file.
 ## 3. Run it
 
 ```sh
-validator validate --spec spec --base-url https://www.manor.ch \
+validator validate --spec spec --base-url https://www.example.com \
   --list spec/fixtures-v1.txt --format text
 ```
 
-- The whole requirement: add `--tag req-4`. One criterion: `--tag AC-04.7`. Everything
-  but one: `--skip-tag AC-04.5`. A tag no rule has is an error, so a typo cannot pass
+- The whole requirement: add `--tag req-4`. One criterion: `--tag Req-04.7`. Everything
+  but one: `--skip-tag Req-04.5`. A tag no rule has is an error, so a typo cannot pass
   for green.
 - CI report: `--format junit --output report.xml`. The checks are a test case per
   rule named `id [tags]`, with the first failing URLs in the failure, so the report
@@ -130,12 +130,12 @@ Before relying on the rules, break something on purpose and see the rule fail:
 1. Run against a page type with the CDN rule switched off, or send a request with a
    header that changes the answer, and look for the expected rule id in the output.
 2. Check the version pattern: pick one hashed asset, one product image and one logo
-   without a hash, and run with `--tag AC-04.2` and `--tag AC-04.1`. A hashed asset must
+   without a hash, and run with `--tag Req-04.2` and `--tag Req-04.1`. A hashed asset must
    not show up under `long-ttl-*`, an unhashed logo must.
 
 ## 4. Criterion by criterion
 
-| AC | In the file | What you provide | Manual |
+| Req | In the file | What you provide | Manual |
 |---|---|---|---|
 | 04.1 hashed assets | `hashed-links`, `hashed-assets` | version pattern, `ownhosts` | fonts and CSS background images, see Limits |
 | 04.2 no `immutable`, long TTL only when versioned | `no-immutable-*`, `long-ttl-*` | the same pattern | |
@@ -148,7 +148,7 @@ Before relying on the rules, break something on purpose and see the rule fail:
 | 04.9 errors and redirects | `error-404-max-age`, `error-410-max-age`, `redirect-301-max-age`, `redirect-308-max-age` | probes: error URLs and a redirect sample | the launch-window decision for a longer 301 |
 | 04.10 JSON endpoints | `api-max-age`, `api-validator` | endpoint probes | |
 
-### AC-04.5: the interim state for unversioned product images
+### Req-04.5: the interim state for unversioned product images
 
 While product image URLs have no version token, the browser max-age must be between 86400
 and 604800 and the CDN `s-maxage` a year. The example already caps unversioned URLs at
@@ -158,11 +158,11 @@ which state you are in:
 
 ```yaml
 decisions:
-  product-image-versioned: false   # true once AC-04.3 is done
+  product-image-versioned: false   # true once Req-04.3 is done
 
 rules:
   - id: product-image-browser-ttl
-    tags: [AC-04.5]
+    tags: [Req-04.5]
     type: subresource
     select: ["img[src*='/media/']", "source[srcset*='/media/']"]   # your product image URLs
     check: header
@@ -171,7 +171,7 @@ rules:
     when: {own: true}
     disabled-if: product-image-versioned
   - id: product-image-cdn-ttl
-    tags: [AC-04.5]
+    tags: [Req-04.5]
     type: subresource
     select: ["img[src*='/media/']", "source[srcset*='/media/']"]
     check: header
@@ -181,7 +181,7 @@ rules:
     disabled-if: product-image-versioned
 ```
 
-When product images are versioned (AC-04.3 done), set the decision to `true`: the two
+When product images are versioned (Req-04.3 done), set the decision to `true`: the two
 rules switch off and `hashed-assets` (04.4) demands the year. The purge and the "15
 minutes" stay a manual test with a replaced image, polled from outside the network.
 
@@ -199,7 +199,7 @@ Common causes:
 - `long-ttl-*` on a URL you consider versioned: the pattern in `checks.yaml` does not
   match it.
 - `Vary: header missing` on an avif: the CDN serves the format by `Accept` without
-  saying so, a real AC-04.6 failure.
+  saying so, a real Req-04.6 failure.
 - `header missing` on a sitemap or a 404: no `Cache-Control` at all, which is exactly what
   04.8 and 04.9 forbid.
 
@@ -214,8 +214,8 @@ Common causes:
 - **JSON/XHR discovery, redirect mapping sample, sitemap list**: kept as probes by hand.
 - **Third parties** are never reported (`own: true`) but are still requested by the
   subresource rules; `sample` counts them. If a page loads a lot of third-party images,
-  use selectors that name your own hosts (`img[src^='/'], img[src*='manor.ch']`).
+  use selectors that name your own hosts (`img[src^='/'], img[src*='example.com']`).
 - A rule matches a header regex line by line unless it has `join: true`. Use `join` for
   `Cache-Control` and `Vary` when the CDN splits the header over several lines.
 - Directive names are matched case-sensitively unless the regex starts with `(?i)`.
-- AC-04.3, the purge part of 04.5 and the launch-window decision of 04.9 are manual.
+- Req-04.3, the purge part of 04.5 and the launch-window decision of 04.9 are manual.

@@ -56,10 +56,16 @@ type Rule struct {
 	Check      string      `yaml:"check"`
 	GroupBy    string      `yaml:"group-by"`
 	Attr       string      `yaml:"attr"`
+	Sources    []Source    `yaml:"sources"`
+	ForbidURL  string      `yaml:"forbid-url"`
+	RequireURL string      `yaml:"require-url"`
+	Follow     bool        `yaml:"follow"`
 
 	line     int
 	keyLines map[string]int
 	groupRe  *regexp.Regexp
+
+	forbidRe, requireRe *regexp.Regexp
 }
 
 // Target is the url a redirect rule expects a request to end on, derived from the
@@ -155,7 +161,7 @@ func (e LintErrors) Error() string {
 var ruleTypes = map[string]bool{
 	"header": true, "proto": true, "status": true, "redirect": true,
 	"subresource-scheme": true, "link-scheme": true, "tls": true, "certificate": true,
-	"subresource": true, "cross-page": true,
+	"subresource": true, "cross-page": true, "reference": true, "sitemap": true,
 }
 
 var yamlLine = regexp.MustCompile(`line (\d+): (.*)`)
@@ -284,6 +290,12 @@ func (r *Rules) lint() LintErrors {
 				add("enabled-if", "unknown decision %q", key)
 			}
 		}
+		if (rule.ForbidURL != "" || rule.RequireURL != "") && rule.Type != "reference" && rule.Type != "sitemap" {
+			add("forbid-url", "forbid-url and require-url are only for reference and sitemap rules")
+		}
+		if rule.Follow && rule.Type != "sitemap" {
+			add("follow", "follow is only for sitemap rules")
+		}
 		if rule.Target != nil && rule.Type != "redirect" || rule.MaxHops != nil && rule.Type != "redirect" {
 			add("target", "target and max-hops are only for redirect rules")
 		}
@@ -395,6 +407,13 @@ func lintType(rule *Rule, add func(string, string, ...any)) {
 	case "subresource-scheme", "link-scheme":
 		if rule.Forbid == "" {
 			add("", "forbid is required")
+		}
+	case "reference":
+		lintReference(rule, add)
+	case "sitemap":
+		lintURLPatterns(rule, add)
+		if rule.Sample < 0 {
+			add("sample", "sample must not be negative")
 		}
 	case "subresource":
 		lintSubresource(rule, add)

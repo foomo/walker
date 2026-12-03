@@ -13,7 +13,7 @@ hosts: [www.shop.test]
 probes: [https://www.shop.test/sitemap.xml]
 decisions: {preload: false}
 rules:
-  - {id: a, tags: [security, AC-01.1], type: status, expect: 200}
+  - {id: a, tags: [security, Req-01.1], type: status, expect: 200}
   - {id: b, tags: [performance], type: status, expect: 200}
   - {id: c, type: status, expect: 200}
   - {id: d, tags: [security, performance], type: status, expect: 200}
@@ -33,7 +33,7 @@ func TestSelectByTag(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a", "d"}, ids(got))
 
-	got, err = r.Select([]string{"AC-01.1", "performance"}, nil)
+	got, err = r.Select([]string{"Req-01.1", "performance"}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"a", "b", "d"}, ids(got), "any of the tags")
 
@@ -49,7 +49,7 @@ func TestSelectSkipTag(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"b", "c"}, ids(got), "an untagged rule stays")
 
-	got, err = r.Select([]string{"security", "performance"}, []string{"AC-01.1"})
+	got, err = r.Select([]string{"security", "performance"}, []string{"Req-01.1"})
 	require.NoError(t, err)
 	assert.Equal(t, []string{"b", "d"}, ids(got), "skip wins over select")
 }
@@ -91,6 +91,6 @@ func TestSelectKeepsTheRestOfTheFileAndTheOriginal(t *testing.T) {
 }
 
 func TestTagsListsEveryTagOnce(t *testing.T) {
-	assert.Equal(t, []string{"AC-01.1", "performance", "security"}, mustLoad(t, taggedRules).Tags())
+	assert.Equal(t, []string{"Req-01.1", "performance", "security"}, mustLoad(t, taggedRules).Tags())
 	assert.Empty(t, mustLoad(t, "rules:\n  - {id: a, type: status, expect: 200}\n").Tags())
 }

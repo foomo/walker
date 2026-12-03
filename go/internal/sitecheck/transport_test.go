@@ -9,14 +9,14 @@ import (
 )
 
 func TestProto(t *testing.T) {
-	r := mustLoad(t, "rules:\n  - id: h2\n    tags: [AC-02.1]\n    type: proto\n    expect: HTTP/2.0\n")
+	r := mustLoad(t, "rules:\n  - id: h2\n    tags: [Req-02.1]\n    type: proto\n    expect: HTTP/2.0\n")
 	assert.Empty(t, r.EvaluateResponse(evidence(hop("https://a/", 200)), "page"))
 
 	h1 := hop("https://a/", 200)
 	h1.Proto = "HTTP/1.1"
 	findings := r.EvaluateResponse(evidence(h1), "page")
 	require.Len(t, findings, 1)
-	assert.Equal(t, []string{"AC-02.1"}, findings[0].Tags)
+	assert.Equal(t, []string{"Req-02.1"}, findings[0].Tags)
 	assert.Contains(t, findings[0].Message, "HTTP/1.1, want HTTP/2.0")
 }
 
@@ -37,7 +37,7 @@ func TestStatus(t *testing.T) {
 
 func TestRedirect(t *testing.T) {
 	r := mustLoad(t, "rules:\n  - id: to-https\n    type: redirect\n    from: http\n    to: https\n    hops: 1\n    code: 301\n")
-	clean := evidence(hop("http://www.manor.ch/", 301), hop("https://www.manor.ch/", 200))
+	clean := evidence(hop("http://www.example.com/", 301), hop("https://www.example.com/", 200))
 	assert.Empty(t, r.EvaluateResponse(clean, "probe"))
 
 	tests := []struct {
@@ -45,10 +45,10 @@ func TestRedirect(t *testing.T) {
 		ev   vo.ResponseEvidence
 		want string
 	}{
-		{"two hops", evidence(hop("http://manor.ch/", 301), hop("https://manor.ch/", 301), hop("https://www.manor.ch/", 200)), "2 redirects, want 1"},
-		{"temporary", evidence(hop("http://manor.ch/", 302), hop("https://manor.ch/", 200)), "first redirect is 302, want 301"},
-		{"stays on http", evidence(hop("http://manor.ch/", 301), hop("http://www.manor.ch/", 200)), "ends on http, want https"},
-		{"no redirect", evidence(hop("http://manor.ch/", 200)), "0 redirects, want 1"},
+		{"two hops", evidence(hop("http://example.com/", 301), hop("https://example.com/", 301), hop("https://www.example.com/", 200)), "2 redirects, want 1"},
+		{"temporary", evidence(hop("http://example.com/", 302), hop("https://example.com/", 200)), "first redirect is 302, want 301"},
+		{"stays on http", evidence(hop("http://example.com/", 301), hop("http://www.example.com/", 200)), "ends on http, want https"},
+		{"no redirect", evidence(hop("http://example.com/", 200)), "0 redirects, want 1"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

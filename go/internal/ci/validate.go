@@ -79,6 +79,7 @@ func fetchAll(root *semanticshape.Root, targets, probes []string, opts ValidateO
 
 	all := append(slices.Clone(targets), probes...)
 	results := make([]PageResult, len(all))
+	sitemaps := &sitemapCache{}
 	sem := make(chan struct{}, opts.Concurrency)
 	var wg sync.WaitGroup
 	for i, target := range all {
@@ -88,7 +89,7 @@ func fetchAll(root *semanticshape.Root, targets, probes []string, opts ValidateO
 			defer wg.Done()
 			defer func() { <-sem }()
 			if i >= len(targets) {
-				results[i] = probeURL(client, target, opts)
+				results[i] = probeURL(client, target, opts, sitemaps)
 				return
 			}
 			results[i] = validatePage(root, client, target, opts)
@@ -190,9 +191,9 @@ func validatePage(root *semanticshape.Root, client *http.Client, target string, 
 	return res
 }
 
-// probeURL fetches a url for the response checks only: any status will do and
-// the body is not read.
-func probeURL(client *http.Client, target string, opts ValidateOptions) PageResult {
+// probeURL fetches a url for the response checks only: any status will do. The
+// body is read only for the sitemap rules, and only of a successful response.
+func probeURL(client *http.Client, target string, opts ValidateOptions, sitemaps *sitemapCache) PageResult {
 	res := PageResult{URL: target, Probe: true}
 	resp, err := get(client, target, opts)
 	if err != nil {
@@ -200,7 +201,7 @@ func probeURL(client *http.Client, target string, opts ValidateOptions) PageResu
 		return res
 	}
 	defer resp.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, maxBodyBytes))
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
 	res.Status = resp.StatusCode
 	res.State = StateChecked
 	if opts.Checks != nil {
@@ -208,8 +209,54 @@ func probeURL(client *http.Client, target string, opts ValidateOptions) PageResu
 		outcome := opts.Checks.CheckResponse(*evidence, sitecheck.KindProbe)
 		res.Checks, res.Ran = outcome.Findings, outcome.Ran
 		res.Hosts = opts.Checks.HostsOf(evidence, nil, nil)
+		if resp.StatusCode >= 200 && resp.StatusCode <= 299 && opts.Checks.HasSitemapRules() {
+			fetch := func(u string) ([]byte, error) { return sitemaps.load(client, u, opts) }
+			outcome := opts.Checks.CheckSitemap(body, resp.Request.URL, fetch)
+			res.Checks = append(res.Checks, outcome.Findings...)
+			res.Ran = mergeRan(res.Ran, outcome.Ran)
+		}
 	}
 	return res
+}
+
+// sitemapCache loads each sitemap of an index once per run, however many rules
+// and probes name it.
+type sitemapCache struct {
+	mu     sync.Mutex
+	loaded map[string]*loadedSitemap
+}
+
+type loadedSitemap struct {
+	once sync.Once
+	body []byte
+	err  error
+}
+
+func (c *sitemapCache) load(client *http.Client, target string, opts ValidateOptions) ([]byte, error) {
+	c.mu.Lock()
+	if c.loaded == nil {
+		c.loaded = map[string]*loadedSitemap{}
+	}
+	entry := c.loaded[target]
+	if entry == nil {
+		entry = &loadedSitemap{}
+		c.loaded[target] = entry
+	}
+	c.mu.Unlock()
+	entry.once.Do(func() {
+		resp, err := get(client, target, opts)
+		if err != nil {
+			entry.err = err
+			return
+		}
+		defer resp.Body.Close()
+		if resp.StatusCode < 200 || resp.StatusCode > 299 {
+			entry.err = fmt.Errorf("%d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
+			return
+		}
+		entry.body, entry.err = io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	})
+	return entry.body, entry.err
 }
 
 func get(client *http.Client, target string, opts ValidateOptions) (*http.Response, error) {

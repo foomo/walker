@@ -44,7 +44,7 @@ func shop(hstsOnPage bool) http.RoundTripper {
 const shopRules = `
 rules:
   - id: hsts-https
-    tags: [AC-01.1]
+    tags: [Req-01.1]
     type: header
     name: Strict-Transport-Security
     when: {hop: any, scheme: https}
@@ -58,7 +58,7 @@ rules:
     type: proto
     expect: HTTP/2.0
   - id: mixed
-    tags: [AC-03.5]
+    tags: [Req-03.5]
     type: subresource-scheme
     forbid: http
 `
@@ -113,7 +113,7 @@ func TestScrapeEvaluatesTheRules(t *testing.T) {
 	clean := scrapeShop(t, shop(true), loadShopRules(t), "http://shop.test/")
 	require.Len(t, clean.Checks, 1, "only the mixed content finding")
 	assert.Equal(t, "mixed", clean.Checks[0].Rule)
-	assert.Equal(t, []string{"AC-03.5"}, clean.Checks[0].Tags)
+	assert.Equal(t, []string{"Req-03.5"}, clean.Checks[0].Tags)
 	assert.Equal(t, "https://www.shop.test/", clean.Checks[0].URL)
 	assert.Contains(t, clean.Checks[0].Message, "img src=http://img.shop.test/a.jpg")
 

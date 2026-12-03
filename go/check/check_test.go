@@ -29,7 +29,7 @@ import (
 const passingChecks = `
 rules:
   - id: group-header
-    tags: [AC-9.1]
+    tags: [Req-9.1]
     type: header
     name: ` + demoshop.GroupHeader + `
     count: 1
@@ -38,7 +38,7 @@ rules:
 const failingChecks = `
 rules:
   - id: hsts
-    tags: [AC-01.1]
+    tags: [Req-01.1]
     type: header
     name: Strict-Transport-Security
     count: 1
@@ -140,7 +140,7 @@ func TestPagesRunsShapesAndChecks(t *testing.T) {
 	_, checks := kinds(page)
 	require.Len(t, checks, 1)
 	assert.Equal(t, "hsts", checks[0].Rule)
-	assert.Equal(t, []string{"AC-01.1"}, checks[0].Tags)
+	assert.Equal(t, []string{"Req-01.1"}, checks[0].Tags)
 	assert.Equal(t, "error", checks[0].Level)
 	assert.Contains(t, checks[0].Message, "0 header lines, want 1")
 	assert.Equal(t, srv.URL+"/", checks[0].URL)
@@ -247,7 +247,7 @@ func TestWriteFormats(t *testing.T) {
 
 	var text bytes.Buffer
 	require.NoError(t, res.Write(&text, "text"))
-	assert.Contains(t, text.String(), "❌ hsts [AC-01.1]")
+	assert.Contains(t, text.String(), "❌ hsts [Req-01.1]")
 
 	var js bytes.Buffer
 	require.NoError(t, res.Write(&js, "json"))
@@ -255,11 +255,11 @@ func TestWriteFormats(t *testing.T) {
 
 	var junit bytes.Buffer
 	require.NoError(t, res.Write(&junit, "junit"))
-	assert.Contains(t, junit.String(), "hsts [AC-01.1]")
+	assert.Contains(t, junit.String(), "hsts [Req-01.1]")
 
 	var gh bytes.Buffer
 	require.NoError(t, res.Write(&gh, "github"))
-	assert.Contains(t, gh.String(), "::error title=hsts [AC-01.1]")
+	assert.Contains(t, gh.String(), "::error title=hsts [Req-01.1]")
 
 	err = res.Write(&bytes.Buffer{}, "xml")
 	require.Error(t, err)
@@ -370,18 +370,18 @@ const hostChecks = `
 hosts: [www.example.test]
 rules:
   - id: tls
-    tags: [AC-03.1]
+    tags: [Req-03.1]
     type: tls
     accept: ["1.2", "1.3"]
     refuse: ["1.0", "1.1"]
   - id: cert
-    tags: [AC-03.3]
+    tags: [Req-03.3]
     type: certificate
     verify: true
     names: [www.example.test]
     min-days: 30
   - id: h2
-    tags: [AC-02.2]
+    tags: [Req-02.2]
     type: proto
     scope: host
     expect: h2
@@ -425,7 +425,7 @@ func TestPagesReportsAHostThatBreaksTheRules(t *testing.T) {
 	for _, f := range res.Hosts[0].Findings {
 		assert.Equal(t, "check", f.Kind)
 		assert.Equal(t, "tls", f.Rule)
-		assert.Equal(t, []string{"AC-03.1"}, f.Tags)
+		assert.Equal(t, []string{"Req-03.1"}, f.Tags)
 		assert.Equal(t, "www.example.test", f.URL)
 		messages = append(messages, f.Message)
 	}
@@ -466,7 +466,7 @@ func TestPagesCarryTheTagsOfThePassedChecks(t *testing.T) {
 	srv := demoServer(t)
 	res, err := check.Pages(context.Background(), checksOnlySpec(t, passingChecks), []string{srv.URL + "/"}, check.Options{})
 	require.NoError(t, err)
-	assert.Equal(t, []check.Check{{ID: "group-header", Tags: []string{"AC-9.1"}}}, res.Pages[0].PassedChecks)
+	assert.Equal(t, []check.Check{{ID: "group-header", Tags: []string{"Req-9.1"}}}, res.Pages[0].PassedChecks)
 	assert.Equal(t, []string{"group-header"}, res.Pages[0].Passed, "Passed stays the list of ids")
 
 	res, err = check.Pages(context.Background(), checksOnlySpec(t, failingChecks), []string{srv.URL + "/"}, check.Options{})
@@ -480,9 +480,9 @@ func TestHostsCarryTheTagsOfThePassedChecks(t *testing.T) {
 	res, err := check.Pages(context.Background(), checksOnlySpec(t, hostChecks), []string{srv.URL + "/"}, check.Options{Dial: dial, RootCAs: roots})
 	require.NoError(t, err)
 	assert.Equal(t, []check.Check{
-		{ID: "tls", Tags: []string{"AC-03.1"}},
-		{ID: "cert", Tags: []string{"AC-03.3"}},
-		{ID: "h2", Tags: []string{"AC-02.2"}},
+		{ID: "tls", Tags: []string{"Req-03.1"}},
+		{ID: "cert", Tags: []string{"Req-03.3"}},
+		{ID: "h2", Tags: []string{"Req-02.2"}},
 	}, res.Hosts[0].PassedChecks)
 }
 
@@ -503,18 +503,18 @@ func TestWriteColor(t *testing.T) {
 	require.NoError(t, res.Write(&plain, "text"))
 	require.NoError(t, res.WriteColor(&colored))
 	assert.NotContains(t, plain.String(), "\x1b[")
-	assert.Contains(t, plain.String(), "  • ✅ group-header [AC-9.1]")
-	assert.Contains(t, colored.String(), "\x1b[32m  • ✅ group-header [AC-9.1]\x1b[0m")
-	assert.Contains(t, colored.String(), "\x1b[31m  • ❌ hsts [AC-01.1]")
+	assert.Contains(t, plain.String(), "  • ✅ group-header [Req-9.1]")
+	assert.Contains(t, colored.String(), "\x1b[32m  • ✅ group-header [Req-9.1]\x1b[0m")
+	assert.Contains(t, colored.String(), "\x1b[31m  • ❌ hsts [Req-01.1]")
 }
 
 func TestFindingsHaveTheTagsOfTheirRule(t *testing.T) {
 	srv := demoServer(t)
-	spec := checksOnlySpec(t, "rules:\n  - id: hsts\n    tags: [AC-01.1, security]\n    type: header\n    name: Strict-Transport-Security\n    count: 1\n")
+	spec := checksOnlySpec(t, "rules:\n  - id: hsts\n    tags: [Req-01.1, security]\n    type: header\n    name: Strict-Transport-Security\n    count: 1\n")
 	res, err := check.Pages(context.Background(), spec, []string{srv.URL + "/"}, check.Options{})
 	require.NoError(t, err)
 	require.Len(t, res.Pages[0].Findings, 1)
-	assert.Equal(t, []string{"AC-01.1", "security"}, res.Pages[0].Findings[0].Tags)
+	assert.Equal(t, []string{"Req-01.1", "security"}, res.Pages[0].Findings[0].Tags)
 }
 
 const taggedChecks = `

@@ -3,15 +3,15 @@
   <testsuite name="walker-shapes" tests="2" failures="1" errors="0" skipped="0">
     <testcase classname="" name="https://x/"></testcase>
     <testcase classname="" name="https://x/other">
-      <failure message="1 check errors" type="check">error hsts [AC-01.1]: 0 header lines, want 1 (https://x/other)</failure>
+      <failure message="1 check errors" type="check">error hsts [Req-01.1]: 0 header lines, want 1 (https://x/other)</failure>
     </testcase>
   </testsuite>
   <testsuite name="walker-checks" tests="3" failures="2" errors="0" skipped="0">
-    <testcase classname="walker-checks" name="hsts [AC-01.1]">
+    <testcase classname="walker-checks" name="hsts [Req-01.1]">
       <failure message="1 findings on 1 pages" type="check">https://x/other: 0 header lines, want 1</failure>
     </testcase>
     <testcase classname="walker-checks" name="mixed"></testcase>
-    <testcase classname="walker-checks" name="tls [AC-03.1]">
+    <testcase classname="walker-checks" name="tls [Req-03.1]">
       <failure message="1 findings on 1 hosts" type="check">b.test: TLS 1.0 is accepted, want it refused</failure>
     </testcase>
   </testsuite>

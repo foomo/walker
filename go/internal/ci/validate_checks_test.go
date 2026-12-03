@@ -46,7 +46,7 @@ rules:
     name: `+demoshop.GroupHeader+`
     count: 1
   - id: has-hsts
-    tags: [AC-01.1]
+    tags: [Req-01.1]
     type: header
     name: Strict-Transport-Security
     count: 1
@@ -56,7 +56,7 @@ rules:
 	assert.Equal(t, StateValidated, got[0].State, got[0].Reason)
 	assert.NotNil(t, got[0].Report)
 	assert.Equal(t, []string{"has-hsts"}, ruleIDs(got[0]))
-	assert.Equal(t, []string{"AC-01.1"}, got[0].Checks[0].Tags)
+	assert.Equal(t, []string{"Req-01.1"}, got[0].Checks[0].Tags)
 	assert.Equal(t, srv.URL+"/", got[0].Checks[0].URL)
 }
 

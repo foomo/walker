@@ -12,7 +12,7 @@ import (
 const crossRules = `
 rules:
   - id: image-url-same-across-languages
-    tags: [req-10, AC-64.8]
+    tags: [req-10, Req-64.8]
     type: cross-page
     group-by: '^(?:/(?:fr|it))?(/p/\d+)$'
     select: "main img"
@@ -82,7 +82,7 @@ func TestCheckCrossPage(t *testing.T) {
 	findings := differs["https://x/fr/p/1"].Findings
 	require.Len(t, findings, 1)
 	assert.Equal(t, id, findings[0].Rule)
-	assert.Equal(t, []string{"req-10", "AC-64.8"}, findings[0].Tags)
+	assert.Equal(t, []string{"req-10", "Req-64.8"}, findings[0].Tags)
 	assert.Equal(t, "https://x/fr/p/1", findings[0].URL)
 	for _, want := range []string{"/p/1", "https://x/p/1", "https://x/it/p/1", "extra [c]"} {
 		assert.Contains(t, findings[0].Message, want)

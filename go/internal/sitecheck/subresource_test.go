@@ -17,7 +17,7 @@ decisions:
   image-negotiation: false
 rules:
   - id: image-format-avif
-    tags: [req-10, AC-65.1]
+    tags: [req-10, Req-65.1]
     type: subresource
     select: ["img[src]", "img[srcset]", "source[srcset]"]
     sample: 2
@@ -28,7 +28,7 @@ rules:
     name: Content-Type
     value: {regex: '^image/avif(;|$)'}
   - id: image-vary-accept
-    tags: [req-10, AC-65.1]
+    tags: [req-10, Req-65.1]
     type: subresource
     select: ["img[src]"]
     check: header
@@ -36,7 +36,7 @@ rules:
     value: {regex: '(?i)(^|,\s*)(accept|\*)\s*(,|$)'}
     enabled-if: image-negotiation
   - id: image-status
-    tags: [AC-64.7]
+    tags: [Req-64.7]
     type: subresource
     select: ["img[src]"]
     check: status
@@ -164,7 +164,7 @@ func TestCheckSubresourceLocatesTheFinding(t *testing.T) {
 	assert.Equal(t, "image-format-avif", findings[0].Rule)
 	assert.Equal(t, "https://x/i/a", findings[0].URL)
 	assert.Equal(t, "https://x/p/1", findings[0].Source)
-	assert.Equal(t, []string{"req-10", "AC-65.1"}, findings[0].Tags)
+	assert.Equal(t, []string{"req-10", "Req-65.1"}, findings[0].Tags)
 	assert.Contains(t, findings[0].Message, "image/jpeg")
 
 	assert.Empty(t, targets[0].CheckSubresource(evidence(hop("https://x/i/a", 200, "Content-Type: image/avif"))))

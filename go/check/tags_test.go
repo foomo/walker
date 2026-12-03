@@ -16,8 +16,8 @@ import (
 )
 
 const taggedShape = `<html><head></head><body>
-	<val:selector for="img:not([alt])" forbidden tags="AC-62.1"/>
-	<h1 val:forbidden val:tags="AC-65.1 req-10"/>
+	<val:selector for="img:not([alt])" forbidden tags="Req-62.1"/>
+	<h1 val:forbidden val:tags="Req-65.1 req-10"/>
 </body></html>`
 
 const imagePage = `<html><head></head><body><h1>x</h1><img src="/a.jpg"><img src="/b.jpg" alt="b"></body></html>`
@@ -67,9 +67,9 @@ func TestShapeFindingsCarryTags(t *testing.T) {
 		found = append(found, f)
 	}
 	require.Len(t, found, 2)
-	assert.Equal(t, []string{"AC-62.1"}, found[0].Tags)
-	assert.Equal(t, []string{"AC-65.1", "req-10"}, found[1].Tags)
-	assert.Equal(t, []string{"AC-62.1", "AC-65.1", "req-10"}, spec.Tags())
+	assert.Equal(t, []string{"Req-62.1"}, found[0].Tags)
+	assert.Equal(t, []string{"Req-65.1", "req-10"}, found[1].Tags)
+	assert.Equal(t, []string{"Req-62.1", "Req-65.1", "req-10"}, spec.Tags())
 }
 
 func TestSelectKeepsTaggedShapes(t *testing.T) {
@@ -83,14 +83,14 @@ func TestSelectKeepsTaggedShapes(t *testing.T) {
 		return res
 	}
 
-	only := run([]string{"AC-62.1"}, nil)
+	only := run([]string{"Req-62.1"}, nil)
 	require.Len(t, only.Pages[0].Findings, 1)
-	assert.Equal(t, []string{"AC-62.1"}, only.Pages[0].Findings[0].Tags)
+	assert.Equal(t, []string{"Req-62.1"}, only.Pages[0].Findings[0].Tags)
 	assert.Nil(t, only.Pages[0].Score, "a tag-filtered run has no score")
 
-	skipped := run(nil, []string{"AC-62.1"})
+	skipped := run(nil, []string{"Req-62.1"})
 	require.Len(t, skipped.Pages[0].Findings, 1)
-	assert.Equal(t, []string{"AC-65.1", "req-10"}, skipped.Pages[0].Findings[0].Tags)
+	assert.Equal(t, []string{"Req-65.1", "req-10"}, skipped.Pages[0].Findings[0].Tags)
 
 	assert.Len(t, run(nil, nil).Pages[0].Findings, 2, "without a selection the shapes behave as before")
 	assert.NotNil(t, run(nil, nil).Pages[0].Score)
@@ -99,7 +99,7 @@ func TestSelectKeepsTaggedShapes(t *testing.T) {
 func TestSelectWithTagsOnlyShapesHaveRunsNoChecks(t *testing.T) {
 	srv := pageServer(t, imagePage)
 	spec := shapeSpec(t, taggedShape, "rules:\n  - {id: hsts, tags: [security], type: header, name: Strict-Transport-Security, count: 1}\n")
-	sel, err := spec.Select([]string{"AC-62.1"}, nil)
+	sel, err := spec.Select([]string{"Req-62.1"}, nil)
 	require.NoError(t, err)
 	res, err := check.Pages(context.Background(), sel, []string{srv.URL + "/"}, check.Options{})
 	require.NoError(t, err)
@@ -112,7 +112,7 @@ func TestSelectTagOfNeitherIsAnError(t *testing.T) {
 	spec := shapeSpec(t, taggedShape, "rules:\n  - {id: hsts, tags: [security], type: header, name: Strict-Transport-Security, count: 1}\n")
 	_, err := spec.Select([]string{"nope"}, nil)
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), `no rule has the tag "nope", the tags are: AC-62.1, AC-65.1, req-10, security`)
+	assert.Contains(t, err.Error(), `no rule has the tag "nope", the tags are: Req-62.1, Req-65.1, req-10, security`)
 }
 
 const imageSpecChecks = `
@@ -120,7 +120,7 @@ decisions:
   image-negotiation: false
 rules:
   - id: image-format-avif
-    tags: [req-10, AC-65.1]
+    tags: [req-10, Req-65.1]
     type: subresource
     select: ["img[src]"]
     request: {headers: {Accept: "image/avif,*/*;q=0.8"}}
@@ -128,7 +128,7 @@ rules:
     name: Content-Type
     value: {regex: '^image/avif(;|$)'}
   - id: image-vary-accept
-    tags: [req-10, AC-65.1]
+    tags: [req-10, Req-65.1]
     type: subresource
     select: ["img[src]"]
     request: {headers: {Accept: "image/avif,image/webp,*/*"}}
@@ -137,7 +137,7 @@ rules:
     value: {regex: '(?i)(^|,\s*)(accept|\*)\s*(,|$)'}
     enabled-if: image-negotiation
   - id: image-status
-    tags: [req-10, AC-64.7]
+    tags: [req-10, Req-64.7]
     type: subresource
     select: ["img[src]"]
     check: status
@@ -161,7 +161,7 @@ func TestSubresourceRulesThroughThePublicAPI(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	spec := shapeSpec(t, "<html><body></body></html>", imageSpecChecks)
-	sel, err := spec.Select([]string{"AC-65.1"}, nil)
+	sel, err := spec.Select([]string{"Req-65.1"}, nil)
 	require.NoError(t, err)
 	res, err := check.Pages(context.Background(), sel, []string{srv.URL + "/p/1"}, check.Options{})
 	require.NoError(t, err)
@@ -173,7 +173,7 @@ func TestSubresourceRulesThroughThePublicAPI(t *testing.T) {
 		assert.Equal(t, srv.URL+"/p/1", f.Source)
 		assert.Contains(t, f.URL, "/image/")
 	}
-	assert.Equal(t, []string{"image-format-avif", "image-format-avif"}, rules, "--tag AC-65.1 runs the format rules, Vary is off, no others")
+	assert.Equal(t, []string{"image-format-avif", "image-format-avif"}, rules, "--tag Req-65.1 runs the format rules, Vary is off, no others")
 	assert.Empty(t, page.Passed)
 
 	all, err := check.Pages(context.Background(), spec, []string{srv.URL + "/p/1"}, check.Options{})
@@ -208,7 +208,7 @@ func TestCrawlFetchesSubresourcesOnce(t *testing.T) {
 	t.Cleanup(srv.Close)
 
 	spec := shapeSpec(t, "<html><body></body></html>", imageSpecChecks)
-	spec, err := spec.Select([]string{"AC-64.7"}, nil)
+	spec, err := spec.Select([]string{"Req-64.7"}, nil)
 	require.NoError(t, err)
 	res, err := check.Crawl(context.Background(), spec, check.Site{BaseURL: srv.URL, IgnoreRobots: true}, check.Options{Concurrency: 1})
 	require.NoError(t, err)
@@ -299,7 +299,7 @@ func TestCrawlComparesPagesAcrossLanguages(t *testing.T) {
 
 	spec := shapeSpec(t, "<html><body></body></html>", `
 rules:
-  - {id: same, tags: [AC-64.8], type: cross-page, group-by: '^(?:/fr)?(/p/\d+)$', select: "main img", attr: src}
+  - {id: same, tags: [Req-64.8], type: cross-page, group-by: '^(?:/fr)?(/p/\d+)$', select: "main img", attr: src}
 `)
 	res, err := check.Crawl(context.Background(), spec, check.Site{BaseURL: srv.URL, IgnoreRobots: true}, check.Options{Concurrency: 1})
 	require.NoError(t, err)

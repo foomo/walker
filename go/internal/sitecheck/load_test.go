@@ -14,16 +14,16 @@ import (
 
 func TestLoad_ParsesHostsDecisionsAndRules(t *testing.T) {
 	r, err := Load([]byte(`
-ownhosts: ["manor.ch", "*.manor.ch"]
-hosts: [www.manor.ch]
+ownhosts: ["example.com", "*.example.com"]
+hosts: [www.example.com]
 probes:
-  - https://www.manor.ch/sitemap.xml
+  - https://www.example.com/sitemap.xml
 decisions:
   preload: false
   http3: true
 rules:
   - id: hsts-present
-    tags: [AC-01.1]
+    tags: [Req-01.1]
     type: header
     name: Strict-Transport-Security
     count: 1
@@ -34,22 +34,22 @@ rules:
     severity: warning
 `))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"manor.ch", "*.manor.ch"}, r.OwnHosts)
-	assert.Equal(t, []string{"www.manor.ch"}, r.Hosts)
-	assert.Equal(t, []string{"https://www.manor.ch/sitemap.xml"}, r.Probes)
+	assert.Equal(t, []string{"example.com", "*.example.com"}, r.OwnHosts)
+	assert.Equal(t, []string{"www.example.com"}, r.Hosts)
+	assert.Equal(t, []string{"https://www.example.com/sitemap.xml"}, r.Probes)
 	assert.Equal(t, map[string]bool{"preload": false, "http3": true}, r.Decisions)
 	require.Len(t, r.List, 2)
 	assert.Equal(t, "hsts-present", r.List[0].ID)
-	assert.Equal(t, []string{"AC-01.1"}, []string(r.List[0].Tags))
+	assert.Equal(t, []string{"Req-01.1"}, []string(r.List[0].Tags))
 	assert.Equal(t, 1, *r.List[0].Count)
 	assert.Equal(t, 31536000, *r.List[0].Value.Min)
 	assert.Equal(t, "warning", r.List[1].Severity)
 }
 
 func TestLoad_Tags(t *testing.T) {
-	r, err := Load([]byte("rules:\n  - id: hsts\n    tags: [AC-01.1, AC-01.2, security]\n    type: status\n    expect: 200\n"))
+	r, err := Load([]byte("rules:\n  - id: hsts\n    tags: [Req-01.1, Req-01.2, security]\n    type: status\n    expect: 200\n"))
 	require.NoError(t, err)
-	assert.Equal(t, []string{"AC-01.1", "AC-01.2", "security"}, []string(r.List[0].Tags))
+	assert.Equal(t, []string{"Req-01.1", "Req-01.2", "security"}, []string(r.List[0].Tags))
 
 	r, err = Load([]byte("rules:\n  - id: a\n    tags: security\n    type: status\n    expect: 200\n"))
 	require.NoError(t, err)
@@ -65,7 +65,7 @@ func TestLoad_Lint(t *testing.T) {
 		msg  string
 	}{
 		{"unknown top level key", "foo: 1\n", 1, "foo"},
-		{"ref is gone, tags took its place", header + "    ref: AC-01.1\n", 6, "ref is not a key any more, use tags"},
+		{"ref is gone, tags took its place", header + "    ref: Req-01.1\n", 6, "ref is not a key any more, use tags"},
 		{"empty tag", header + "    tags: [a, '']\n", 6, "tags must not be empty"},
 		{"blank tag", header + "    tags: ['  ']\n", 6, "tags must not be empty"},
 		{"unknown rule key", header + "    bogus: 1\n", 6, "bogus"},

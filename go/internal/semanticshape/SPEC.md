@@ -270,7 +270,7 @@ per element, because an element can't carry `val:attr` twice.
 
 ### 4.3.1 Tags
 
-`val:tags="AC-62.1 req-10"` (`tags="…"` on `val:*` elements) labels an element.
+`val:tags="Req-62.1 req-10"` (`tags="…"` on `val:*` elements) labels an element.
 Tags are separated by spaces or commas, are not inherited, and are carried by
 every finding the element produces (`Finding.Tags`, shown as `rule [tag, tag]`
 in the text and JUnit report, as `tags` in JSON, in the title of a GitHub

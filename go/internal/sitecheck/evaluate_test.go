@@ -36,20 +36,20 @@ func TestHeader_Count(t *testing.T) {
 	r := mustLoad(t, `
 rules:
   - id: hsts-once
-    tags: [AC-01.2]
+    tags: [Req-01.2]
     type: header
     name: Strict-Transport-Security
     count: 1
 `)
-	ok := r.EvaluateResponse(evidence(hop("https://www.manor.ch/", 200, hsts)), "page")
+	ok := r.EvaluateResponse(evidence(hop("https://www.example.com/", 200, hsts)), "page")
 	assert.Empty(t, ok)
 
-	findings := r.EvaluateResponse(evidence(hop("https://www.manor.ch/", 200, hsts, hsts)), "page")
+	findings := r.EvaluateResponse(evidence(hop("https://www.example.com/", 200, hsts, hsts)), "page")
 	require.Len(t, findings, 1)
 	assert.Equal(t, "hsts-once", findings[0].Rule)
-	assert.Equal(t, []string{"AC-01.2"}, findings[0].Tags)
+	assert.Equal(t, []string{"Req-01.2"}, findings[0].Tags)
 	assert.Equal(t, vo.ValidationLevelError, findings[0].Level)
-	assert.Equal(t, "https://www.manor.ch/", findings[0].URL)
+	assert.Equal(t, "https://www.example.com/", findings[0].URL)
 	assert.Contains(t, findings[0].Message, "2 header lines, want 1")
 }
 
@@ -110,8 +110,8 @@ rules:
 
 func TestWhen_HopSelection(t *testing.T) {
 	chain := evidence(
-		hop("https://manor.ch/", 301),
-		hop("https://www.manor.ch/", 200, hsts),
+		hop("https://example.com/", 301),
+		hop("https://www.example.com/", 200, hsts),
 	)
 	final := mustLoad(t, "rules:\n  - id: a\n    type: header\n    name: Strict-Transport-Security\n    count: 1\n")
 	assert.Empty(t, final.EvaluateResponse(chain, "page"), "default is the final hop")
@@ -119,7 +119,7 @@ func TestWhen_HopSelection(t *testing.T) {
 	any := mustLoad(t, "rules:\n  - id: a\n    type: header\n    name: Strict-Transport-Security\n    count: 1\n    when: {hop: any}\n")
 	findings := any.EvaluateResponse(chain, "page")
 	require.Len(t, findings, 1)
-	assert.Equal(t, "https://manor.ch/", findings[0].URL)
+	assert.Equal(t, "https://example.com/", findings[0].URL)
 
 	redirect := mustLoad(t, "rules:\n  - id: a\n    type: header\n    name: Strict-Transport-Security\n    count: 1\n    when: {hop: redirect}\n")
 	assert.Len(t, redirect.EvaluateResponse(chain, "page"), 1)
@@ -130,8 +130,8 @@ func TestWhen_Filters(t *testing.T) {
 		return mustLoad(t, "rules:\n  - id: a\n    type: header\n    name: X-Missing\n    count: 1\n    when: {hop: any, "+when+"}\n")
 	}
 	chain := evidence(
-		hop("http://www.manor.ch/", 301),
-		hop("https://www.manor.ch/gone", 404, "Content-Type: text/html; charset=utf-8"),
+		hop("http://www.example.com/", 301),
+		hop("https://www.example.com/gone", 404, "Content-Type: text/html; charset=utf-8"),
 	)
 	tests := []struct {
 		name string
@@ -143,14 +143,14 @@ func TestWhen_Filters(t *testing.T) {
 		{"status class", "status: 3xx", 1},
 		{"status code", "status: 404", 1},
 		{"status code no match", "status: 500", 0},
-		{"host glob", "host: '*.manor.ch'", 2},
+		{"host glob", "host: '*.example.com'", 2},
 		{"host no match", "host: other.ch", 0},
 		{"content type prefix", "content-type: text/html", 1},
 		{"content type no match", "content-type: image/", 0},
 		{"url", "url: '/gone$'", 1},
 		{"url no match", "url: 'nowhere'", 0},
 		{"not-url", "not-url: '/gone$'", 1},
-		{"not-url matches all", "not-url: 'manor'", 0},
+		{"not-url matches all", "not-url: 'example'", 0},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -191,10 +191,10 @@ func TestSeverityBecomesLevel(t *testing.T) {
 }
 
 func TestFindingsCarryAllTagsOfTheRule(t *testing.T) {
-	r := mustLoad(t, "rules:\n  - id: a\n    tags: [AC-01.1, AC-01.2, security]\n    type: header\n    name: X-Missing\n    count: 1\n")
+	r := mustLoad(t, "rules:\n  - id: a\n    tags: [Req-01.1, Req-01.2, security]\n    type: header\n    name: X-Missing\n    count: 1\n")
 	findings := r.EvaluateResponse(evidence(hop("https://a/", 200)), "page")
 	require.Len(t, findings, 1)
-	assert.Equal(t, []string{"AC-01.1", "AC-01.2", "security"}, findings[0].Tags)
+	assert.Equal(t, []string{"Req-01.1", "Req-01.2", "security"}, findings[0].Tags)
 }
 
 const maxAgeRegex = `(?:^|[ ,])max-age=(\d+)`
@@ -302,17 +302,17 @@ func TestWhen_Header(t *testing.T) {
 }
 
 func TestWhen_Own(t *testing.T) {
-	r := mustLoad(t, "ownhosts: ['manor.ch', '*.manor.ch']\nrules:\n  - id: a\n    tags: [t1]\n    type: header\n    name: X-Missing\n    count: 1\n    when: {hop: any, own: true}\n")
+	r := mustLoad(t, "ownhosts: ['example.com', '*.example.com']\nrules:\n  - id: a\n    tags: [t1]\n    type: header\n    name: X-Missing\n    count: 1\n    when: {hop: any, own: true}\n")
 	urls := func(r *Rules) []string {
 		var out []string
-		for _, u := range []string{"https://www.manor.ch/a", "https://MANOR.CH:8443/b", "https://cdn.thirdparty.com/c", "https://manor.ch.evil.com/d"} {
+		for _, u := range []string{"https://www.example.com/a", "https://EXAMPLE.COM:8443/b", "https://cdn.thirdparty.com/c", "https://example.com.evil.com/d"} {
 			for _, f := range r.EvaluateResponse(evidence(hop(u, 200)), "page") {
 				out = append(out, f.URL)
 			}
 		}
 		return out
 	}
-	want := []string{"https://www.manor.ch/a", "https://MANOR.CH:8443/b"}
+	want := []string{"https://www.example.com/a", "https://EXAMPLE.COM:8443/b"}
 	assert.Equal(t, want, urls(r))
 	assert.Equal(t, want, urls(r.Narrow([]string{"t1"}, nil)), "own survives Narrow")
 }

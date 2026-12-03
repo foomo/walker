@@ -141,7 +141,7 @@ func TestProbeTLSVersions(t *testing.T) {
 	const rule = `
 rules:
   - id: tls
-    tags: [AC-03.1]
+    tags: [Req-03.1]
     type: tls
     accept: ["1.2", "1.3"]
     refuse: ["1.0", "1.1"]
@@ -171,7 +171,7 @@ func TestProbeCertificate(t *testing.T) {
 	const rule = `
 rules:
   - id: cert
-    tags: [AC-03.3]
+    tags: [Req-03.3]
     type: certificate
     verify: true
     names: [www.example.test, example.test]
@@ -238,7 +238,7 @@ rules:
 func TestProbeALPN(t *testing.T) {
 	ca := newCA(t, nil)
 	cert := issue(t, ca, leafOptions{names: []string{"www.example.test"}})
-	const rule = "rules:\n  - id: h2\n    tags: [AC-02.2]\n    type: proto\n    scope: host\n    expect: h2\n"
+	const rule = "rules:\n  - id: h2\n    tags: [Req-02.2]\n    type: proto\n    scope: host\n    expect: h2\n"
 
 	h2, _ := tlsServer(t, &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"h2", "http/1.1"}})
 	ids, msgs := probe(t, h2, rule, "www.example.test")

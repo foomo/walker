@@ -21,7 +21,7 @@ ownhosts: [a.test, '*.a.test']
 hosts: [explicit.example]
 rules:
   - id: tls
-    tags: [AC-03.1]
+    tags: [Req-03.1]
     type: tls
     accept: ["1.2"]
 `
@@ -103,7 +103,7 @@ func TestFromStatusCarriesTheHosts(t *testing.T) {
 }
 
 func hostFinding(level vo.ValidationLevel) vo.CheckFinding {
-	return vo.CheckFinding{Rule: "tls", Tags: []string{"AC-03.1"}, Level: level, URL: "a.test", Message: "TLS 1.0 is accepted, want it refused"}
+	return vo.CheckFinding{Rule: "tls", Tags: []string{"Req-03.1"}, Level: level, URL: "a.test", Message: "TLS 1.0 is accepted, want it refused"}
 }
 
 func TestRunWithHosts(t *testing.T) {
@@ -129,7 +129,7 @@ func TestRunWithHosts(t *testing.T) {
 
 func hostsRun() Run {
 	run := checksRun()
-	run.Rules = append(run.Rules, sitecheck.RuleInfo{ID: "tls", Tags: []string{"AC-03.1"}, Type: "tls"})
+	run.Rules = append(run.Rules, sitecheck.RuleInfo{ID: "tls", Tags: []string{"Req-03.1"}, Type: "tls"})
 	run.Hosts = []HostResult{
 		{Host: "a.test", Checks: []vo.CheckFinding{hostFinding(vo.ValidationLevelError)}},
 		{Host: "cdn.other.com", Skipped: true, Reason: "not in ownhosts"},
@@ -140,7 +140,7 @@ func hostsRun() Run {
 func TestFormatTextListsHosts(t *testing.T) {
 	out := render(t, FormatText, hostsRun())
 	assert.Contains(t, out, "host a.test\n")
-	assert.Contains(t, out, "  • ❌ tls [AC-03.1]: TLS 1.0 is accepted, want it refused (a.test)")
+	assert.Contains(t, out, "  • ❌ tls [Req-03.1]: TLS 1.0 is accepted, want it refused (a.test)")
 	assert.Contains(t, out, "host cdn.other.com\n  • ⏭️ not checked: not in ownhosts")
 	assert.Contains(t, out, "Hosts:     1 failed, 1 skipped, 2 total\n")
 }
@@ -174,7 +174,7 @@ func TestFormatJSONHasHosts(t *testing.T) {
 	assert.Equal(t, 1, doc.Summary.HostsSkipped)
 	require.Len(t, doc.Hosts, 2)
 	assert.True(t, doc.Hosts[0].Failed)
-	assert.Equal(t, []string{"AC-03.1"}, doc.Hosts[0].Checks[0].Tags)
+	assert.Equal(t, []string{"Req-03.1"}, doc.Hosts[0].Checks[0].Tags)
 	assert.True(t, doc.Hosts[1].Skipped)
 	assert.Equal(t, "not in ownhosts", doc.Hosts[1].Reason)
 }
@@ -188,7 +188,7 @@ func TestFormatJSONWithoutHostsHasNoHostKeys(t *testing.T) {
 
 func TestFormatJUnitCountsHostFindingsPerRule(t *testing.T) {
 	out := render(t, FormatJUnit, hostsRun())
-	assert.Contains(t, out, `name="tls [AC-03.1]"`)
+	assert.Contains(t, out, `name="tls [Req-03.1]"`)
 	assert.Contains(t, out, "1 findings on 1 hosts")
 	assert.Contains(t, out, "a.test: TLS 1.0 is accepted, want it refused")
 	assert.Contains(t, out, "2 findings on 2 pages", "the page rules say pages as before")
@@ -196,5 +196,5 @@ func TestFormatJUnitCountsHostFindingsPerRule(t *testing.T) {
 
 func TestFormatGitHubAnnotatesHostFindings(t *testing.T) {
 	out := render(t, FormatGitHub, hostsRun())
-	assert.Contains(t, out, "::error title=tls [AC-03.1]::a.test: TLS 1.0 is accepted, want it refused")
+	assert.Contains(t, out, "::error title=tls [Req-03.1]::a.test: TLS 1.0 is accepted, want it refused")
 }

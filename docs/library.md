@@ -79,7 +79,7 @@ probes:
 
 rules:
   - id: hsts                 # every https response carries it, redirects and 404s too
-    tags: [AC-01.1, security]  # free-form, shown in every report next to the id
+    tags: [Req-01.1, security]  # free-form, shown in every report next to the id
     type: header
     name: Strict-Transport-Security
     count: 1
@@ -87,7 +87,7 @@ rules:
     when: {hop: any, scheme: https}
 
   - id: https-redirect
-    tags: [AC-01.5]
+    tags: [Req-01.5]
     type: redirect
     from: http
     to: https
@@ -95,14 +95,14 @@ rules:
     code: 301
 
   - id: no-mixed-content
-    tags: [AC-03.5]
+    tags: [Req-03.5]
     type: subresource-scheme
     forbid: http
 ```
 
 Every rule can carry `tags`, a list of free-form strings: a ticket or criterion
 id, `security`, a team. They show in brackets after the id in every report
-(`❌ hsts [AC-01.1, security]: ...`), are part of the JUnit test case
+(`❌ hsts [Req-01.1, security]: ...`), are part of the JUnit test case
 name, and are in the json. A single tag may be written without brackets. They
 mean nothing to walker, so what they say is up to your project.
 
@@ -126,20 +126,20 @@ hosts: [www.example.com, example.com]      # hosts that are always probed
 
 rules:
   - id: tls
-    tags: [AC-03.1]
+    tags: [Req-03.1]
     type: tls
     accept: ["1.2", "1.3"]       # must complete a handshake
     refuse: ["1.0", "1.1"]       # must not
 
   - id: certificate
-    tags: [AC-03.3]
+    tags: [Req-03.3]
     type: certificate
     verify: true                 # chain complete and trusted, valid for the host
     names: [example.com, www.example.com]
     min-days: 30
 
   - id: h2-hosts
-    tags: [AC-02.2]
+    tags: [Req-02.2]
     type: proto
     scope: host                  # ALPN, not the protocol of a response
     expect: h2
@@ -197,14 +197,14 @@ one line with its count, the summary still counts every finding:
 ```
 http://localhost:8080/
   • score 80% (8/10)
-  • ✅ content-type [AC-00.1]
-  • ❌ hsts [AC-01.1]: Strict-Transport-Security: 0 header lines, want 1 (http://localhost:8080/)
-  • ❌ attr:min-length [AC-62.2]: got 0, expected at least 10 (default.semanticshape.html:5) (×7)
+  • ✅ content-type [Req-00.1]
+  • ❌ hsts [Req-01.1]: Strict-Transport-Security: 0 header lines, want 1 (http://localhost:8080/)
+  • ❌ attr:min-length [Req-62.2]: got 0, expected at least 10 (default.semanticshape.html:5) (×7)
   • ❌ failed: 7 error findings, 1 check errors
 
 host www.example.com
-  • ✅ tls [AC-03.1]
-  • ✅ certificate [AC-03.3]
+  • ✅ tls [Req-03.1]
+  • ✅ certificate [Req-03.3]
 
 host cdn.other.com
   • ⏭️ not checked: not in ownhosts
@@ -250,7 +250,7 @@ validator validate --spec spec --tag security https://staging.example.com/
 validator validate --spec spec --skip-tag slow --list pages.txt
 
 # several tags: a rule runs if it has any of them
-validator crawl walker.yaml --spec spec --tag security --tag AC-03.1
+validator crawl walker.yaml --spec spec --tag security --tag Req-03.1
 ```
 
 - `--tag` is repeatable. A rule is selected if it has **at least one** of the tags;

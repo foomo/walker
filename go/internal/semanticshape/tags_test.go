@@ -8,8 +8,8 @@ import (
 )
 
 const taggedShape = `
-	<val:selector for="img:not([alt])" forbidden tags="AC-62.1"/>
-	<h1 val:forbidden val:tags="AC-65.1, req-10"/>
+	<val:selector for="img:not([alt])" forbidden tags="Req-62.1"/>
+	<h1 val:forbidden val:tags="Req-65.1, req-10"/>
 	<nav val:forbidden/>
 `
 
@@ -35,33 +35,33 @@ func TestTagsOnFindings(t *testing.T) {
 	report, err := root.Validate("test", []byte(body(taggedPage)))
 	require.NoError(t, err)
 	assert.Equal(t, map[string][]string{
-		"html/body/val:selector(img:not([alt]))": {"AC-62.1"},
-		"html/body/h1":                           {"AC-65.1", "req-10"},
+		"html/body/val:selector(img:not([alt]))": {"Req-62.1"},
+		"html/body/h1":                           {"Req-65.1", "req-10"},
 		"html/body/nav":                          nil,
 	}, ruleTags(report))
 	assert.NotNil(t, report.Score)
-	assert.Equal(t, []string{"AC-62.1", "AC-65.1", "req-10"}, root.Tags())
+	assert.Equal(t, []string{"Req-62.1", "Req-65.1", "req-10"}, root.Tags())
 }
 
 func TestWithTagsInclude(t *testing.T) {
-	root := loadTagged(t).WithTags([]string{"AC-62.1"}, nil)
+	root := loadTagged(t).WithTags([]string{"Req-62.1"}, nil)
 	report, err := root.Validate("test", []byte(body(taggedPage)))
 	require.NoError(t, err)
-	assert.Equal(t, map[string][]string{"html/body/val:selector(img:not([alt]))": {"AC-62.1"}}, ruleTags(report))
+	assert.Equal(t, map[string][]string{"html/body/val:selector(img:not([alt]))": {"Req-62.1"}}, ruleTags(report))
 	assert.Nil(t, report.Score, "a tag-filtered run has no score")
 }
 
 func TestWithTagsSkip(t *testing.T) {
-	root := loadTagged(t).WithTags(nil, []string{"AC-62.1"})
+	root := loadTagged(t).WithTags(nil, []string{"Req-62.1"})
 	report, err := root.Validate("test", []byte(body(taggedPage)))
 	require.NoError(t, err)
-	assert.Equal(t, map[string][]string{"html/body/h1": {"AC-65.1", "req-10"}, "html/body/nav": nil}, ruleTags(report))
+	assert.Equal(t, map[string][]string{"html/body/h1": {"Req-65.1", "req-10"}, "html/body/nav": nil}, ruleTags(report))
 	assert.Nil(t, report.Score)
 }
 
 func TestWithTagsLeavesRootUntouched(t *testing.T) {
 	root := loadTagged(t)
-	_ = root.WithTags([]string{"AC-62.1"}, nil)
+	_ = root.WithTags([]string{"Req-62.1"}, nil)
 	report, err := root.Validate("test", []byte(body(taggedPage)))
 	require.NoError(t, err)
 	assert.Len(t, report.Findings, 3)

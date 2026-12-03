@@ -13,7 +13,7 @@
     {
       "id": "hsts",
       "tags": [
-        "AC-01.1",
+        "Req-01.1",
         "security"
       ],
       "type": "header"
@@ -43,7 +43,7 @@
           "level": "error",
           "rule": "hsts",
           "tags": [
-            "AC-01.1",
+            "Req-01.1",
             "security"
           ],
           "url": "https://x/",

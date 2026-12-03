@@ -53,15 +53,15 @@ func repeatFinding(n int, f *semanticshape.Finding) []*semanticshape.Finding {
 
 func targetRun() Run {
 	const base = "https://shop.example/p/1"
-	min := textShape(semanticshape.SeverityError, "attr:min-length", "got 0, expected at least 10", "default.semanticshape.html:5", "req-10", "AC-62.2")
+	min := textShape(semanticshape.SeverityError, "attr:min-length", "got 0, expected at least 10", "default.semanticshape.html:5", "req-10", "Req-62.2")
 	return Run{
 		Policy: Policy{FailOn: "error"},
 		Rules: []sitecheck.RuleInfo{
-			{ID: "hashed-assets-public", Tags: []string{"req-4", "AC-04.1"}},
-			{ID: "html-revalidates", Tags: []string{"req-4", "AC-04.7"}},
-			{ID: "image-status", Tags: []string{"AC-64.7"}},
-			{ID: "tls-versions", Tags: []string{"req-3", "AC-03.1"}},
-			{ID: "certificate", Tags: []string{"req-3", "AC-03.3"}},
+			{ID: "hashed-assets-public", Tags: []string{"req-4", "Req-04.1"}},
+			{ID: "html-revalidates", Tags: []string{"req-4", "Req-04.7"}},
+			{ID: "image-status", Tags: []string{"Req-64.7"}},
+			{ID: "tls-versions", Tags: []string{"req-3", "Req-03.1"}},
+			{ID: "certificate", Tags: []string{"req-3", "Req-03.3"}},
 		},
 		Duration: 5900 * time.Millisecond,
 		Results: []PageResult{
@@ -70,15 +70,15 @@ func targetRun() Run {
 				Report: &semanticshape.Report{Score: &semanticshape.ScoreNode{Points: 8, Max: 10}, Findings: repeatFinding(7, min)},
 				Ran:    []string{"hashed-assets-public", "html-revalidates", "image-status"},
 				Checks: []vo.CheckFinding{
-					textCheck("html-revalidates", vo.ValidationLevelError, base, "", `Cache-Control: "private, no-store" does not match …`, "req-4", "AC-04.7"),
-					textCheck("image-status", vo.ValidationLevelWarning, "https://shop.example/image/a", base, "status 404", "AC-64.7"),
+					textCheck("html-revalidates", vo.ValidationLevelError, base, "", `Cache-Control: "private, no-store" does not match …`, "req-4", "Req-04.7"),
+					textCheck("image-status", vo.ValidationLevelWarning, "https://shop.example/image/a", base, "status 404", "Req-64.7"),
 				},
 			},
 			{URL: "https://shop.example/old", State: StateSkipped, Reason: "not html"},
 		},
 		Hosts: []HostResult{{
 			Host: "shop.example", Ran: []string{"tls-versions", "certificate"},
-			Checks: []vo.CheckFinding{textCheck("certificate", vo.ValidationLevelError, "shop.example", "", "expired", "req-3", "AC-03.3")},
+			Checks: []vo.CheckFinding{textCheck("certificate", vo.ValidationLevelError, "shop.example", "", "expired", "req-3", "Req-03.3")},
 		}},
 	}
 }
@@ -91,18 +91,18 @@ func TestFormatTextReproducesTheTargetSections(t *testing.T) {
 	assert.Equal(t, lines(
 		"https://shop.example/p/1",
 		"  • score 80% (8/10)",
-		"  • ✅ hashed-assets-public [req-4, AC-04.1]",
-		`  • ❌ html-revalidates [req-4, AC-04.7]: Cache-Control: "private, no-store" does not match … (https://shop.example/p/1)`,
-		"  • ⚠️ image-status [AC-64.7]: status 404 (https://shop.example/image/a, on https://shop.example/p/1)",
-		"  • ❌ attr:min-length [req-10, AC-62.2]: got 0, expected at least 10 (default.semanticshape.html:5) (×7)",
+		"  • ✅ hashed-assets-public [req-4, Req-04.1]",
+		`  • ❌ html-revalidates [req-4, Req-04.7]: Cache-Control: "private, no-store" does not match … (https://shop.example/p/1)`,
+		"  • ⚠️ image-status [Req-64.7]: status 404 (https://shop.example/image/a, on https://shop.example/p/1)",
+		"  • ❌ attr:min-length [req-10, Req-62.2]: got 0, expected at least 10 (default.semanticshape.html:5) (×7)",
 		"  • ❌ failed: 7 error findings, 1 check errors",
 		"",
 		"https://shop.example/old",
 		"  • ⏭️ skipped: not html",
 		"",
 		"host shop.example",
-		"  • ✅ tls-versions [req-3, AC-03.1]",
-		"  • ❌ certificate [req-3, AC-03.3]: expired (shop.example)",
+		"  • ✅ tls-versions [req-3, Req-03.1]",
+		"  • ❌ certificate [req-3, Req-03.3]: expired (shop.example)",
 		"  • ❌ failed: 1 check errors",
 		"",
 	), body(out))
@@ -124,9 +124,9 @@ func TestFormatTextLines(t *testing.T) {
 		want string
 	}{
 		{"a passed check has its tags in brackets", Run{
-			Rules:   []sitecheck.RuleInfo{{ID: "hsts", Tags: []string{"req-1", "AC-1"}}},
+			Rules:   []sitecheck.RuleInfo{{ID: "hsts", Tags: []string{"req-1", "Req-1"}}},
 			Results: []PageResult{{URL: url, State: StateChecked, Ran: []string{"hsts"}}},
-		}, lines(url, "  • ✅ hsts [req-1, AC-1]", "")},
+		}, lines(url, "  • ✅ hsts [req-1, Req-1]", "")},
 		{"a passed check without tags has no brackets", Run{
 			Rules:   []sitecheck.RuleInfo{{ID: "hsts"}},
 			Results: []PageResult{{URL: url, State: StateChecked, Ran: []string{"hsts"}}},
@@ -138,9 +138,9 @@ func TestFormatTextLines(t *testing.T) {
 		}, lines(url, "  • ❌ hsts: missing (https://x/p)", "  • ❌ failed: 1 check errors", "")},
 		{"a check finding with a source names the page that referenced it", Run{
 			Results: []PageResult{{URL: url, State: StateChecked, Checks: []vo.CheckFinding{
-				textCheck("image-status", vo.ValidationLevelWarning, "https://x/i.png", url, "status 404", "AC-64.7"),
+				textCheck("image-status", vo.ValidationLevelWarning, "https://x/i.png", url, "status 404", "Req-64.7"),
 			}}},
-		}, lines(url, "  • ⚠️ image-status [AC-64.7]: status 404 (https://x/i.png, on https://x/p)", "")},
+		}, lines(url, "  • ⚠️ image-status [Req-64.7]: status 404 (https://x/i.png, on https://x/p)", "")},
 		{"an info finding", Run{
 			Results: []PageResult{{URL: url, State: StateChecked, Checks: []vo.CheckFinding{
 				textCheck("note", vo.ValidationLevelInfo, url, "", "fyi"),
@@ -288,17 +288,17 @@ func TestFormatTextColors(t *testing.T) {
 	}})
 	out := render(t, FormatText, run)
 	for want, why := range map[string]string{
-		"\x1b[1mhttps://shop.example/p/1\x1b[0m\n":                                                                               "a heading is bold",
-		"\x1b[1mhost shop.example\x1b[0m\n":                                                                                      "a host heading is bold",
-		"\x1b[32m  • ✅ hashed-assets-public [req-4, AC-04.1]\x1b[0m\n":                                                           "a passed check is green, bullet included",
-		"\x1b[31m  • ❌ certificate [req-3, AC-03.3]: expired (shop.example)\x1b[0m\n":                                            "an error is red",
-		"\x1b[33m  • ⚠️ image-status [AC-64.7]: status 404 (https://shop.example/image/a, on https://shop.example/p/1)\x1b[0m\n": "a warning is yellow",
-		"\x1b[2m  • ℹ️ note: fyi (https://shop.example/n)\x1b[0m\n":                                                              "info is dim",
-		"\x1b[2m  • ⏭️ skipped: not html\x1b[0m\n":                                                                               "skipped is dim",
-		"\x1b[31m  • ❌ failed: 1 check errors\x1b[0m\n":                                                                          "a failed line is red",
-		"Pages:     \x1b[1;31m1 failed\x1b[0m, \x1b[1;33m1 skipped\x1b[0m, \x1b[1;32m1 passed\x1b[0m, 3 total\n":                 "failed bold red, skipped bold yellow, passed bold green, total plain",
-		"Hosts:     \x1b[1;31m1 failed\x1b[0m, 1 total\n":                                                                        "",
-		"Checks:    \x1b[1;31m4 failed\x1b[0m, \x1b[1;32m2 passed\x1b[0m, 6 total\n":                                             "passed bold green",
+		"\x1b[1mhttps://shop.example/p/1\x1b[0m\n":                                                                                "a heading is bold",
+		"\x1b[1mhost shop.example\x1b[0m\n":                                                                                       "a host heading is bold",
+		"\x1b[32m  • ✅ hashed-assets-public [req-4, Req-04.1]\x1b[0m\n":                                                           "a passed check is green, bullet included",
+		"\x1b[31m  • ❌ certificate [req-3, Req-03.3]: expired (shop.example)\x1b[0m\n":                                            "an error is red",
+		"\x1b[33m  • ⚠️ image-status [Req-64.7]: status 404 (https://shop.example/image/a, on https://shop.example/p/1)\x1b[0m\n": "a warning is yellow",
+		"\x1b[2m  • ℹ️ note: fyi (https://shop.example/n)\x1b[0m\n":                                                               "info is dim",
+		"\x1b[2m  • ⏭️ skipped: not html\x1b[0m\n":                                                                                "skipped is dim",
+		"\x1b[31m  • ❌ failed: 1 check errors\x1b[0m\n":                                                                           "a failed line is red",
+		"Pages:     \x1b[1;31m1 failed\x1b[0m, \x1b[1;33m1 skipped\x1b[0m, \x1b[1;32m1 passed\x1b[0m, 3 total\n":                  "failed bold red, skipped bold yellow, passed bold green, total plain",
+		"Hosts:     \x1b[1;31m1 failed\x1b[0m, 1 total\n":                                                                         "",
+		"Checks:    \x1b[1;31m4 failed\x1b[0m, \x1b[1;32m2 passed\x1b[0m, 6 total\n":                                              "passed bold green",
 	} {
 		assert.Contains(t, out, want, why)
 	}

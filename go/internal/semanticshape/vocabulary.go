@@ -42,7 +42,7 @@ var ruleDocs = map[string]string{
 	"severity":    "Severity of the findings of this element's own rules: error (default), warn or info. On val:comp a ceiling for the whole instance.",
 	"penalty":     "Penalty of the findings of this element - default by severity from val:settings (error 10, warn 3, info 0).",
 	"penalty-max": "Caps the total occurrence penalty of this element.",
-	"tags":        "Labels for the findings of this element, separated by spaces or commas, e.g. `AC-62.1 req-10`. Tags select (`--tag`) and skip (`--skip-tag`) elements; they are not inherited.",
+	"tags":        "Labels for the findings of this element, separated by spaces or commas, e.g. `Req-62.1 req-10`. Tags select (`--tag`) and skip (`--skip-tag`) elements; they are not inherited.",
 	"open":        "Component context: components that are not used here are only info instead of an error.",
 	"attr":        "v1 form of an attribute rule: `name; rule; rule` - prefer attr-<name>.",
 	"attr-*":      "Rules for the value of an attribute: `rule; rule; …` e.g. `min-length:70; max-length:160`.",

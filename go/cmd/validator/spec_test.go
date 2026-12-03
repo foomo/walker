@@ -15,8 +15,8 @@ import (
 )
 
 const (
-	passingCheck = "rules:\n  - id: group-header\n    tags: [AC-9.1]\n    type: header\n    name: " + demoshop.GroupHeader + "\n    count: 1\n"
-	failingCheck = "rules:\n  - id: hsts\n    tags: [AC-01.1]\n    type: header\n    name: Strict-Transport-Security\n    count: 1\n"
+	passingCheck = "rules:\n  - id: group-header\n    tags: [Req-9.1]\n    type: header\n    name: " + demoshop.GroupHeader + "\n    count: 1\n"
+	failingCheck = "rules:\n  - id: hsts\n    tags: [Req-01.1]\n    type: header\n    name: Strict-Transport-Security\n    count: 1\n"
 )
 
 // specDir is a spec directory: the demo shop's shapes if withShapes, and the checks
@@ -54,7 +54,7 @@ func TestValidateSpecAndChecks(t *testing.T) {
 		stderr string
 	}{
 		{"shapes and a passing check", []string{"validate", "--spec", specDir(t, true, passingCheck), groupHeader, page}, 0, "Pages:     1 passed, 1 total", ""},
-		{"shapes and a failing check", []string{"validate", "--spec", specDir(t, true, failingCheck), groupHeader, page}, 3, "❌ hsts [AC-01.1]", ""},
+		{"shapes and a failing check", []string{"validate", "--spec", specDir(t, true, failingCheck), groupHeader, page}, 3, "❌ hsts [Req-01.1]", ""},
 		{"fail-on none reports but passes", []string{"validate", "--spec", specDir(t, true, failingCheck), groupHeader, "--fail-on", "none", page}, 0, "❌ hsts", ""},
 		{"only checks, passing", []string{"validate", "--spec", specDir(t, false, passingCheck), page}, 0, "Checks:    1 passed, 1 total", ""},
 		{"only checks, failing", []string{"validate", "--spec", specDir(t, false, failingCheck), page}, 3, "❌ hsts", ""},
@@ -90,10 +90,10 @@ func TestValidateSpecReportsTheRules(t *testing.T) {
 	}
 	require.NoError(t, json.Unmarshal([]byte(stdout), &doc), stderr)
 	require.Len(t, doc.Rules, 1)
-	assert.Equal(t, []string{"AC-01.1"}, doc.Rules[0].Tags)
+	assert.Equal(t, []string{"Req-01.1"}, doc.Rules[0].Tags)
 
 	_, stdout, _ = runCLI(t, "validate", "--spec", spec, "--format", "junit", srv.URL+"/")
-	assert.Contains(t, stdout, "hsts [AC-01.1]")
+	assert.Contains(t, stdout, "hsts [Req-01.1]")
 }
 
 func TestCrawlSpecAndChecks(t *testing.T) {
@@ -110,7 +110,7 @@ func TestCrawlSpecAndChecks(t *testing.T) {
 		stderr string
 	}{
 		{"checks only, passing", []string{"crawl", "--spec", specDir(t, false, passingCheck), bare}, 0, "Checks:    ", ""},
-		{"checks only, failing", []string{"crawl", "--spec", specDir(t, false, failingCheck), bare}, 3, "❌ hsts [AC-01.1]", ""},
+		{"checks only, failing", []string{"crawl", "--spec", specDir(t, false, failingCheck), bare}, 3, "❌ hsts [Req-01.1]", ""},
 		{"--checks flag", []string{"crawl", "--checks", checksFile(t, failingCheck), bare}, 3, "❌ hsts", ""},
 		{"the checks key of the config", []string{"crawl", withKey}, 3, "❌ hsts", ""},
 		{"probes are fetched after the crawl", []string{"crawl", "--spec", probeSpec, bare}, 0, srv.URL + "/gone", ""},
@@ -133,21 +133,21 @@ func TestValidateProbesTheHostsOfTheSpec(t *testing.T) {
 	tlsSrv := httptest.NewTLSServer(http.NotFoundHandler())
 	t.Cleanup(tlsSrv.Close)
 	host := strings.TrimPrefix(tlsSrv.URL, "https://")
-	rules := "hosts: [" + host + "]\nrules:\n  - id: tls\n    tags: [AC-03.1]\n    type: tls\n    accept: ['1.2', '1.3']\n    refuse: ['1.0', '1.1']\n"
+	rules := "hosts: [" + host + "]\nrules:\n  - id: tls\n    tags: [Req-03.1]\n    type: tls\n    accept: ['1.2', '1.3']\n    refuse: ['1.0', '1.1']\n"
 
 	code, stdout, stderr := runCLI(t, "validate", "--spec", specDir(t, false, rules), srv.URL+"/")
 	assert.Equal(t, 0, code, stdout+stderr)
 	assert.Contains(t, stdout, "host "+host)
 	assert.Contains(t, stdout, "Hosts:     1 passed, 1 total")
 
-	down := "hosts: ['127.0.0.1:1']\nrules:\n  - id: tls\n    tags: [AC-03.1]\n    type: tls\n    accept: ['1.2']\n"
+	down := "hosts: ['127.0.0.1:1']\nrules:\n  - id: tls\n    tags: [Req-03.1]\n    type: tls\n    accept: ['1.2']\n"
 	code, stdout, stderr = runCLI(t, "validate", "--spec", specDir(t, false, down), srv.URL+"/")
 	assert.Equal(t, 3, code, stderr)
 	assert.Contains(t, stdout, "cannot connect to 127.0.0.1:1")
 
 	code, stdout, _ = runCLI(t, "validate", "--spec", specDir(t, false, down), "--format", "junit", srv.URL+"/")
 	assert.Equal(t, 3, code)
-	assert.Contains(t, stdout, "tls [AC-03.1]")
+	assert.Contains(t, stdout, "tls [Req-03.1]")
 	assert.Contains(t, stdout, "1 findings on 1 hosts")
 }
 
@@ -256,23 +256,23 @@ func TestValidateTagsSelectShapeElements(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.MkdirAll(filepath.Join(dir, "shapes"), 0o755))
 	shape := `<html><head></head><body>
-		<val:selector for="img:not([alt])" forbidden tags="AC-62.1"/>
-		<h1 val:forbidden val:tags="AC-65.1"/>
+		<val:selector for="img:not([alt])" forbidden tags="Req-62.1"/>
+		<h1 val:forbidden val:tags="Req-65.1"/>
 	</body></html>`
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "shapes", "default.semanticshape.html"), []byte(shape), 0o644))
 
-	code, stdout, stderr := runCLI(t, "validate", "--spec", dir, "--tag", "AC-62.1", srv.URL+"/")
+	code, stdout, stderr := runCLI(t, "validate", "--spec", dir, "--tag", "Req-62.1", srv.URL+"/")
 	assert.Equal(t, 3, code, stdout+stderr)
-	assert.Contains(t, stdout, "occurrence [AC-62.1]")
-	assert.NotContains(t, stdout, "AC-65.1")
+	assert.Contains(t, stdout, "occurrence [Req-62.1]")
+	assert.NotContains(t, stdout, "Req-65.1")
 	assert.NotContains(t, stdout, "score ", "a tag selection drops the score")
 
-	code, stdout, _ = runCLI(t, "validate", "--spec", dir, "--skip-tag", "AC-62.1", srv.URL+"/")
+	code, stdout, _ = runCLI(t, "validate", "--spec", dir, "--skip-tag", "Req-62.1", srv.URL+"/")
 	assert.Equal(t, 3, code)
-	assert.Contains(t, stdout, "[AC-65.1]")
-	assert.NotContains(t, stdout, "AC-62.1")
+	assert.Contains(t, stdout, "[Req-65.1]")
+	assert.NotContains(t, stdout, "Req-62.1")
 
 	code, _, stderr = runCLI(t, "validate", "--spec", dir, "--tag", "nope", srv.URL+"/")
 	assert.Equal(t, 1, code)
-	assert.Contains(t, stderr, `no rule has the tag "nope", the tags are: AC-62.1, AC-65.1`)
+	assert.Contains(t, stderr, `no rule has the tag "nope", the tags are: Req-62.1, Req-65.1`)
 }

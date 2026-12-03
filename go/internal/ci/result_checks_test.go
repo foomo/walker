@@ -8,7 +8,7 @@ import (
 )
 
 func checkFinding(level vo.ValidationLevel) vo.CheckFinding {
-	return vo.CheckFinding{Rule: "hsts", Tags: []string{"AC-01.1"}, Level: level, URL: "https://x/", Message: "m"}
+	return vo.CheckFinding{Rule: "hsts", Tags: []string{"Req-01.1"}, Level: level, URL: "https://x/", Message: "m"}
 }
 
 func checked(findings ...vo.CheckFinding) PageResult {

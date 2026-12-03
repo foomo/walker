@@ -1,5 +1,5 @@
 [tools]
-go = "1.27"
+go = "1.27.3"
 # gotsrpc must match github.com/foomo/gotsrpc/v3 in go/go.mod
 "go:github.com/foomo/gotsrpc/v3/cmd/gotsrpc" = "3.2.0"
 

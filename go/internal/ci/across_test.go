@@ -17,7 +17,7 @@ decisions:
   image-negotiation: %t
 rules:
   - id: image-format-avif
-    tags: [req-10, AC-65.1]
+    tags: [req-10, Req-65.1]
     type: subresource
     select: ["img[src]", "img[srcset]", "source[srcset]"]
     sample: 20
@@ -26,7 +26,7 @@ rules:
     name: Content-Type
     value: {regex: '^image/avif(;|$)'}
   - id: image-format-webp
-    tags: [req-10, AC-65.1]
+    tags: [req-10, Req-65.1]
     type: subresource
     select: ["img[src]", "img[srcset]", "source[srcset]"]
     sample: 20
@@ -35,7 +35,7 @@ rules:
     name: Content-Type
     value: {regex: '^image/webp(;|$)'}
   - id: image-format-legacy
-    tags: [req-10, AC-65.1]
+    tags: [req-10, Req-65.1]
     type: subresource
     select: ["img[src]", "img[srcset]", "source[srcset]"]
     sample: 20
@@ -44,7 +44,7 @@ rules:
     name: Content-Type
     value: {regex: '^image/jpeg(;|$)'}
   - id: image-vary-accept
-    tags: [req-10, AC-65.1]
+    tags: [req-10, Req-65.1]
     type: subresource
     select: ["img[src]", "img[srcset]", "source[srcset]"]
     sample: 20
@@ -54,7 +54,7 @@ rules:
     value: {regex: '(?i)(^|,\s*)(accept|\*)\s*(,|$)'}
     enabled-if: image-negotiation
   - id: image-status
-    tags: [req-10, AC-64.7]
+    tags: [req-10, Req-64.7]
     type: subresource
     select: ["img[src]"]
     sample: 20
@@ -146,7 +146,7 @@ func TestSubresourcesAStubThatAlwaysAnswersJPEG(t *testing.T) {
 		if f.Rule == "image-format-avif" {
 			first = f.URL
 			assert.Equal(t, results[0].URL, f.Source)
-			assert.Equal(t, []string{"req-10", "AC-65.1"}, f.Tags)
+			assert.Equal(t, []string{"req-10", "Req-65.1"}, f.Tags)
 			break
 		}
 	}
@@ -241,7 +241,7 @@ func TestValidatePagesGroupPerTarget(t *testing.T) {
 const crossChecks = `
 rules:
   - id: image-url-same-across-languages
-    tags: [req-10, AC-64.8]
+    tags: [req-10, Req-64.8]
     type: cross-page
     group-by: '^(?:/(?:fr|it))?(/p/\d+)$'
     select: "main img"
@@ -281,7 +281,7 @@ func TestCrossPageNamesThePageThatDiffers(t *testing.T) {
 	assert.Equal(t, results[1].URL, f.URL)
 	assert.Contains(t, f.Message, "/p/1")
 	assert.Contains(t, f.Message, "extra [/image/extra]")
-	assert.Equal(t, []string{"req-10", "AC-64.8"}, f.Tags)
+	assert.Equal(t, []string{"req-10", "Req-64.8"}, f.Tags)
 }
 
 func TestCrossPageIgnoresPagesOutsideTheGroupingAndSingles(t *testing.T) {

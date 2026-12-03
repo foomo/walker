@@ -47,7 +47,7 @@ func TestActive(t *testing.T) {
 decisions: {preload: false}
 rules:
   - id: hsts
-    tags: [AC-01.1]
+    tags: [Req-01.1]
     type: header
     name: X
     count: 1
@@ -60,7 +60,7 @@ rules:
     type: subresource-scheme
     forbid: http
   - id: tls
-    tags: [AC-03.1]
+    tags: [Req-03.1]
     type: tls
     accept: ["1.2"]
   - id: h2-host
@@ -69,9 +69,9 @@ rules:
     expect: h2
 `)
 	assert.Equal(t, []RuleInfo{
-		{ID: "hsts", Tags: []string{"AC-01.1"}, Type: "header"},
+		{ID: "hsts", Tags: []string{"Req-01.1"}, Type: "header"},
 		{ID: "mixed", Type: "subresource-scheme"},
-		{ID: "tls", Tags: []string{"AC-03.1"}, Type: "tls"},
+		{ID: "tls", Tags: []string{"Req-03.1"}, Type: "tls"},
 		{ID: "h2-host", Type: "proto"},
 	}, r.Active())
 }
