@@ -40,6 +40,8 @@ type Rule struct {
 	From       string      `yaml:"from"`
 	To         string      `yaml:"to"`
 	Hops       *int        `yaml:"hops"`
+	MaxHops    *int        `yaml:"max-hops"`
+	Target     *Target     `yaml:"target"`
 	Code       int         `yaml:"code"`
 	Forbid     string      `yaml:"forbid"`
 	Ignore     []string    `yaml:"ignore"`
@@ -58,6 +60,20 @@ type Rule struct {
 	line     int
 	keyLines map[string]int
 	groupRe  *regexp.Regexp
+}
+
+// Target is the url a redirect rule expects a request to end on, derived from the
+// requested url: what is set is replaced, what is not is kept. The query string
+// is never touched.
+type Target struct {
+	Scheme             string `yaml:"scheme"`
+	Host               string `yaml:"host"`
+	LowercasePath      bool   `yaml:"lowercase-path"`
+	StripTrailingSlash bool   `yaml:"strip-trailing-slash"`
+	// PathMapping lets the path of the final url differ: only the first redirect
+	// is checked, it has to apply the other normalizations and leave the path
+	// alone
+	PathMapping bool `yaml:"path-mapping"`
 }
 
 // Request is what a subresource rule changes about its requests.
@@ -268,6 +284,9 @@ func (r *Rules) lint() LintErrors {
 				add("enabled-if", "unknown decision %q", key)
 			}
 		}
+		if rule.Target != nil && rule.Type != "redirect" || rule.MaxHops != nil && rule.Type != "redirect" {
+			add("target", "target and max-hops are only for redirect rules")
+		}
 		if rule.Attr != "" && rule.Type != "subresource" && rule.Type != "cross-page" {
 			add("attr", "attr is only for subresource and cross-page rules")
 		}
@@ -372,9 +391,7 @@ func lintType(rule *Rule, add func(string, string, ...any)) {
 			add("", "expect is required")
 		}
 	case "redirect":
-		if rule.From == "" || rule.To == "" {
-			add("", "from and to are required")
-		}
+		lintRedirect(rule, add)
 	case "subresource-scheme", "link-scheme":
 		if rule.Forbid == "" {
 			add("", "forbid is required")
@@ -456,5 +473,36 @@ func lintCrossPage(rule *Rule, add func(string, string, ...any)) {
 	}
 	if len(rule.Expect) > 1 || (len(rule.Expect) == 1 && rule.Expect[0] != "same") {
 		add("expect", "expect is same, the only mode")
+	}
+}
+
+func lintRedirect(rule *Rule, add func(string, string, ...any)) {
+	switch rule.From {
+	case "http", "https", "any":
+	case "":
+		add("from", "from is required")
+	default:
+		add("from", "unknown scheme %q, want http, https or any", rule.From)
+	}
+	if rule.To == "" && rule.Target == nil {
+		add("to", "to or target is required")
+	}
+	if rule.MaxHops != nil && *rule.MaxHops < 0 {
+		add("max-hops", "max-hops must not be negative")
+	}
+	if rule.Hops != nil && rule.MaxHops != nil {
+		add("max-hops", "hops and max-hops exclude each other")
+	}
+	t := rule.Target
+	if t == nil {
+		return
+	}
+	switch t.Scheme {
+	case "", "http", "https":
+	default:
+		add("target", "unknown scheme %q, want http or https", t.Scheme)
+	}
+	if t.Scheme == "" && t.Host == "" && !t.LowercasePath && !t.StripTrailingSlash {
+		add("target", "target needs one of scheme, host, lowercase-path, strip-trailing-slash")
 	}
 }

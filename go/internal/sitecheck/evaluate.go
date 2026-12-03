@@ -222,19 +222,34 @@ func (rule *Rule) checkRedirect(ev vo.ResponseEvidence) ([]vo.CheckFinding, bool
 	start, end := ev.Hops[0], ev.Hops[len(ev.Hops)-1]
 	su, errStart := url.Parse(start.URL)
 	eu, errEnd := url.Parse(end.URL)
-	if errStart != nil || errEnd != nil || su.Scheme != rule.From || !rule.When.matches(start) {
+	if errStart != nil || errEnd != nil || (rule.From != "any" && su.Scheme != rule.From) || !rule.When.matches(start) {
 		return nil, false
 	}
 	redirects := len(ev.Hops) - 1
 	var out []vo.CheckFinding
+	if loop := loopedURL(ev.Hops); loop != "" {
+		out = append(out, rule.finding(start.URL, "redirect loop: %s is requested twice", loop))
+	}
+	if rule.Target != nil && !rule.Target.PathMapping && rule.Target.isCanonical(start.URL) {
+		if redirects > 0 {
+			out = append(out, rule.finding(start.URL, "already canonical, redirects %d times to %s", redirects, end.URL))
+		}
+		return out, true
+	}
 	if rule.Hops != nil && redirects != *rule.Hops {
 		out = append(out, rule.finding(start.URL, "%d redirects, want %d", redirects, *rule.Hops))
+	}
+	if rule.MaxHops != nil && redirects > *rule.MaxHops {
+		out = append(out, rule.finding(start.URL, "%d redirects, max %d", redirects, *rule.MaxHops))
 	}
 	if rule.Code != 0 && redirects > 0 && start.Status != rule.Code {
 		out = append(out, rule.finding(start.URL, "first redirect is %d, want %d", start.Status, rule.Code))
 	}
-	if eu.Scheme != rule.To {
+	if rule.To != "" && eu.Scheme != rule.To {
 		out = append(out, rule.finding(start.URL, "ends on %s, want %s", eu.Scheme, rule.To))
+	}
+	if rule.Target != nil {
+		out = append(out, rule.checkTarget(ev)...)
 	}
 	return out, true
 }
