@@ -19,7 +19,7 @@ func (r *Rules) CollectSubresources(doc *goquery.Document, pageURL *url.URL) []v
 	var refs []vo.SubresourceRef
 	for i := range r.List {
 		rule := &r.List[i]
-		if rule.Type != "subresource" || !r.active(rule) {
+		if !rule.collectsURLs() || !r.active(rule) {
 			continue
 		}
 		found := map[string]bool{}
@@ -156,7 +156,7 @@ func (r *Rules) SelectSubresources(pages []PageRefs) []SubresourceTarget {
 	for i := range r.List {
 		rule := &r.List[i]
 		byURL := sources[rule.ID]
-		if rule.Type != "subresource" || len(byURL) == 0 {
+		if !rule.collectsURLs() || len(byURL) == 0 {
 			continue
 		}
 		urls := make([]string, 0, len(byURL))
@@ -188,9 +188,17 @@ func (rule *Rule) requestHeaders() http.Header {
 
 // CheckSubresource runs the check of the rule on the response to the request of t.
 // The findings are about t.URL, also if the response came after redirects.
-func (t SubresourceTarget) CheckSubresource(ev vo.ResponseEvidence) []vo.CheckFinding {
+func (t SubresourceTarget) CheckSubresource(ev vo.ResponseEvidence, body []byte) []vo.CheckFinding {
+	if t.rule.Check == "canonical" {
+		return t.located(t.rule.checkCanonical(t.URL, ev, body))
+	}
 	findings, _ := t.rule.evaluate(t.rule.Check, ev)
 	return t.located(findings)
+}
+
+// NeedsBody reports whether the check reads the response body.
+func (t SubresourceTarget) NeedsBody() bool {
+	return t.rule.Check == "canonical"
 }
 
 // Failed is the finding for a subresource that could not be fetched.
@@ -203,4 +211,8 @@ func (t SubresourceTarget) located(findings []vo.CheckFinding) []vo.CheckFinding
 		findings[i].URL, findings[i].Source = t.URL, t.Source
 	}
 	return findings
+}
+
+func (rule *Rule) collectsURLs() bool {
+	return rule.Type == "subresource" || rule.Type == "robots"
 }

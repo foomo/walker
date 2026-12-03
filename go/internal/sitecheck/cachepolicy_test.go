@@ -80,7 +80,7 @@ func checkTarget(t *testing.T, targets []SubresourceTarget, rule, asset string, 
 	for _, target := range targets {
 		if target.Rule == rule && target.URL == "https://www.example.com"+asset {
 			var got []string
-			for _, f := range target.CheckSubresource(evidence(hop(target.URL, 200, headers...))) {
+			for _, f := range target.CheckSubresource(evidence(hop(target.URL, 200, headers...)), nil) {
 				got = append(got, f.Rule+": "+f.Source)
 			}
 			return got

@@ -18,6 +18,9 @@ func (r *Rules) HeaderNames() []string {
 		if rule.Type == "header" || (rule.Type == "subresource" && rule.Check == "header") {
 			names[http.CanonicalHeaderKey(rule.Name)] = true
 		}
+		if rule.Type == "subresource" && rule.Check == "canonical" {
+			names["Content-Type"] = true
+		}
 		for _, c := range rule.When.Header {
 			names[http.CanonicalHeaderKey(c.Name)] = true
 		}

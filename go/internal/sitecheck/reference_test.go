@@ -101,3 +101,32 @@ func TestReference_Lint(t *testing.T) {
 		assert.Error(t, err, name)
 	}
 }
+
+const selfRule = `
+rules:
+  - id: self-canonical
+    type: reference
+    self: true
+    sources: [{select: 'link[rel=canonical]', attr: href}]
+`
+
+func TestReference_Self(t *testing.T) {
+	r := mustLoad(t, selfRule)
+	const page = "https://www.example.com/de/damen"
+	assert.Empty(t, evaluateDocument(t, r, page, `<link rel="canonical" href="/de/damen">`))
+	assert.Empty(t, evaluateDocument(t, r, page, `<html></html>`))
+	got := messages(evaluateDocument(t, r, page, `<link rel="canonical" href="https://www.example.com/de/herren">`))
+	assert.Equal(t, []string{"link[rel=canonical] href=https://www.example.com/de/herren is not the page's own url"}, got)
+}
+
+func TestReference_SelfLint(t *testing.T) {
+	for name, tc := range map[string]struct{ src, want string }{
+		"with require-url": {"rules:\n  - id: a\n    type: reference\n    self: true\n    require-url: x\n    sources: [{select: a, attr: href}]\n", "self is exclusive with forbid-url and require-url"},
+		"with forbid-url":  {"rules:\n  - id: a\n    type: reference\n    self: true\n    forbid-url: x\n    sources: [{select: a, attr: href}]\n", "self is exclusive with forbid-url and require-url"},
+		"on a status rule": {"rules:\n  - id: a\n    type: status\n    self: true\n    expect: ['200']\n", "self is only for reference rules"},
+	} {
+		_, err := Load([]byte(tc.src))
+		require.Error(t, err, name)
+		assert.Contains(t, err.Error(), tc.want, name)
+	}
+}

@@ -60,6 +60,8 @@ type Rule struct {
 	ForbidURL  string      `yaml:"forbid-url"`
 	RequireURL string      `yaml:"require-url"`
 	Follow     bool        `yaml:"follow"`
+	Self       bool        `yaml:"self"`
+	Agent      string      `yaml:"agent"`
 
 	line     int
 	keyLines map[string]int
@@ -161,7 +163,7 @@ func (e LintErrors) Error() string {
 var ruleTypes = map[string]bool{
 	"header": true, "proto": true, "status": true, "redirect": true,
 	"subresource-scheme": true, "link-scheme": true, "tls": true, "certificate": true,
-	"subresource": true, "cross-page": true, "reference": true, "sitemap": true,
+	"subresource": true, "cross-page": true, "reference": true, "sitemap": true, "robots": true,
 }
 
 var yamlLine = regexp.MustCompile(`line (\d+): (.*)`)
@@ -293,14 +295,23 @@ func (r *Rules) lint() LintErrors {
 		if (rule.ForbidURL != "" || rule.RequireURL != "") && rule.Type != "reference" && rule.Type != "sitemap" {
 			add("forbid-url", "forbid-url and require-url are only for reference and sitemap rules")
 		}
+		if rule.Agent != "" && rule.Type != "robots" {
+			add("agent", "agent is only for robots rules")
+		}
+		if rule.Check != "" && rule.Type != "subresource" {
+			add("check", "check is only for subresource rules")
+		}
+		if rule.Self && rule.Type != "reference" {
+			add("self", "self is only for reference rules")
+		}
 		if rule.Follow && rule.Type != "sitemap" {
 			add("follow", "follow is only for sitemap rules")
 		}
 		if rule.Target != nil && rule.Type != "redirect" || rule.MaxHops != nil && rule.Type != "redirect" {
 			add("target", "target and max-hops are only for redirect rules")
 		}
-		if rule.Attr != "" && rule.Type != "subresource" && rule.Type != "cross-page" {
-			add("attr", "attr is only for subresource and cross-page rules")
+		if rule.Attr != "" && rule.Type != "subresource" && rule.Type != "cross-page" && rule.Type != "robots" {
+			add("attr", "attr is only for subresource, robots and cross-page rules")
 		}
 		lintType(rule, add)
 	}
@@ -417,6 +428,8 @@ func lintType(rule *Rule, add func(string, string, ...any)) {
 		}
 	case "subresource":
 		lintSubresource(rule, add)
+	case "robots":
+		lintRobots(rule, add)
 	case "cross-page":
 		lintCrossPage(rule, add)
 	case "tls":
@@ -436,7 +449,7 @@ func lintType(rule *Rule, add func(string, string, ...any)) {
 }
 
 // subresourceChecks are the response rule types a subresource rule can run
-var subresourceChecks = []string{"header", "status", "redirect"}
+var subresourceChecks = []string{"header", "status", "redirect", "canonical"}
 
 func lintSubresource(rule *Rule, add func(string, string, ...any)) {
 	if len(rule.Select) == 0 {

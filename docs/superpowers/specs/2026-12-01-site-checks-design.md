@@ -227,6 +227,17 @@ Rule types (the full set of the first version):
   loads the sitemaps of an index (`sample` caps them per index, two levels at
   most, each url once per run) and applies the rule to them; a finding then
   names the sitemap it is in.
+- `reference` can also take `self: true` (instead of `forbid-url` and `require-url`):
+  every selected value has to equal the page's final URL (scheme, host, path and
+  query; the fragment is ignored), e.g. the canonical link.
+- `robots`: `select` (CSS selectors) and `attr` (default `href`) pick urls like
+  `subresource`, `sample` and `ignore` apply, `agent` is the robots.txt product
+  token (default `Googlebot`, a token without a group falls back to `*`). The urls
+  are not fetched: after the pages, robots.txt of each scheme and host is read once
+  with the run's agent and every url is judged by it. 4xx allows everything; a
+  network error, 5xx or any other status is one finding per rule and host (its url
+  is the robots.txt) and none of that host's urls is judged. Findings go to the
+  page that referenced the url.
 - `subresource-scheme`: references in the document (`img`, `script`, `link`
   stylesheet/preload/icon, `source`/`srcset`, `iframe`, `video`, `audio`,
   `embed`, `object`) with a forbidden scheme, `ignore` for exceptions. Plain
@@ -236,8 +247,12 @@ Rule types (the full set of the first version):
   `select` (CSS selectors, one or a list) picks elements of each page; their
   `src` and every candidate url of their `srcset` are resolved against the
   final page url (`data:` uris, fragments and anything but http(s) are
-  dropped). `check` is `header`, `status` or `redirect` and takes the fields of
-  that rule type, so the assertion code is shared. `request.headers` are sent
+  dropped). `check` is `header`, `status`, `redirect` or `canonical` and takes the fields of
+  that rule type, so the assertion code is shared. `canonical` is the only one that
+  reads the body (2xx html only, 32 MiB at most): the first `link[rel=canonical]`,
+  resolved against the url that answered, has to be the requested url; a missing
+  or empty canonical is a finding too, a redirect makes it fail because the
+  canonical names the final url. `request.headers` are sent
   with the request, replacing the global ones of the same name. `sample: n`
   keeps the first n distinct urls of the run in sorted order (0 = all), so two
   runs check the same urls. A url is fetched once per distinct (url, request

@@ -1,8 +1,11 @@
 package ci
 
 import (
+	"io"
 	"net/http"
+	"net/url"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/foomo/walker/go/internal/sitecheck"
@@ -42,6 +45,8 @@ func checkCrossPage(rules *sitecheck.Rules, results []PageResult) {
 
 type fetched struct {
 	evidence *vo.ResponseEvidence
+	body     []byte
+	bodyErr  error
 	err      error
 }
 
@@ -56,18 +61,29 @@ func checkSubresources(rules *sitecheck.Rules, results []PageResult, opts Valida
 			pages = append(pages, sitecheck.PageRefs{Page: r.URL, Refs: r.Subresources})
 		}
 	}
-	targets := rules.SelectSubresources(pages)
+	var targets, robotsTargets []sitecheck.SubresourceTarget
+	for _, t := range rules.SelectSubresources(pages) {
+		if t.IsRobots() {
+			robotsTargets = append(robotsTargets, t)
+		} else {
+			targets = append(targets, t)
+		}
+	}
+	checkRobots(robotsTargets, results, byPage, opts)
 	if len(targets) == 0 {
 		return
 	}
 
 	responses := map[string]*fetched{}
+	needsBody := map[string]bool{}
 	var jobs []sitecheck.SubresourceTarget
 	for _, t := range targets {
-		if key := t.FetchKey(); responses[key] == nil {
+		key := t.FetchKey()
+		if responses[key] == nil {
 			responses[key] = &fetched{}
 			jobs = append(jobs, t)
 		}
+		needsBody[key] = needsBody[key] || t.NeedsBody()
 	}
 	client, names := opts.httpClient(), rules.HeaderNames()
 	sem := make(chan struct{}, opts.Concurrency)
@@ -78,7 +94,9 @@ func checkSubresources(rules *sitecheck.Rules, results []PageResult, opts Valida
 		go func() {
 			defer wg.Done()
 			defer func() { <-sem }()
-			responses[t.FetchKey()].evidence, responses[t.FetchKey()].err = fetchEvidence(client, t.URL, t.Headers, names, opts)
+			key := t.FetchKey()
+			resp := responses[key]
+			resp.evidence, resp.body, resp.bodyErr, resp.err = fetchResponse(client, t.URL, t.Headers, names, needsBody[key], opts)
 		}()
 	}
 	wg.Wait()
@@ -86,10 +104,13 @@ func checkSubresources(rules *sitecheck.Rules, results []PageResult, opts Valida
 	for _, t := range targets {
 		res := &results[byPage[t.Source]]
 		resp := responses[t.FetchKey()]
-		if resp.err != nil {
+		switch {
+		case resp.err != nil:
 			res.Checks = append(res.Checks, t.Failed(resp.err))
-		} else {
-			res.Checks = append(res.Checks, t.CheckSubresource(*resp.evidence)...)
+		case resp.bodyErr != nil && t.NeedsBody():
+			res.Checks = append(res.Checks, t.Failed(resp.bodyErr))
+		default:
+			res.Checks = append(res.Checks, t.CheckSubresource(*resp.evidence, resp.body)...)
 		}
 		if !slices.Contains(res.Ran, t.Rule) {
 			res.Ran = append(res.Ran, t.Rule)
@@ -97,13 +118,89 @@ func checkSubresources(rules *sitecheck.Rules, results []PageResult, opts Valida
 	}
 }
 
-// fetchEvidence requests a url and keeps what the rules read of the response.
-// The body is not read, it is closed right away.
-func fetchEvidence(client *http.Client, target string, headers http.Header, names []string, opts ValidateOptions) (*vo.ResponseEvidence, error) {
+// fetchResponse requests a url and keeps what the rules read of the response.
+// The body is read only for a 2xx html response and only when a rule needs it,
+// and a failure to read it is returned apart so the evidence stays usable.
+func fetchResponse(client *http.Client, target string, headers http.Header, names []string, withBody bool, opts ValidateOptions) (evidence *vo.ResponseEvidence, body []byte, bodyErr, err error) {
 	resp, err := getWith(client, target, opts, headers)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	defer resp.Body.Close()
+	evidence = sitecheck.BuildEvidence(resp, names)
+	if !withBody || resp.StatusCode < 200 || resp.StatusCode > 299 || !strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "html") {
+		return evidence, nil, nil, nil
+	}
+	body, bodyErr = io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	return evidence, body, bodyErr, nil
+}
+
+type robotsFile struct {
+	robots *sitecheck.Robots
+	err    error
+}
+
+// checkRobots reads the robots.txt of every host the targets are on, once, and
+// judges the targets by it. A file that cannot be read is one finding per rule
+// and host, on the page of the first target, and judges none of its urls.
+func checkRobots(targets []sitecheck.SubresourceTarget, results []PageResult, byPage map[string]int, opts ValidateOptions) {
+	files := map[string]*robotsFile{}
+	var order []string
+	for _, t := range targets {
+		if key := robotsURL(t.URL); files[key] == nil {
+			files[key] = &robotsFile{}
+			order = append(order, key)
+		}
+	}
+	client := opts.httpClient()
+	sem := make(chan struct{}, opts.Concurrency)
+	var wg sync.WaitGroup
+	for _, key := range order {
+		sem <- struct{}{}
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			defer func() { <-sem }()
+			files[key].robots, files[key].err = fetchRobots(client, key, opts)
+		}()
+	}
+	wg.Wait()
+
+	reported := map[string]bool{}
+	for _, t := range targets {
+		key := robotsURL(t.URL)
+		res := &results[byPage[t.Source]]
+		if file := files[key]; file.err != nil {
+			if id := t.Rule + " " + key; !reported[id] {
+				reported[id] = true
+				res.Checks = append(res.Checks, t.RobotsUnavailable(key, file.err))
+			}
+		} else {
+			res.Checks = append(res.Checks, t.CheckRobots(file.robots)...)
+		}
+		if !slices.Contains(res.Ran, t.Rule) {
+			res.Ran = append(res.Ran, t.Rule)
+		}
+	}
+}
+
+func robotsURL(target string) string {
+	u, err := url.Parse(target)
+	if err != nil {
+		return target
+	}
+	return u.Scheme + "://" + u.Host + "/robots.txt"
+}
+
+func fetchRobots(client *http.Client, target string, opts ValidateOptions) (*sitecheck.Robots, error) {
+	resp, err := getWith(client, target, opts, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer resp.Body.Close()
-	return sitecheck.BuildEvidence(resp, names), nil
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	if err != nil {
+		return nil, err
+	}
+	return sitecheck.ParseRobots(resp.StatusCode, body)
 }

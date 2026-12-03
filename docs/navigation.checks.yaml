@@ -1,0 +1,58 @@
+# The links of a site's main navigation as site checks: every target answers
+# 200 without a redirect, canonicalises to itself and is not blocked by
+# robots.txt, and every link stays in the language of the page.
+#
+# Run it on the pages whose navigation is to be checked, with the user agent
+# that matters (crawlers index the mobile page):
+#   validator validate --checks navigation.checks.yaml --agent "<a mobile user agent>" --list urls.txt
+#
+# The language rule is one rule per language: copy the file per language and
+# change the prefix (/de to /fr, /it), or run each language's pages against its
+# own file.
+ownhosts: ["example.com", "*.example.com"]
+
+rules:
+  - id: navigation-link-status
+    tags: [navigation]
+    type: subresource
+    select: ['nav a[href]']
+    attr: href
+    check: status
+    expect: ['200']
+
+  - id: navigation-link-redirect
+    tags: [navigation]
+    type: subresource
+    select: ['nav a[href]']
+    attr: href
+    check: redirect
+    from: any
+    to: https
+    hops: 0
+
+  - id: navigation-link-canonical
+    tags: [navigation]
+    type: subresource
+    select: ['nav a[href]']
+    attr: href
+    check: canonical
+
+  - id: navigation-link-robots
+    tags: [navigation]
+    type: robots
+    select: ['nav a[href]']
+    agent: Googlebot
+
+  - id: page-canonical-self
+    tags: [navigation]
+    type: reference
+    self: true
+    sources:
+      - {select: 'link[rel=canonical]', attr: href}
+
+  - id: navigation-language
+    tags: [navigation]
+    type: reference
+    sources:
+      - {select: 'nav a[href]', attr: href}
+    require-url: '^https://www\.example\.com/de(/|$)'

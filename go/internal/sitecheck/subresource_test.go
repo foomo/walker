@@ -159,7 +159,7 @@ func TestCheckSubresourceLocatesTheFinding(t *testing.T) {
 
 	// the response came after a redirect, the finding is still about the url of the page's image
 	redirected := evidence(hop("https://x/i/a", 301), hop("https://cdn/i/a", 200, "Content-Type: image/jpeg"))
-	findings := targets[0].CheckSubresource(redirected)
+	findings := targets[0].CheckSubresource(redirected, nil)
 	require.Len(t, findings, 1)
 	assert.Equal(t, "image-format-avif", findings[0].Rule)
 	assert.Equal(t, "https://x/i/a", findings[0].URL)
@@ -167,8 +167,8 @@ func TestCheckSubresourceLocatesTheFinding(t *testing.T) {
 	assert.Equal(t, []string{"req-10", "Req-65.1"}, findings[0].Tags)
 	assert.Contains(t, findings[0].Message, "image/jpeg")
 
-	assert.Empty(t, targets[0].CheckSubresource(evidence(hop("https://x/i/a", 200, "Content-Type: image/avif"))))
-	notFound := targets[1].CheckSubresource(evidence(hop("https://x/i/a", 404)))
+	assert.Empty(t, targets[0].CheckSubresource(evidence(hop("https://x/i/a", 200, "Content-Type: image/avif")), nil))
+	notFound := targets[1].CheckSubresource(evidence(hop("https://x/i/a", 404)), nil)
 	require.Len(t, notFound, 1)
 	assert.Contains(t, notFound[0].Message, "status 404, want 200")
 

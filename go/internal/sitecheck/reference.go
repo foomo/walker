@@ -86,10 +86,21 @@ func (rule *Rule) checkReference(doc *goquery.Document, pageURL *url.URL) []vo.C
 			if err != nil {
 				continue
 			}
+			if rule.Self {
+				out = append(out, rule.checkSelf(pageURL, ref.label, ref.raw, resolved)...)
+				continue
+			}
 			out = append(out, rule.checkURLValue(pageURL.String(), ref.label, ref.raw, resolved)...)
 		}
 	}
 	return out
+}
+
+func (rule *Rule) checkSelf(pageURL *url.URL, label, raw string, resolved *url.URL) []vo.CheckFinding {
+	if resolved.Scheme != "http" && resolved.Scheme != "https" || sameURL(resolved, pageURL) {
+		return nil
+	}
+	return []vo.CheckFinding{rule.finding(pageURL.String(), "%s=%s is not the page's own url", label, raw)}
 }
 
 // checkURLValue applies forbid-url and require-url to one resolved value.
@@ -125,7 +136,11 @@ func lintURLPatterns(rule *Rule, add func(string, string, ...any)) {
 }
 
 func lintReference(rule *Rule, add func(string, string, ...any)) {
-	lintURLPatterns(rule, add)
+	if !rule.Self {
+		lintURLPatterns(rule, add)
+	} else if rule.ForbidURL != "" || rule.RequireURL != "" {
+		add("self", "self is exclusive with forbid-url and require-url")
+	}
 	if len(rule.Sources) == 0 {
 		add("sources", "sources is required")
 	}
