@@ -23,6 +23,8 @@ import (
 const (
 	defaultGroup = "default"
 	maxBodyBytes = 32 << 20
+	// maxImageBytes is far more than any image header needs
+	maxImageBytes = 1 << 20
 )
 
 type ValidateOptions struct {

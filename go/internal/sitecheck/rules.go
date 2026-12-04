@@ -31,58 +31,85 @@ type Rules struct {
 }
 
 type Rule struct {
-	ID         string                `yaml:"id"`
-	Tags       StringList            `yaml:"tags"`
-	Type       string                `yaml:"type"`
-	Severity   string                `yaml:"severity"`
-	Scope      string                `yaml:"scope"`
-	When       When                  `yaml:"when"`
-	EnabledIf  string                `yaml:"enabled-if"`
-	DisabledIf string                `yaml:"disabled-if"`
-	Name       string                `yaml:"name"`
-	Count      *int                  `yaml:"count"`
-	Value      *ValueMatch           `yaml:"value"`
-	Contains   string                `yaml:"contains"`
-	AbsentText string                `yaml:"absent-text"`
-	Expect     StringList            `yaml:"expect"`
-	From       string                `yaml:"from"`
-	To         string                `yaml:"to"`
-	Hops       *int                  `yaml:"hops"`
-	MaxHops    *int                  `yaml:"max-hops"`
-	Target     *Target               `yaml:"target"`
-	Code       int                   `yaml:"code"`
-	Forbid     string                `yaml:"forbid"`
-	Ignore     []string              `yaml:"ignore"`
-	Accept     []string              `yaml:"accept"`
-	Refuse     []string              `yaml:"refuse"`
-	Verify     bool                  `yaml:"verify"`
-	Names      []string              `yaml:"names"`
-	MinDays    int                   `yaml:"min-days"`
-	Select     StringList            `yaml:"select"`
-	Sample     int                   `yaml:"sample"`
-	Request    *Request              `yaml:"request"`
-	Check      string                `yaml:"check"`
-	GroupBy    string                `yaml:"group-by"`
-	Attr       string                `yaml:"attr"`
-	Sources    []Source              `yaml:"sources"`
-	ForbidURL  string                `yaml:"forbid-url"`
-	RequireURL string                `yaml:"require-url"`
-	Follow     bool                  `yaml:"follow"`
-	Self       bool                  `yaml:"self"`
-	Agent      string                `yaml:"agent"`
-	Normalize  StringList            `yaml:"normalize"`
-	Optional   bool                  `yaml:"optional"`
-	Field      string                `yaml:"field"`
-	Min        *int                  `yaml:"min"`
-	Max        *int                  `yaml:"max"`
-	Declared   *Source               `yaml:"declared"`
-	Types      StringList            `yaml:"types"`
-	Require    map[string]StringList `yaml:"require"`
-	Profile    string                `yaml:"profile"`
-	Match      string                `yaml:"match"`
-	Variants   []Variant             `yaml:"variants"`
-	Compare    string                `yaml:"compare"`
-	Strip      []string              `yaml:"strip"`
+	ID             string                `yaml:"id"`
+	Tags           StringList            `yaml:"tags"`
+	Type           string                `yaml:"type"`
+	Severity       string                `yaml:"severity"`
+	Scope          string                `yaml:"scope"`
+	When           When                  `yaml:"when"`
+	EnabledIf      string                `yaml:"enabled-if"`
+	DisabledIf     string                `yaml:"disabled-if"`
+	Name           string                `yaml:"name"`
+	Count          *int                  `yaml:"count"`
+	Value          *ValueMatch           `yaml:"value"`
+	Contains       string                `yaml:"contains"`
+	AbsentText     string                `yaml:"absent-text"`
+	Expect         StringList            `yaml:"expect"`
+	From           string                `yaml:"from"`
+	To             string                `yaml:"to"`
+	Hops           *int                  `yaml:"hops"`
+	MaxHops        *int                  `yaml:"max-hops"`
+	Target         *Target               `yaml:"target"`
+	Code           int                   `yaml:"code"`
+	Forbid         string                `yaml:"forbid"`
+	Ignore         []string              `yaml:"ignore"`
+	Accept         []string              `yaml:"accept"`
+	Refuse         []string              `yaml:"refuse"`
+	Verify         bool                  `yaml:"verify"`
+	Names          []string              `yaml:"names"`
+	MinDays        int                   `yaml:"min-days"`
+	Select         StringList            `yaml:"select"`
+	Sample         int                   `yaml:"sample"`
+	Request        *Request              `yaml:"request"`
+	Check          string                `yaml:"check"`
+	GroupBy        string                `yaml:"group-by"`
+	Attr           string                `yaml:"attr"`
+	Sources        []Source              `yaml:"sources"`
+	ForbidURL      string                `yaml:"forbid-url"`
+	RequireURL     string                `yaml:"require-url"`
+	Follow         bool                  `yaml:"follow"`
+	Self           bool                  `yaml:"self"`
+	Agent          string                `yaml:"agent"`
+	Normalize      StringList            `yaml:"normalize"`
+	Optional       bool                  `yaml:"optional"`
+	Field          string                `yaml:"field"`
+	Min            *int                  `yaml:"min"`
+	Max            *int                  `yaml:"max"`
+	Declared       *Source               `yaml:"declared"`
+	Types          StringList            `yaml:"types"`
+	Require        map[string]StringList `yaml:"require"`
+	Profile        string                `yaml:"profile"`
+	Match          string                `yaml:"match"`
+	Variants       []Variant             `yaml:"variants"`
+	Compare        string                `yaml:"compare"`
+	Strip          []string              `yaml:"strip"`
+	MaxBytes       *int                  `yaml:"max-bytes"`
+	MaxShare       *int                  `yaml:"max-share"`
+	Compress       string                `yaml:"compress"`
+	Link           string                `yaml:"link"`
+	AllowFile      string                `yaml:"allow-file"`
+	URLsFile       string                `yaml:"urls-file"`
+	One            bool                  `yaml:"one"`
+	NonEmpty       bool                  `yaml:"non-empty"`
+	Equals         StringList            `yaml:"equals"`
+	StartsWith     StringList            `yaml:"starts-with"`
+	EndsWith       StringList            `yaml:"ends-with"`
+	MinLength      *int                  `yaml:"min-length"`
+	MaxLength      *int                  `yaml:"max-length"`
+	Artefacts      bool                  `yaml:"artefacts"`
+	Separators     StringList            `yaml:"separators"`
+	USP            *USP                  `yaml:"usp"`
+	Template       string                `yaml:"template"`
+	Actual         *Source               `yaml:"actual"`
+	Slots          map[string]Slot       `yaml:"slots"`
+	Shorten        string                `yaml:"shorten"`
+	ShortenSlots   StringList            `yaml:"shorten-slots"`
+	Separator      string                `yaml:"separator"`
+	KeepSegments   *int                  `yaml:"keep-segments"`
+	Width          *int                  `yaml:"width"`
+	Height         *int                  `yaml:"height"`
+	DeclaredWidth  *Source               `yaml:"declared-width"`
+	DeclaredHeight *Source               `yaml:"declared-height"`
 
 	line     int
 	keyLines map[string]int
@@ -90,7 +117,11 @@ type Rule struct {
 
 	forbidRe, requireRe *regexp.Regexp
 	matchRe             *regexp.Regexp
+	stripRe             []*regexp.Regexp
+	list                *urlList
 	normalizeRe         []*regexp.Regexp
+	forbidTextRe        *regexp.Regexp
+	nodes               []templateNode
 }
 
 // Target is the url a redirect rule expects a request to end on, derived from the
@@ -123,9 +154,12 @@ type When struct {
 	NotURL      string            `yaml:"not-url"`
 	Header      []HeaderCondition `yaml:"header"`
 	Own         bool              `yaml:"own"`
+	Has         StringList        `yaml:"has"`
+	NotHas      StringList        `yaml:"not-has"`
 
-	urlRe, notURLRe *regexp.Regexp
-	ownHosts        []string
+	urlRe, notURLRe   *regexp.Regexp
+	hasSel, notHasSel []cascadia.Selector
+	ownHosts          []string
 }
 
 // HeaderCondition limits a rule to responses whose header has, or lacks, a
@@ -188,7 +222,8 @@ var ruleTypes = map[string]bool{
 	"subresource-scheme": true, "link-scheme": true, "tls": true, "certificate": true,
 	"subresource": true, "cross-page": true, "reference": true, "sitemap": true, "robots": true,
 	"equal": true, "oracle": true, "count": true, "noscript": true, "jsonld": true,
-	"linked-from": true, "parity": true, "rendered": true,
+	"linked-from": true, "parity": true, "rendered": true, "size": true, "nesting": true, "click-depth": true,
+	"text": true, "template": true, "unique": true,
 }
 
 var yamlLine = regexp.MustCompile(`line (\d+): (.*)`)
@@ -252,6 +287,9 @@ func LoadFile(file string) (*Rules, error) {
 		return nil, fmt.Errorf("%s: %w", file, err)
 	}
 	if err := r.loadOracleFile(filepath.Dir(file)); err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	if err := r.loadListFiles(filepath.Dir(file)); err != nil {
 		return nil, fmt.Errorf("%s: %w", file, err)
 	}
 	return r, nil
@@ -351,6 +389,20 @@ func (r *Rules) lint() LintErrors {
 		if (rule.ForbidURL != "" || rule.RequireURL != "") && rule.Type != "reference" && rule.Type != "sitemap" {
 			add("forbid-url", "forbid-url and require-url are only for reference and sitemap rules")
 		}
+		for key, set := range map[string]bool{"max-bytes": rule.MaxBytes != nil, "max-share": rule.MaxShare != nil, "compress": rule.Compress != ""} {
+			if set && rule.Type != "size" {
+				add(key, "%s is only for size rules", key)
+			}
+		}
+		if rule.Link != "" && rule.Type != "nesting" {
+			add("link", "link is only for nesting rules")
+		}
+		if rule.AllowFile != "" && rule.Type != "reference" {
+			add("allow-file", "allow-file is only for reference rules")
+		}
+		if rule.URLsFile != "" && rule.Type != "linked-from" {
+			add("urls-file", "urls-file is only for linked-from rules")
+		}
 		if rule.Agent != "" && rule.Type != "robots" {
 			add("agent", "agent is only for robots rules")
 		}
@@ -368,6 +420,11 @@ func (r *Rules) lint() LintErrors {
 		}
 		if rule.Attr != "" && rule.Type != "subresource" && rule.Type != "cross-page" && rule.Type != "robots" {
 			add("attr", "attr is only for subresource, robots and cross-page rules")
+		}
+		lintTextKeys(rule, add)
+		lintTemplateKeys(rule, add)
+		if rule.Check != "image" && (rule.Width != nil || rule.Height != nil || rule.DeclaredWidth != nil || rule.DeclaredHeight != nil) {
+			add("width", "width, height, declared-width and declared-height are only for image checks")
 		}
 		lintType(rule, add)
 	}
@@ -396,6 +453,11 @@ func lintWhen(rule *Rule, add func(string, string, ...any)) {
 			add("when", "not-url regex: %v", err)
 		}
 	}
+	if len(rule.When.Has)+len(rule.When.NotHas) > 0 && !rule.readsPage() {
+		add("when", "has and not-has are for rules that read a page")
+	}
+	rule.When.hasSel = compileSelectors(rule.When.Has, add)
+	rule.When.notHasSel = compileSelectors(rule.When.NotHas, add)
 	switch rule.When.Hop {
 	case "", "final", "redirect", "any":
 	default:
@@ -411,6 +473,19 @@ func lintWhen(rule *Rule, add func(string, string, ...any)) {
 	default:
 		add("when", "unknown kind %q", rule.When.Kind)
 	}
+}
+
+func compileSelectors(selectors StringList, add func(string, string, ...any)) []cascadia.Selector {
+	var out []cascadia.Selector
+	for _, sel := range selectors {
+		compiled, err := cascadia.Compile(sel)
+		if err != nil || strings.TrimSpace(sel) == "" {
+			add("when", "invalid selector %q", sel)
+			continue
+		}
+		out = append(out, compiled)
+	}
+	return out
 }
 
 func lintHeaderCondition(c *HeaderCondition, add func(string, string, ...any)) {
@@ -493,9 +568,11 @@ func lintType(rule *Rule, add func(string, string, ...any)) {
 		lintSubresource(rule, add)
 	case "robots":
 		lintRobots(rule, add)
+	case "image":
+		lintImage(rule, add)
 	case "cross-page":
 		lintCrossPage(rule, add)
-	case "equal", "oracle", "count", "noscript", "jsonld", "linked-from", "parity", "rendered":
+	case "equal", "oracle", "count", "noscript", "jsonld", "linked-from", "parity", "rendered", "size", "nesting", "click-depth", "text", "template", "unique":
 		lintContent(rule, add)
 	case "tls":
 		if len(rule.Accept) == 0 && len(rule.Refuse) == 0 {
@@ -514,7 +591,7 @@ func lintType(rule *Rule, add func(string, string, ...any)) {
 }
 
 // subresourceChecks are the response rule types a subresource rule can run
-var subresourceChecks = []string{"header", "status", "redirect", "canonical"}
+var subresourceChecks = []string{"header", "status", "redirect", "canonical", "image"}
 
 func lintSubresource(rule *Rule, add func(string, string, ...any)) {
 	if len(rule.Select) == 0 {
@@ -547,7 +624,7 @@ func lintSubresource(rule *Rule, add func(string, string, ...any)) {
 	}
 }
 
-func lintCrossPage(rule *Rule, add func(string, string, ...any)) {
+func lintGroupBy(rule *Rule, add func(string, string, ...any)) {
 	if rule.GroupBy == "" {
 		add("group-by", "group-by is required")
 	} else if re, err := regexp.Compile(rule.GroupBy); err != nil {
@@ -557,6 +634,10 @@ func lintCrossPage(rule *Rule, add func(string, string, ...any)) {
 	} else {
 		rule.groupRe = re
 	}
+}
+
+func lintCrossPage(rule *Rule, add func(string, string, ...any)) {
+	lintGroupBy(rule, add)
 	if len(rule.Select) == 0 {
 		add("select", "select is required")
 	}
@@ -570,6 +651,18 @@ func lintCrossPage(rule *Rule, add func(string, string, ...any)) {
 	}
 	if len(rule.Expect) > 1 || (len(rule.Expect) == 1 && rule.Expect[0] != "same") {
 		add("expect", "expect is same, the only mode")
+	}
+	rule.stripRe = nil
+	for _, pattern := range rule.Strip {
+		re, err := regexp.Compile(pattern)
+		if err != nil {
+			add("strip", "strip regex: %v", err)
+			continue
+		}
+		rule.stripRe = append(rule.stripRe, re)
+	}
+	if rule.Compare != "" && rule.Compare != "values" && rule.Compare != "count" {
+		add("compare", "compare is values or count")
 	}
 }
 

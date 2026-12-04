@@ -1,0 +1,6 @@
+# The categories of the shop, as in the category tree export: one canonical url
+# or path per line (lowercase, no trailing slash). Paths take the host of the page.
+/de/damen
+/de/herren
+/fr/femmes
+/fr/hommes

@@ -73,3 +73,15 @@ func TestChrome_Real(t *testing.T) {
 	require.NoError(t, err)
 	assert.Contains(t, string(got), "hydrated WalkerTest/1")
 }
+
+func TestChrome_Viewport(t *testing.T) {
+	script := `printf '<html>'; for a in "$@"; do printf '[%s]' "$a"; done; printf '</html>'`
+	got, err := (&Chrome{Path: fakeChrome(t, script), Viewport: Viewport{Width: 390, Height: 844}}).Render(context.Background(), "https://x/p", nil)
+	require.NoError(t, err)
+	assert.Contains(t, string(got), "[--window-size=390,844]")
+	assert.True(t, strings.HasSuffix(string(got), "[https://x/p]</html>"), "the url still comes last")
+
+	got, err = (&Chrome{Path: fakeChrome(t, script)}).Render(context.Background(), "https://x/p", nil)
+	require.NoError(t, err)
+	assert.NotContains(t, string(got), "--window-size")
+}

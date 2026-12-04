@@ -1,0 +1,30 @@
+# What a crawl can say about the structure of a site, against a list of the
+# categories it should have: how many clicks a category is from the start, that
+# the navigation links only to listed categories, and that every listed
+# category is linked. The first and the last need a crawl, they count from the
+# start pages and over all pages of the run:
+#   validator crawl config.yaml --checks crawl-structure.checks.yaml --agent "<a mobile user agent>"
+# Together with the rendered rules of raw-html.checks.yaml, a small window shows
+# what the navigation is for phones:
+#   ... --chrome auto --render-viewport 390x844
+ownhosts: ["example.com", "*.example.com"]
+
+rules:
+  - id: category-click-depth
+    tags: [navigation]
+    type: click-depth
+    match: '^https://www\.example\.com/(?:de|fr|it)/[^?]+$'
+    max: 3
+
+  - id: nav-links-are-categories
+    tags: [navigation]
+    type: reference
+    allow-file: categories.txt
+    sources:
+      - {select: 'nav a[href]', attr: href}
+
+  - id: categories-are-linked
+    tags: [navigation]
+    type: linked-from
+    urls-file: categories.txt
+    select: ['nav a[href]']

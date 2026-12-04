@@ -27,6 +27,10 @@ type Source struct {
 	Regex  string     `yaml:"regex"`
 	// Normalize replaces the normalize of the rule for this source
 	Normalize StringList `yaml:"normalize"`
+	// Raw keeps the text of a text source as it is, without collapsing whitespace
+	Raw bool `yaml:"raw"`
+	// Map replaces a value, after regex, that equals a key
+	Map map[string]string `yaml:"map"`
 
 	re *regexp.Regexp
 }
@@ -58,28 +62,39 @@ func (s Source) values(doc *goquery.Document, scalars bool) []referenceValue {
 				out = append(out, referenceValue{"jsonld " + key, value})
 			})
 		case s.Text:
-			out = append(out, referenceValue{selector + " text", collapseSpace(el.Text())})
+			text := el.Text()
+			if !s.Raw {
+				text = collapseSpace(text)
+			}
+			out = append(out, referenceValue{selector + " text", text})
 		default:
 			if value, ok := el.Attr(s.Attr); ok {
 				out = append(out, referenceValue{selector + " " + s.Attr, value})
 			}
 		}
 	})
-	if s.re == nil {
-		return out
+	if s.re != nil {
+		kept := out[:0]
+		for _, v := range out {
+			m := s.re.FindStringSubmatch(v.raw)
+			switch {
+			case m == nil:
+			case len(m) > 1:
+				kept = append(kept, referenceValue{v.label, m[1]})
+			default:
+				kept = append(kept, referenceValue{v.label, m[0]})
+			}
+		}
+		out = kept
 	}
-	kept := out[:0]
-	for _, v := range out {
-		m := s.re.FindStringSubmatch(v.raw)
-		switch {
-		case m == nil:
-		case len(m) > 1:
-			kept = append(kept, referenceValue{v.label, m[1]})
-		default:
-			kept = append(kept, referenceValue{v.label, m[0]})
+	if len(s.Map) > 0 {
+		for i, v := range out {
+			if to, ok := s.Map[strings.TrimSpace(v.raw)]; ok {
+				out[i].raw = to
+			}
 		}
 	}
-	return kept
+	return out
 }
 
 func walkJSONLD(node any, keys, types StringList, scalars bool, emit func(key, value string)) {
@@ -150,7 +165,7 @@ func (s StringList) contains(v string) bool {
 func (rule *Rule) checkReference(doc *goquery.Document, pageURL *url.URL) []vo.CheckFinding {
 	var out []vo.CheckFinding
 	for _, source := range rule.Sources {
-		for _, ref := range source.values(doc, false) {
+		for _, ref := range source.referenceValues(doc) {
 			resolved, err := pageURL.Parse(strings.TrimSpace(ref.raw))
 			if err != nil {
 				continue
@@ -162,7 +177,15 @@ func (rule *Rule) checkReference(doc *goquery.Document, pageURL *url.URL) []vo.C
 			out = append(out, rule.checkURLValue(pageURL.String(), ref.label, ref.raw, resolved)...)
 		}
 	}
+	if rule.AllowFile != "" && rule.list == nil {
+		out = append(out, rule.finding(pageURL.String(), "allow-file %s: the list was not loaded, load the rule file with LoadFile", rule.AllowFile))
+	}
 	return out
+}
+
+func fragmentOnly(raw string) bool {
+	raw = strings.TrimSpace(raw)
+	return raw == "" || strings.HasPrefix(raw, "#")
 }
 
 func (rule *Rule) checkSelf(pageURL *url.URL, label, raw string, resolved *url.URL) []vo.CheckFinding {
@@ -184,6 +207,9 @@ func (rule *Rule) checkURLValue(subject, label, raw string, resolved *url.URL) [
 	if rule.requireRe != nil && !rule.requireRe.MatchString(resolved.String()) {
 		out = append(out, rule.finding(subject, "%s=%s does not match the required pattern", label, raw))
 	}
+	if base, err := url.Parse(subject); err == nil && rule.AllowFile != "" && rule.list != nil && !fragmentOnly(raw) && !rule.list.contains(resolved, base) {
+		out = append(out, rule.finding(subject, "%s=%s is not in %s", label, raw, rule.AllowFile))
+	}
 	return out
 }
 
@@ -199,8 +225,8 @@ func lintURLPatterns(rule *Rule, add func(string, string, ...any)) {
 			add("require-url", "regex: %v", err)
 		}
 	}
-	if rule.ForbidURL == "" && rule.RequireURL == "" {
-		add("", "needs forbid-url or require-url")
+	if rule.ForbidURL == "" && rule.RequireURL == "" && rule.AllowFile == "" {
+		add("", "needs forbid-url, require-url or allow-file")
 	}
 }
 
@@ -209,6 +235,9 @@ func lintReference(rule *Rule, add func(string, string, ...any)) {
 		lintURLPatterns(rule, add)
 	} else if rule.ForbidURL != "" || rule.RequireURL != "" {
 		add("self", "self is exclusive with forbid-url and require-url")
+	}
+	if rule.Self && rule.AllowFile != "" {
+		add("self", "self is exclusive with allow-file")
 	}
 	if len(rule.Sources) == 0 {
 		add("sources", "sources is required")
@@ -227,4 +256,20 @@ func lintReference(rule *Rule, add func(string, string, ...any)) {
 			add("sources", "%q needs attr or jsonld", s.Select)
 		}
 	}
+}
+
+// referenceValues are the values of the source; a srcset gives one value per
+// candidate url, not its descriptors
+func (s Source) referenceValues(doc *goquery.Document) []referenceValue {
+	values := s.values(doc, false)
+	if s.Attr != "srcset" {
+		return values
+	}
+	var out []referenceValue
+	for _, v := range values {
+		for _, candidate := range srcsetURLs(v.raw) {
+			out = append(out, referenceValue{label: v.label, raw: candidate})
+		}
+	}
+	return out
 }

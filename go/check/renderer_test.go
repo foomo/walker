@@ -42,3 +42,19 @@ func TestPagesRenderedRules(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 3, res.ExitCode())
 }
+
+func TestChromeViewport(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "chrome")
+	require.NoError(t, os.WriteFile(bin, []byte("#!/bin/sh\nprintf '<html><body><h1>'; for a in \"$@\"; do printf '[%s]' \"$a\"; done; printf '</h1></body></html>'\n"), 0o755))
+
+	r, err := check.ChromeViewport(bin, 390, 844)
+	require.NoError(t, err)
+	html, err := r.Render(context.Background(), "https://x/", nil)
+	require.NoError(t, err)
+	assert.Contains(t, string(html), "[--window-size=390,844]")
+
+	for _, size := range [][2]int{{0, 844}, {390, 0}, {-1, -1}} {
+		_, err := check.ChromeViewport(bin, size[0], size[1])
+		assert.Error(t, err, size)
+	}
+}

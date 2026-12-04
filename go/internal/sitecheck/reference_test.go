@@ -2,6 +2,7 @@ package sitecheck
 
 import (
 	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -128,5 +129,97 @@ func TestReference_SelfLint(t *testing.T) {
 		_, err := Load([]byte(tc.src))
 		require.Error(t, err, name)
 		assert.Contains(t, err.Error(), tc.want, name)
+	}
+}
+
+func allowRules(t *testing.T, list string) *Rules {
+	t.Helper()
+	dir := t.TempDir()
+	writeFile(t, dir, "categories.txt", list)
+	writeFile(t, dir, "checks.yaml", `
+rules:
+  - id: nav-allowed
+    type: reference
+    allow-file: categories.txt
+    sources:
+      - {select: 'nav a[href]', attr: href}
+`)
+	r, err := LoadFile(filepath.Join(dir, "checks.yaml"))
+	require.NoError(t, err)
+	return r
+}
+
+func TestReferenceAllowFile(t *testing.T) {
+	r := allowRules(t, "# tree\n/de/damen\nhttps://www.example.com/de/herren\n")
+	assert.Empty(t, evaluateDocument(t, r, "https://www.example.com/de", `<nav><a href="/de/damen">d</a><a href="/de/herren">h</a><a href="#">x</a><a href="mailto:a@example.com">m</a><a href="javascript:void(0)">j</a></nav>`))
+
+	findings := evaluateDocument(t, r, "https://www.example.com/de", `<nav><a href="/de/damen">d</a><a href="/de/kinder">k</a><a href="/de/herren/">trailing slash</a><a href="https://evil.example/de/damen">other host</a></nav>`)
+	require.Len(t, findings, 3, "a trailing slash and another host are other urls than the listed one")
+	assert.Contains(t, findings[0].Message, "/de/kinder")
+	assert.Contains(t, findings[0].Message, "is not in categories.txt")
+}
+
+func TestReferenceAllowFileMissingFileFailsTheLoad(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "checks.yaml", "rules:\n  - {id: a, type: reference, allow-file: gone.txt, sources: [{select: a, attr: href}]}\n")
+	_, err := LoadFile(filepath.Join(dir, "checks.yaml"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "allow-file")
+	assert.Contains(t, err.Error(), "gone.txt")
+}
+
+func TestReferenceAllowFileNotLoaded(t *testing.T) {
+	r := mustLoad(t, "rules:\n  - {id: a, type: reference, allow-file: categories.txt, sources: [{select: a, attr: href}]}\n")
+	findings := evaluateDocument(t, r, "https://x/", `<a href="/de">x</a><a href="/fr">y</a>`)
+	require.Len(t, findings, 1)
+	assert.Contains(t, findings[0].Message, "list was not loaded")
+}
+
+func TestLintReferenceAllowFile(t *testing.T) {
+	_, err := Load([]byte("rules:\n  - {id: a, type: reference, self: true, allow-file: l.txt, sources: [{select: a, attr: href}]}\n"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "exclusive")
+	_, err = Load([]byte("rules:\n  - {id: a, type: reference, allow-file: l.txt, sources: [{select: a, attr: href}]}\n"))
+	assert.NoError(t, err)
+	_, err = Load([]byte("rules:\n  - {id: a, type: reference, allow-file: l.txt, require-url: '^https://', sources: [{select: a, attr: href}]}\n"))
+	assert.NoError(t, err)
+}
+
+func TestLintAllowFileIsForReferenceRules(t *testing.T) {
+	_, err := Load([]byte("rules:\n  - {id: a, type: sitemap, allow-file: l.txt, require-url: '^https://'}\n"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "only for reference rules")
+}
+
+func TestReferenceAllowFileJudgesEverySrcsetCandidate(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "list.txt", "/img/a.jpg\n/img/b.jpg\n")
+	writeFile(t, dir, "checks.yaml", "rules:\n  - {id: imgs, type: reference, allow-file: list.txt, sources: [{select: 'img[srcset]', attr: srcset}]}\n")
+	r, err := LoadFile(filepath.Join(dir, "checks.yaml"))
+	require.NoError(t, err)
+	assert.Empty(t, evaluateDocument(t, r, "https://x/", `<img srcset="/img/a.jpg 1x, /img/b.jpg 2x">`))
+	findings := evaluateDocument(t, r, "https://x/", `<img srcset="/img/a.jpg 1x, /nope.jpg 2x">`)
+	require.Len(t, findings, 1)
+	assert.Contains(t, findings[0].Message, "/nope.jpg")
+	assert.NotContains(t, findings[0].Message, "1x")
+}
+
+func TestLintKeysOnTheWrongRuleType(t *testing.T) {
+	for name, tc := range map[string]struct{ rule, want string }{
+		"max-bytes":            {"{id: a, type: count, select: [a], min: 1, max-bytes: 10}", "max-bytes is only for size rules"},
+		"max-share":            {"{id: a, type: count, select: [a], min: 1, max-share: 10}", "max-share is only for size rules"},
+		"compress":             {"{id: a, type: count, select: [a], min: 1, compress: gzip}", "compress is only for size rules"},
+		"link":                 {"{id: a, type: count, select: [a], min: 1, link: a}", "link is only for nesting rules"},
+		"allow-file":           {"{id: a, type: count, select: [a], min: 1, allow-file: l.txt}", "allow-file is only for reference rules"},
+		"urls-file":            {"{id: a, type: reference, urls-file: l.txt, require-url: x, sources: [{select: a, attr: href}]}", "urls-file is only for linked-from rules"},
+		"match and allow-file": {"{id: a, type: linked-from, match: x, allow-file: l.txt}", "allow-file is only for reference rules"},
+		"click-depth from":     {"{id: a, type: click-depth, max: 1, from: x}", "from is not for click-depth rules"},
+		"click-depth ignore":   {"{id: a, type: click-depth, max: 1, ignore: [x]}", "ignore is not for click-depth rules"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load([]byte("rules:\n  - " + tc.rule + "\n"))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
 	}
 }

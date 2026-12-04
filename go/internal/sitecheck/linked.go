@@ -18,7 +18,7 @@ func (r *Rules) CollectLinkSets(doc *goquery.Document, pageURL *url.URL) []vo.Li
 	var out []vo.LinkSet
 	for i := range r.List {
 		rule := &r.List[i]
-		if rule.Type != "linked-from" || !r.active(rule) {
+		if (rule.Type != "linked-from" && rule.Type != "click-depth") || !r.active(rule) {
 			continue
 		}
 		selectors := rule.Select
@@ -85,6 +85,10 @@ func (r *Rules) CheckLinkedFrom(pages []PageLinks) map[string]Outcome {
 				}
 			}
 		}
+		if rule.URLsFile != "" {
+			rule.checkListed(links, pages, out)
+			continue
+		}
 		for _, p := range pages {
 			m := rule.matchRe.FindStringSubmatchIndex(p.Page)
 			if m == nil {
@@ -118,6 +122,37 @@ func (r *Rules) CheckLinkedFrom(pages []PageLinks) map[string]Outcome {
 	return out
 }
 
+// checkListed judges the urls of the rule's list: each has to be linked from a
+// page of the run. There is no page to attach a missing url to, so the findings
+// go to the first page in sorted order, and relative entries join its host.
+func (rule *Rule) checkListed(links map[string]map[string]bool, pages []PageLinks, out map[string]Outcome) {
+	if len(pages) == 0 {
+		return
+	}
+	first := pages[0].Page
+	for _, p := range pages {
+		if p.Page < first {
+			first = p.Page
+		}
+	}
+	o := out[first]
+	o.Ran = append(o.Ran, rule.ID)
+	defer func() { out[first] = o }()
+	if rule.list == nil {
+		o.Findings = append(o.Findings, rule.finding(first, "urls-file %s: the list was not loaded, load the rule file with LoadFile", rule.URLsFile))
+		return
+	}
+	base, err := url.Parse(first)
+	if err != nil {
+		return
+	}
+	for _, target := range rule.list.urls(base) {
+		if !linkedFromAny(links, urlKey(target)) {
+			o.Findings = append(o.Findings, rule.finding(first, "listed url %s is not linked from any page", target.String()))
+		}
+	}
+}
+
 // linkedFromAny says whether a page other than the target links to it
 func linkedFromAny(links map[string]map[string]bool, target string) bool {
 	for page, set := range links {
@@ -129,8 +164,14 @@ func linkedFromAny(links map[string]map[string]bool, target string) bool {
 }
 
 func lintLinkedFrom(rule *Rule, add func(string, string, ...any)) {
+	if rule.URLsFile != "" {
+		if rule.Match != "" || rule.From != "" {
+			add("urls-file", "urls-file is exclusive with match and from")
+		}
+		return
+	}
 	if rule.Match == "" {
-		add("match", "match is required, the regex of the urls that have to be linked")
+		add("match", "match is required, the regex of the urls that have to be linked (or urls-file, the file that lists them)")
 		return
 	}
 	re, err := regexp.Compile(rule.Match)

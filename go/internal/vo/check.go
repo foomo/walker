@@ -37,6 +37,9 @@ type CheckFinding struct {
 type SubresourceRef struct {
 	Rule string
 	URL  string
+	// Declared are the values the page states about the url, for the image
+	// check: width and height
+	Declared map[string]string
 }
 
 // CrossPageValue is what a page contributes to a cross-page rule: the entity

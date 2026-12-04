@@ -162,6 +162,20 @@ func Chrome(name string) (Renderer, error) {
 	return render.New(name)
 }
 
+// ChromeViewport is Chrome with a window of the given size in pixels, for pages
+// that build a different navigation for small screens, such as 390 by 844.
+func ChromeViewport(name string, width, height int) (Renderer, error) {
+	if width <= 0 || height <= 0 {
+		return nil, fmt.Errorf("viewport %dx%d: width and height must be positive", width, height)
+	}
+	c, err := render.New(name)
+	if err != nil {
+		return nil, err
+	}
+	c.Viewport = render.Viewport{Width: width, Height: height}
+	return c, nil
+}
+
 // Lightpanda returns a Renderer that drives a local Lightpanda: much lighter than
 // Chrome, but it implements only part of the web platform and refuses a user
 // agent that contains "Mozilla". name is a path or a name on PATH; empty or

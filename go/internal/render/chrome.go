@@ -15,6 +15,9 @@ import (
 	"time"
 )
 
+// Viewport is the window size of the browser, 0 leaves Chrome's default.
+type Viewport struct{ Width, Height int }
+
 // Chrome renders with a Chrome or Chromium binary, one process per page and
 // a fresh profile each, so no cookie or consent carries over.
 type Chrome struct {
@@ -29,6 +32,9 @@ type Chrome struct {
 	Insecure bool
 	// Args are more command line flags, such as --no-sandbox in a container
 	Args []string
+	// Viewport is the window size; scripts that read it, such as a menu built
+	// for small screens, see it
+	Viewport Viewport
 }
 
 var candidates = []string{
@@ -99,6 +105,9 @@ func (c *Chrome) Render(ctx context.Context, target string, header http.Header) 
 	}
 	if c.Insecure {
 		args = append(args, "--ignore-certificate-errors")
+	}
+	if c.Viewport.Width > 0 && c.Viewport.Height > 0 {
+		args = append(args, "--window-size="+strconv.Itoa(c.Viewport.Width)+","+strconv.Itoa(c.Viewport.Height))
 	}
 	args = append(append(args, c.Args...), target)
 

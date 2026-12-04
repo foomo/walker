@@ -30,6 +30,16 @@ func (r *Rules) checkContent(rule *Rule, doc *goquery.Document, pageURL *url.URL
 		findings, ran = rule.checkNoscript(doc, pageURL), true
 	case "jsonld":
 		findings, ran = rule.checkJSONLD(doc, pageURL), true
+	case "text":
+		findings, ran = rule.checkText(doc, pageURL)
+	case "template":
+		findings, ran = rule.checkTemplate(doc, pageURL)
+	case "unique":
+		// judged by CheckCrossPage once all pages are collected
+	case "size":
+		findings, ran = rule.checkSize(doc, pageURL)
+	case "nesting":
+		findings, ran = rule.checkNesting(doc, pageURL)
 	default:
 		handled = false
 	}
@@ -309,6 +319,21 @@ func lintContent(rule *Rule, add func(string, string, ...any)) {
 		default:
 			add("expect", "expect is equal or at-most")
 		}
+	case "text":
+		lintText(rule, add)
+	case "template":
+		lintTemplate(rule, add)
+	case "unique":
+		lintGroupBy(rule, add)
+		if len(rule.Sources) != 1 {
+			add("sources", "unique takes exactly one source")
+		}
+	case "size":
+		lintSize(rule, add)
+	case "nesting":
+		lintNesting(rule, add)
+	case "click-depth":
+		lintClickDepth(rule, add)
 	case "noscript":
 		sources(1, 0)
 	case "jsonld":
@@ -366,6 +391,9 @@ func lintValueSource(s *Source, add func(string, string, ...any)) {
 	}
 	if modes != 1 {
 		add("sources", "%q takes exactly one of attr, text, jsonld", selector)
+	}
+	if s.Raw && !s.Text {
+		add("sources", "raw is only for text sources")
 	}
 	if len(s.InType) > 0 && len(s.JSONLD) == 0 {
 		add("sources", "in-type is only for jsonld sources")

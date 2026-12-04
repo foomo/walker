@@ -144,7 +144,7 @@ func FromStatus(st vo.Status, startURLs []string) []PageResult {
 			url = key
 		}
 		seen[url] = true
-		res := PageResult{URL: url, Status: r.Code, Group: r.Group, Checks: r.Checks, Ran: r.RulesRun, Hosts: r.Hosts, Subresources: r.Subresources, CrossPage: r.CrossPage, LinkSets: r.LinkSets}
+		res := PageResult{URL: url, Status: r.Code, Group: r.Group, Checks: r.Checks, Ran: r.RulesRun, Hosts: r.Hosts, Subresources: r.Subresources, CrossPage: r.CrossPage, LinkSets: r.LinkSets, Start: starts[url]}
 		loadFailure := ""
 		switch {
 		case r.Error != "":
@@ -179,7 +179,7 @@ func FromStatus(st vo.Status, startURLs []string) []PageResult {
 	}
 	for _, u := range startURLs {
 		if !seen[u] {
-			results = append(results, PageResult{URL: u, State: StateError, Reason: "start page was not crawled"})
+			results = append(results, PageResult{URL: u, State: StateError, Reason: "start page was not crawled", Start: true})
 		}
 	}
 	sort.Slice(results, func(i, j int) bool { return results[i].URL < results[j].URL })

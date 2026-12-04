@@ -1,9 +1,11 @@
 package sitecheck
 
 import (
+	"fmt"
 	"net/url"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
@@ -18,17 +20,32 @@ func (r *Rules) CollectCrossPage(doc *goquery.Document, target *url.URL) []vo.Cr
 	var out []vo.CrossPageValue
 	for i := range r.List {
 		rule := &r.List[i]
-		if rule.Type != "cross-page" || !r.active(rule) {
+		if (rule.Type != "cross-page" && rule.Type != "unique") || !r.active(rule) || !rule.appliesTo(doc, target) {
 			continue
 		}
 		m := rule.groupRe.FindStringSubmatch(target.Path)
 		if m == nil {
 			continue
 		}
+		if rule.Type == "unique" {
+			var values []string
+			for _, v := range rule.sourceValues(doc, rule.Sources[0]) {
+				if v != "" {
+					values = append(values, v)
+				}
+			}
+			if len(values) > 0 {
+				out = append(out, vo.CrossPageValue{Rule: rule.ID, Entity: strings.Join(m[1:], "/"), Values: values})
+			}
+			continue
+		}
 		found := map[string]bool{}
 		for _, selector := range rule.Select {
 			doc.Find(selector).Each(func(_ int, s *goquery.Selection) {
 				if value, ok := s.Attr(rule.Attr); ok {
+					for _, re := range rule.stripRe {
+						value = re.ReplaceAllString(value, "")
+					}
 					found[value] = true
 				}
 			})
@@ -64,6 +81,10 @@ func (r *Rules) CheckCrossPage(pages []PageValues) map[string]Outcome {
 	out := map[string]Outcome{}
 	for i := range r.List {
 		rule := &r.List[i]
+		if rule.Type == "unique" && r.active(rule) {
+			rule.checkUnique(pages, out)
+			continue
+		}
 		if rule.Type != "cross-page" || !r.active(rule) {
 			continue
 		}
@@ -85,26 +106,38 @@ func (r *Rules) CheckCrossPage(pages []PageValues) map[string]Outcome {
 			if len(members) < 2 {
 				continue
 			}
+			byCount := rule.Compare == "count"
+			key := func(values []string) string {
+				if byCount {
+					return strconv.Itoa(len(values))
+				}
+				return strings.Join(values, "\x00")
+			}
 			counts := map[string]int{}
 			for _, m := range members {
-				counts[strings.Join(m.values, "\x00")]++
+				counts[key(m.values)]++
 			}
 			reference := members[0]
 			for _, m := range members {
-				if counts[strings.Join(m.values, "\x00")] > counts[strings.Join(reference.values, "\x00")] {
+				if counts[key(m.values)] > counts[key(reference.values)] {
 					reference = m
 				}
 			}
 			var same []string
 			for _, m := range members {
-				if slices.Equal(m.values, reference.values) {
+				if key(m.values) == key(reference.values) {
 					same = append(same, m.page)
 				}
 			}
 			for _, m := range members {
 				outcome := out[m.page]
 				outcome.Ran = append(outcome.Ran, rule.ID)
-				if !slices.Equal(m.values, reference.values) {
+				switch {
+				case key(m.values) == key(reference.values):
+				case byCount:
+					outcome.Findings = append(outcome.Findings, rule.finding(m.page,
+						"%s: %d values of %s, %d on %s", entity, len(m.values), strings.Join(rule.Select, ", "), len(reference.values), strings.Join(same, ", ")))
+				default:
 					outcome.Findings = append(outcome.Findings, rule.finding(m.page,
 						"%s: %s of %s differs from %s: extra [%s], missing [%s]", entity, rule.Attr, strings.Join(rule.Select, ", "),
 						strings.Join(same, ", "), strings.Join(difference(m.values, reference.values), ", "), strings.Join(difference(reference.values, m.values), ", ")))
@@ -125,4 +158,52 @@ func difference(a, b []string) []string {
 		}
 	}
 	return out
+}
+
+type uniqueMember struct {
+	page, entity string
+	values       []string
+}
+
+// checkUnique finds a value that two pages of one group have; every page that
+// contributed to the rule ran it, a page alone in its group included.
+func (rule *Rule) checkUnique(pages []PageValues, out map[string]Outcome) {
+	type holders map[string][]string
+	byEntity := map[string]holders{}
+	var members []uniqueMember
+	for _, p := range pages {
+		for _, v := range p.Values {
+			if v.Rule != rule.ID {
+				continue
+			}
+			if byEntity[v.Entity] == nil {
+				byEntity[v.Entity] = holders{}
+			}
+			for _, value := range v.Values {
+				byEntity[v.Entity][value] = append(byEntity[v.Entity][value], p.Page)
+			}
+			members = append(members, uniqueMember{p.Page, v.Entity, v.Values})
+		}
+	}
+	for _, m := range members {
+		outcome := out[m.page]
+		outcome.Ran = append(outcome.Ran, rule.ID)
+		for _, value := range m.values {
+			var others []string
+			for _, page := range byEntity[m.entity][value] {
+				if page != m.page {
+					others = append(others, page)
+				}
+			}
+			if len(others) == 0 {
+				continue
+			}
+			list := strings.Join(others[:min(len(others), 5)], ", ")
+			if len(others) > 5 {
+				list += fmt.Sprintf(" and %d more", len(others)-5)
+			}
+			outcome.Findings = append(outcome.Findings, rule.finding(m.page, "%q is also on %s", shorten(value), list))
+		}
+		out[m.page] = outcome
+	}
 }

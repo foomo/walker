@@ -1,0 +1,68 @@
+# The structure of a site's main navigation as site checks: real links, no
+# placeholders, one nav per document, an element and a byte budget, nesting that
+# follows the url hierarchy, and the same set of links in every language.
+#
+# Run it on the pages whose navigation is to be checked, with the user agent
+# that matters (crawlers index the mobile page):
+#   validator validate --checks structure.checks.yaml --agent "<a mobile user agent>" --list urls.txt
+#
+# The urls and language prefixes below are examples. Where the slugs are
+# translated, compare the languages by the number of links (compare: count).
+ownhosts: ["example.com", "*.example.com"]
+
+rules:
+  - id: nav-link-has-href
+    tags: [navigation]
+    type: count
+    select: ['nav a:not([href])']
+    max: 0
+
+  - id: nav-link-not-placeholder
+    tags: [navigation]
+    type: count
+    select: ['nav a[href="#"]', 'nav a[href=""]', 'nav a[href^="javascript:"]', 'nav [onclick]']
+    max: 0
+
+  - id: nav-link-follows
+    tags: [navigation]
+    type: count
+    select: ['nav a[rel~=nofollow]']
+    max: 0
+
+  - id: nav-once
+    tags: [navigation]
+    type: count
+    select: ['nav']
+    max: 1
+
+  - id: nav-element-budget
+    tags: [navigation]
+    type: count
+    select: ['nav, nav *']
+    max: 1200
+
+  - id: nav-size-budget
+    tags: [navigation]
+    type: size
+    select: ['nav']
+    max-bytes: 12288
+
+  - id: nav-nesting-follows-urls
+    tags: [navigation]
+    type: nesting
+    select: ['nav li']
+
+  - id: nav-links-same-across-languages
+    tags: [navigation]
+    type: cross-page
+    group-by: '^/(?:de|fr|it)(/.*)?$'
+    select: ['nav a[href]']
+    attr: href
+    strip: ['^(?:https://www\.example\.com)?/(?:de|fr|it)\b']
+
+  - id: nav-links-in-raw-html
+    tags: [navigation]
+    type: rendered
+    expect: same
+    sources:
+      - {select: 'nav a[href]', attr: href}

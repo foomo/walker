@@ -1,0 +1,311 @@
+# Titles, descriptions and the Open Graph / card tags of a shop, as they are
+# generated from patterns: a frame per page type and language, filled with
+# values from the page (its heading, brand, name, variant), with length limits.
+# The frames, selectors and urls below are examples, adapt them.
+#
+# The page itself carries the finished values (the noun phrase of a category is
+# its h1), the rules compose the expected tag from them and compare. The page
+# type is a url pattern (`when.url`) or a selector (`when.has`); one run covers
+# all of them, or narrow it by tag:
+#   validator validate --checks seo-metadata.checks.yaml --list urls.txt
+#   validator validate --checks seo-metadata.checks.yaml --tag title --list urls.txt
+#
+# What a rule file can not do: a title the shop owners write by hand is held
+# against the value they agreed on (`oracle`, here inline for the home pages),
+# and the rules of the last block need a browser:
+#   ... --chrome auto
+ownhosts: ["example.com", "*.example.com"]
+
+oracle:
+  /en/: {title: "Example - Your Department Store | Online"}
+  /de/: {title: "Example - Dein Warenhaus | Online"}
+
+rules:
+  # titles
+  - id: title-is-well-formed
+    tags: [title]
+    type: text
+    sources: [{select: title, text: true, raw: true}]
+    one: true
+    non-empty: true
+    artefacts: true
+    max-length: 60
+    ends-with: [" | Example"]
+    when: {not-url: '^https://www\.example\.com/(?:en|de)/?$'}
+
+  - id: title-category-en
+    tags: [title, category]
+    type: template
+    actual: {select: title, text: true}
+    template: "Shop {h1} Online | Example"
+    max-length: 60
+    shorten: words
+    shorten-slots: [h1]
+    slots:
+      h1: {select: h1, text: true}
+    when: {url: '^https://www\.example\.com/en/c/'}
+
+  - id: title-category-de
+    tags: [title, category]
+    type: template
+    actual: {select: title, text: true}
+    template: "{h1} online kaufen | Example"
+    max-length: 60
+    shorten: words
+    shorten-slots: [h1]
+    slots:
+      h1: {select: h1, text: true}
+    when: {url: '^https://www\.example\.com/de/c/'}
+
+  - id: title-sale-en
+    tags: [title, sale]
+    type: template
+    actual: {select: title, text: true}
+    template: "SALE: {h1} | Example"
+    max-length: 60
+    shorten: words
+    slots:
+      h1: {select: h1, text: true}
+    when: {url: '^https://www\.example\.com/en/sale/'}
+
+  # the variant is left out when the product name already has it
+  - id: title-product-en
+    tags: [title, product]
+    type: template
+    actual: {select: title, text: true}
+    template: "Buy {brand} {name}[ in {variant}] | Example"
+    max-length: 60
+    shorten: words
+    shorten-slots: [name]
+    slots:
+      brand: {select: '[data-testid=brand]', text: true}
+      name: {select: '[data-testid=name]', text: true}
+      variant: {select: '[data-testid=variant]', text: true, omit-if-in: name}
+    when: {url: '^https://www\.example\.com/en/p/'}
+
+  - id: title-guide-en
+    tags: [title, guide]
+    type: template
+    actual: {select: title, text: true}
+    template: "{h1} | Example"
+    max-length: 60
+    shorten: words
+    slots:
+      h1: {select: h1, text: true}
+    when: {url: '^https://www\.example\.com/en/guide/'}
+
+  - id: titles-are-unique
+    tags: [title]
+    type: unique
+    group-by: '^/(en|de)/'
+    sources: [{select: title, text: true}]
+    when: {not-has: ['meta[name=robots][content*=noindex]']}
+
+  - id: home-title-is-maintained
+    tags: [title]
+    type: oracle
+    field: title
+    sources: [{select: title, text: true}]
+
+  # descriptions
+  - id: description-is-well-formed
+    tags: [description]
+    type: text
+    sources: [{select: 'meta[name=description]', attr: content}]
+    one: true
+    non-empty: true
+    artefacts: true
+    max-length: 155
+    usp: {separator: "✓", within: 120}
+    when: {not-url: '^https://www\.example\.com/(?:en|de)/?$'}
+
+  # the last selling points are dropped until it fits, two parts always stay
+  - id: description-category-en
+    tags: [description, category]
+    type: template
+    actual: {select: 'meta[name=description]', attr: content}
+    template: "Discover {h1} at Example online ✓ Wide selection ✓ Top brands ✓ Order easily or pick up in store."
+    max-length: 155
+    shorten: segments
+    separator: " ✓ "
+    keep-segments: 2
+    slots:
+      h1: {select: h1, text: true}
+    when: {url: '^https://www\.example\.com/en/c/'}
+
+  - id: no-keywords-tag
+    tags: [keywords]
+    type: count
+    select: ['meta[name=keywords]']
+    max: 0
+
+  # Open Graph
+  - id: og-title-is-title
+    tags: [open-graph]
+    type: equal
+    sources:
+      - {select: 'meta[property="og:title"]', attr: content}
+      - {select: title, text: true}
+
+  - id: og-description-is-description
+    tags: [open-graph]
+    type: equal
+    sources:
+      - {select: 'meta[property="og:description"]', attr: content}
+      - {select: 'meta[name=description]', attr: content}
+
+  - id: og-url-is-canonical
+    tags: [open-graph]
+    type: equal
+    normalize: [url]
+    sources:
+      - {select: 'meta[property="og:url"]', attr: content}
+      - {select: 'link[rel=canonical]', attr: href}
+
+  - id: og-type-product
+    tags: [open-graph, product]
+    type: text
+    sources: [{select: 'meta[property="og:type"]', attr: content}]
+    equals: [product]
+    when: {url: '^https://www\.example\.com/(?:en|de)/p/'}
+
+  - id: og-type-website
+    tags: [open-graph]
+    type: text
+    sources: [{select: 'meta[property="og:type"]', attr: content}]
+    equals: [website]
+    when: {url: '^https://www\.example\.com/(?:en|de)/(?:(?:c|sale)/.*)?$'}
+
+  - id: og-locale-en
+    tags: [open-graph]
+    type: text
+    sources: [{select: 'meta[property="og:locale"]', attr: content}]
+    equals: [en_CH]
+    when: {url: '^https://www\.example\.com/en/'}
+
+  - id: og-locale-de
+    tags: [open-graph]
+    type: text
+    sources: [{select: 'meta[property="og:locale"]', attr: content}]
+    equals: [de_CH]
+    when: {url: '^https://www\.example\.com/de/'}
+
+  # the page's own locale and the alternates are the languages hreflang lists
+  - id: og-locales-are-hreflang
+    tags: [open-graph]
+    type: equal
+    normalize: [locale]
+    sources:
+      - {select: 'meta[property="og:locale"], meta[property="og:locale:alternate"]', attr: content}
+      - {select: 'link[rel=alternate][hreflang]', attr: hreflang, regex: '^([a-z]{2}-[A-Za-z]{2})$'}
+
+  - id: og-image-present
+    tags: [open-graph, image]
+    type: count
+    select: ['meta[property="og:image"]']
+    min: 1
+
+  - id: og-image-is-absolute
+    tags: [open-graph, image]
+    type: text
+    sources: [{select: 'meta[property="og:image"]', attr: content}]
+    match: '^https://'
+
+  - id: og-image-width-is-1200
+    tags: [open-graph, image]
+    type: text
+    sources: [{select: 'meta[property="og:image:width"]', attr: content}]
+    equals: ["1200"]
+
+  - id: og-image-loads
+    tags: [open-graph, image]
+    type: subresource
+    select: ['meta[property="og:image"]']
+    attr: content
+    check: status
+    expect: ["200"]
+
+  # the image has the size the page says it has, and the width it should
+  - id: og-image-has-declared-size
+    tags: [open-graph, image]
+    type: subresource
+    select: ['meta[property="og:image"]']
+    attr: content
+    check: image
+    width: 1200
+    declared-height: {select: 'meta[property="og:image:height"]', attr: content}
+
+  - id: product-og-image-is-main-image
+    tags: [open-graph, product, image]
+    type: equal
+    normalize: [url]
+    sources:
+      - {select: 'meta[property="og:image"]', attr: content}
+      - {select: '[data-testid=main-image]', attr: src}
+    when: {url: '^https://www\.example\.com/(?:en|de)/p/'}
+
+  # the price is in three places, they have to agree
+  - id: product-price-is-consistent
+    tags: [open-graph, product]
+    type: equal
+    normalize: [number]
+    sources:
+      - {select: 'meta[property="product:price:amount"]', attr: content}
+      - {jsonld: [price], in-type: [Product]}
+      - {select: '[data-testid=price]', text: true}
+    when: {url: '^https://www\.example\.com/(?:en|de)/p/'}
+
+  - id: product-availability-is-consistent
+    tags: [open-graph, product]
+    type: equal
+    sources:
+      - {select: 'meta[property="product:availability"]', attr: content}
+      - jsonld: [availability]
+        in-type: [Product]
+        map:
+          "https://schema.org/InStock": in stock
+          "https://schema.org/OutOfStock": out of stock
+    when: {url: '^https://www\.example\.com/(?:en|de)/p/'}
+
+  # cards
+  - id: card-is-large-image
+    tags: [card]
+    type: text
+    sources: [{select: 'meta[name="twitter:card"]', attr: content}]
+    equals: [summary_large_image]
+
+  # a card tag that is there says what the Open Graph tag says
+  - id: card-title-is-og-title
+    tags: [card]
+    type: equal
+    optional: true
+    sources:
+      - {select: 'meta[name="twitter:title"]', attr: content}
+      - {select: 'meta[property="og:title"]', attr: content}
+
+  - id: card-description-is-og-description
+    tags: [card]
+    type: equal
+    optional: true
+    sources:
+      - {select: 'meta[name="twitter:description"]', attr: content}
+      - {select: 'meta[property="og:description"]', attr: content}
+
+  - id: card-image-is-og-image
+    tags: [card]
+    type: equal
+    optional: true
+    sources:
+      - {select: 'meta[name="twitter:image"]', attr: content}
+      - {select: 'meta[property="og:image"]', attr: content}
+
+  # nothing of this is written by a script
+  - id: tags-are-in-the-raw-html
+    tags: [title, description, open-graph, card]
+    type: rendered
+    expect: same
+    sources:
+      - {select: title, text: true}
+      - {select: 'meta[name=description]', attr: content}
+      - {select: 'meta[property^="og:"]', attr: content}
+      - {select: 'meta[name^="twitter:"]', attr: content}

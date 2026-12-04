@@ -42,6 +42,8 @@ type PageResult struct {
 	CrossPage []vo.CrossPageValue
 	// LinkSets are the urls the page links to for the linked-from rules
 	LinkSets []vo.LinkSet
+	// Start is a start page of the crawl, the click-depth rules count from it
+	Start bool
 }
 
 // HostResult is what CheckHosts found out about a host.

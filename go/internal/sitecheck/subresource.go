@@ -19,7 +19,7 @@ func (r *Rules) CollectSubresources(doc *goquery.Document, pageURL *url.URL) []v
 	var refs []vo.SubresourceRef
 	for i := range r.List {
 		rule := &r.List[i]
-		if !rule.collectsURLs() || !r.active(rule) {
+		if !rule.collectsURLs() || !r.active(rule) || !rule.appliesTo(doc, pageURL) {
 			continue
 		}
 		found := map[string]bool{}
@@ -51,8 +51,9 @@ func (r *Rules) CollectSubresources(doc *goquery.Document, pageURL *url.URL) []v
 			urls = append(urls, u)
 		}
 		sort.Strings(urls)
+		declared := rule.declaredSizes(doc)
 		for _, u := range urls {
-			refs = append(refs, vo.SubresourceRef{Rule: rule.ID, URL: u})
+			refs = append(refs, vo.SubresourceRef{Rule: rule.ID, URL: u, Declared: declared})
 		}
 	}
 	return refs
@@ -115,6 +116,9 @@ type SubresourceTarget struct {
 	Source string
 	// Headers are the request headers of the rule
 	Headers http.Header
+	// Declared are what the referencing page states about the url, see
+	// vo.SubresourceRef
+	Declared map[string]string
 
 	rule *Rule
 }
@@ -140,15 +144,18 @@ func (t SubresourceTarget) FetchKey() string {
 // the order of the rules, then by url, so two runs check the same urls.
 func (r *Rules) SelectSubresources(pages []PageRefs) []SubresourceTarget {
 	sources := map[string]map[string]string{}
+	declared := map[string]map[string]map[string]string{}
 	for _, page := range pages {
 		for _, ref := range page.Refs {
 			byURL := sources[ref.Rule]
 			if byURL == nil {
 				byURL = map[string]string{}
 				sources[ref.Rule] = byURL
+				declared[ref.Rule] = map[string]map[string]string{}
 			}
 			if first, ok := byURL[ref.URL]; !ok || page.Page < first {
 				byURL[ref.URL] = page.Page
+				declared[ref.Rule][ref.URL] = ref.Declared
 			}
 		}
 	}
@@ -169,7 +176,7 @@ func (r *Rules) SelectSubresources(pages []PageRefs) []SubresourceTarget {
 		}
 		headers := rule.requestHeaders()
 		for _, u := range urls {
-			targets = append(targets, SubresourceTarget{Rule: rule.ID, URL: u, Source: byURL[u], Headers: headers, rule: rule})
+			targets = append(targets, SubresourceTarget{Rule: rule.ID, URL: u, Source: byURL[u], Headers: headers, Declared: declared[rule.ID][u], rule: rule})
 		}
 	}
 	return targets
@@ -189,8 +196,11 @@ func (rule *Rule) requestHeaders() http.Header {
 // CheckSubresource runs the check of the rule on the response to the request of t.
 // The findings are about t.URL, also if the response came after redirects.
 func (t SubresourceTarget) CheckSubresource(ev vo.ResponseEvidence, body []byte) []vo.CheckFinding {
-	if t.rule.Check == "canonical" {
+	switch t.rule.Check {
+	case "canonical":
 		return t.located(t.rule.checkCanonical(t.URL, ev, body))
+	case "image":
+		return t.located(t.rule.checkImage(t.URL, ev, body, t.Declared))
 	}
 	findings, _ := t.rule.evaluate(t.rule.Check, ev)
 	return t.located(findings)
@@ -198,7 +208,7 @@ func (t SubresourceTarget) CheckSubresource(ev vo.ResponseEvidence, body []byte)
 
 // NeedsBody reports whether the check reads the response body.
 func (t SubresourceTarget) NeedsBody() bool {
-	return t.rule.Check == "canonical"
+	return t.rule.Check == "canonical" || t.rule.Check == "image"
 }
 
 // Failed is the finding for a subresource that could not be fetched.

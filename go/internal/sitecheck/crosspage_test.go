@@ -1,8 +1,10 @@
 package sitecheck
 
 import (
+	"fmt"
 	"net/url"
 	"testing"
+	"time"
 
 	"github.com/foomo/walker/go/internal/vo"
 	"github.com/stretchr/testify/assert"
@@ -105,4 +107,121 @@ func TestCheckCrossPageSkipsGroupsOfOnePage(t *testing.T) {
 		{Page: "https://x/p/2", Values: values(id, "/p/2", "b")},
 	})
 	assert.Empty(t, got, "no group has two pages, the rule did not run")
+}
+
+const strippedRules = `
+rules:
+  - id: nav-same
+    type: cross-page
+    group-by: '^/(?:de|fr|it)(/.*)?$'
+    select: ["nav a"]
+    attr: href
+    strip: ['^/(?:de|fr|it)']
+`
+
+func TestCollectCrossPageStrip(t *testing.T) {
+	r := mustLoad(t, strippedRules)
+	doc := page(t, `<nav><a href="/de/herren"></a><a href="/de/damen"></a><a href="/de/herren"></a></nav>`)
+	target := func(s string) *url.URL { u, _ := url.Parse(s); return u }
+
+	got := r.CollectCrossPage(doc, target("https://x/de"))
+	assert.Equal(t, []vo.CrossPageValue{{Rule: "nav-same", Entity: "", Values: []string{"/damen", "/herren"}}}, got)
+	got = r.CollectCrossPage(doc, target("https://x/fr/p/1"))
+	require.Len(t, got, 1)
+	assert.Equal(t, "/p/1", got[0].Entity)
+}
+
+func TestCollectCrossPageStripKeepsEmptyAndCollapses(t *testing.T) {
+	r := mustLoad(t, strippedRules)
+	doc := page(t, `<nav><a href="/de"></a><a href="/de/a"></a><a href="/fr/a"></a></nav>`)
+	u, _ := url.Parse("https://x/de")
+	got := r.CollectCrossPage(doc, u)
+	require.Len(t, got, 1)
+	assert.Equal(t, []string{"", "/a"}, got[0].Values)
+}
+
+func TestCheckCrossPageStripped(t *testing.T) {
+	r := mustLoad(t, strippedRules)
+	got := r.CheckCrossPage([]PageValues{
+		{Page: "https://x/de", Values: values("nav-same", "", "/damen", "/herren")},
+		{Page: "https://x/fr", Values: values("nav-same", "", "/damen", "/herren")},
+		{Page: "https://x/it", Values: values("nav-same", "", "/damen")},
+	})
+	assert.Empty(t, got["https://x/de"].Findings)
+	assert.Empty(t, got["https://x/fr"].Findings)
+	require.Len(t, got["https://x/it"].Findings, 1)
+	assert.Contains(t, got["https://x/it"].Findings[0].Message, "missing [/herren]")
+}
+
+func TestCheckCrossPageCompareCount(t *testing.T) {
+	r := mustLoad(t, `
+rules:
+  - id: nav-count
+    type: cross-page
+    group-by: '^/(?:de|fr|it)(/.*)?$'
+    select: ["nav a"]
+    attr: href
+    compare: count
+`)
+	got := r.CheckCrossPage([]PageValues{
+		{Page: "https://x/de", Values: values("nav-count", "", "/herren", "/damen")},
+		{Page: "https://x/fr", Values: values("nav-count", "", "/hommes", "/femmes")},
+		{Page: "https://x/it", Values: values("nav-count", "", "/uomo", "/donna", "/bimbi")},
+	})
+	assert.Empty(t, got["https://x/de"].Findings)
+	assert.Empty(t, got["https://x/fr"].Findings)
+	require.Len(t, got["https://x/it"].Findings, 1)
+	msg := got["https://x/it"].Findings[0].Message
+	for _, want := range []string{"3 values", "2 on", "https://x/de", "https://x/fr"} {
+		assert.Contains(t, msg, want)
+	}
+}
+
+func TestLintCrossPageStripCompare(t *testing.T) {
+	base := "{id: a, type: cross-page, group-by: '(x)', select: img, attr: src"
+	for name, tc := range map[string]struct{ rule, want string }{
+		"bad strip":       {base + ", strip: ['(']}", "strip"},
+		"unknown compare": {base + ", compare: set}", "compare is values or count"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load([]byte("rules:\n  - " + tc.rule + "\n"))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+	for _, ok := range []string{base + ", compare: values}", base + ", compare: count}", base + ", strip: ['^/fr']}"} {
+		_, err := Load([]byte("rules:\n  - " + ok + "\n"))
+		assert.NoError(t, err, ok)
+	}
+}
+
+func TestCheckCrossPageManyPagesOfOneEntity(t *testing.T) {
+	r := mustLoad(t, crossRules)
+	const id = "image-url-same-across-languages"
+	same := make([]string, 20)
+	for i := range same {
+		same[i] = fmt.Sprintf("/i/%02d", i)
+	}
+	pages := make([]PageValues, 15000)
+	for i := range pages {
+		pages[i] = PageValues{Page: fmt.Sprintf("https://x/p/%05d", i), Values: values(id, "/p/1", same...)}
+	}
+	start := time.Now()
+	got := r.CheckCrossPage(pages)
+	assert.Len(t, got, len(pages))
+	assert.Less(t, time.Since(start), 3*time.Second)
+}
+
+func TestStructureExampleStripKeepsUnprefixedPaths(t *testing.T) {
+	r, err := LoadFile("../../../docs/structure.checks.yaml")
+	require.NoError(t, err)
+	doc := page(t, `<nav><a href="/de/herren"></a><a href="https://www.example.com/fr/herren"></a><a href="/deals"></a><a href="/items"></a></nav>`)
+	u, _ := url.Parse("https://www.example.com/de")
+	for _, v := range r.CollectCrossPage(doc, u) {
+		if v.Rule == "nav-links-same-across-languages" {
+			assert.Equal(t, []string{"/deals", "/herren", "/items"}, v.Values)
+			return
+		}
+	}
+	t.Fatal("rule did not collect")
 }

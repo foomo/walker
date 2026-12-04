@@ -40,7 +40,7 @@ func (r *Rules) CheckDocument(doc *goquery.Document, pageURL *url.URL) Outcome {
 	var out Outcome
 	for i := range r.List {
 		rule := &r.List[i]
-		if !r.active(rule) {
+		if !r.active(rule) || !rule.appliesTo(doc, pageURL) {
 			continue
 		}
 		if rule.Type == "reference" {

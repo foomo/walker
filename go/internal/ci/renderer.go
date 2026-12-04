@@ -63,6 +63,28 @@ func checkLinkedFrom(rules *sitecheck.Rules, results []PageResult) {
 	}
 }
 
+// checkClickDepth counts the clicks from the start pages of the crawl to the
+// pages the rules judge
+func checkClickDepth(rules *sitecheck.Rules, results []PageResult) {
+	var pages []sitecheck.PageLinks
+	var starts []string
+	byPage := map[string]int{}
+	for i, r := range results {
+		if r.Start {
+			starts = append(starts, r.URL)
+		}
+		if _, ok := byPage[r.URL]; !ok && !r.Probe && r.Status == http.StatusOK {
+			byPage[r.URL] = i
+			pages = append(pages, sitecheck.PageLinks{Page: r.URL, Sets: r.LinkSets})
+		}
+	}
+	for page, outcome := range rules.CheckClickDepth(pages, starts) {
+		res := &results[byPage[page]]
+		res.Checks = append(res.Checks, outcome.Findings...)
+		res.Ran = mergeRan(res.Ran, outcome.Ran)
+	}
+}
+
 // checkParity requests the selected pages again as each variant of the rule and
 // compares the responses with the default request.
 func checkParity(rules *sitecheck.Rules, results []PageResult, opts ValidateOptions) {

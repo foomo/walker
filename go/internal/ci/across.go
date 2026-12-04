@@ -22,6 +22,7 @@ func checkAcrossPages(rules *sitecheck.Rules, results []PageResult, opts Validat
 	opts = opts.withDefaults()
 	checkCrossPage(rules, results)
 	checkLinkedFrom(rules, results)
+	checkClickDepth(rules, results)
 	checkSubresources(rules, results, opts)
 	checkParity(rules, results, opts)
 	checkRendered(rules, results, opts)
@@ -132,10 +133,18 @@ func fetchResponse(client *http.Client, target string, headers http.Header, name
 	}
 	defer resp.Body.Close()
 	evidence = sitecheck.BuildEvidence(resp, names)
-	if !withBody || resp.StatusCode < 200 || resp.StatusCode > 299 || !strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "html") {
+	if !withBody || resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return evidence, nil, nil, nil
 	}
-	body, bodyErr = io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	contentType, limit := strings.ToLower(resp.Header.Get("Content-Type")), int64(maxBodyBytes)
+	switch {
+	case strings.Contains(contentType, "html"):
+	case strings.HasPrefix(contentType, "image/"):
+		limit = maxImageBytes
+	default:
+		return evidence, nil, nil, nil
+	}
+	body, bodyErr = io.ReadAll(io.LimitReader(resp.Body, limit))
 	return evidence, body, bodyErr, nil
 }
 
