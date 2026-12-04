@@ -1,0 +1,8 @@
+# What the catalogue says about the pages, by path (or full url). Generate it
+# from the catalogue for the fixture pages; fields are read by `oracle` rules.
+/product/1001:
+  price: 129.90
+  description: Product description.
+/fr/product/1001:
+  price: 129.90
+  description: Description du produit.

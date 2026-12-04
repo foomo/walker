@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -19,55 +20,77 @@ type Rules struct {
 	Hosts     []string        `yaml:"hosts"`
 	Probes    []string        `yaml:"probes"`
 	Decisions map[string]bool `yaml:"decisions"`
-	List      []Rule          `yaml:"rules"`
+	// Oracle holds expected values by page: the key is a url, or a path with
+	// an optional query, the value the fields of that page. OracleFile names a
+	// yaml or json file of the same shape, relative to the rule file.
+	Oracle     map[string]map[string]any `yaml:"oracle"`
+	OracleFile string                    `yaml:"oracle-file"`
+	List       []Rule                    `yaml:"rules"`
+
+	dir string
 }
 
 type Rule struct {
-	ID         string      `yaml:"id"`
-	Tags       StringList  `yaml:"tags"`
-	Type       string      `yaml:"type"`
-	Severity   string      `yaml:"severity"`
-	Scope      string      `yaml:"scope"`
-	When       When        `yaml:"when"`
-	EnabledIf  string      `yaml:"enabled-if"`
-	DisabledIf string      `yaml:"disabled-if"`
-	Name       string      `yaml:"name"`
-	Count      *int        `yaml:"count"`
-	Value      *ValueMatch `yaml:"value"`
-	Contains   string      `yaml:"contains"`
-	AbsentText string      `yaml:"absent-text"`
-	Expect     StringList  `yaml:"expect"`
-	From       string      `yaml:"from"`
-	To         string      `yaml:"to"`
-	Hops       *int        `yaml:"hops"`
-	MaxHops    *int        `yaml:"max-hops"`
-	Target     *Target     `yaml:"target"`
-	Code       int         `yaml:"code"`
-	Forbid     string      `yaml:"forbid"`
-	Ignore     []string    `yaml:"ignore"`
-	Accept     []string    `yaml:"accept"`
-	Refuse     []string    `yaml:"refuse"`
-	Verify     bool        `yaml:"verify"`
-	Names      []string    `yaml:"names"`
-	MinDays    int         `yaml:"min-days"`
-	Select     StringList  `yaml:"select"`
-	Sample     int         `yaml:"sample"`
-	Request    *Request    `yaml:"request"`
-	Check      string      `yaml:"check"`
-	GroupBy    string      `yaml:"group-by"`
-	Attr       string      `yaml:"attr"`
-	Sources    []Source    `yaml:"sources"`
-	ForbidURL  string      `yaml:"forbid-url"`
-	RequireURL string      `yaml:"require-url"`
-	Follow     bool        `yaml:"follow"`
-	Self       bool        `yaml:"self"`
-	Agent      string      `yaml:"agent"`
+	ID         string                `yaml:"id"`
+	Tags       StringList            `yaml:"tags"`
+	Type       string                `yaml:"type"`
+	Severity   string                `yaml:"severity"`
+	Scope      string                `yaml:"scope"`
+	When       When                  `yaml:"when"`
+	EnabledIf  string                `yaml:"enabled-if"`
+	DisabledIf string                `yaml:"disabled-if"`
+	Name       string                `yaml:"name"`
+	Count      *int                  `yaml:"count"`
+	Value      *ValueMatch           `yaml:"value"`
+	Contains   string                `yaml:"contains"`
+	AbsentText string                `yaml:"absent-text"`
+	Expect     StringList            `yaml:"expect"`
+	From       string                `yaml:"from"`
+	To         string                `yaml:"to"`
+	Hops       *int                  `yaml:"hops"`
+	MaxHops    *int                  `yaml:"max-hops"`
+	Target     *Target               `yaml:"target"`
+	Code       int                   `yaml:"code"`
+	Forbid     string                `yaml:"forbid"`
+	Ignore     []string              `yaml:"ignore"`
+	Accept     []string              `yaml:"accept"`
+	Refuse     []string              `yaml:"refuse"`
+	Verify     bool                  `yaml:"verify"`
+	Names      []string              `yaml:"names"`
+	MinDays    int                   `yaml:"min-days"`
+	Select     StringList            `yaml:"select"`
+	Sample     int                   `yaml:"sample"`
+	Request    *Request              `yaml:"request"`
+	Check      string                `yaml:"check"`
+	GroupBy    string                `yaml:"group-by"`
+	Attr       string                `yaml:"attr"`
+	Sources    []Source              `yaml:"sources"`
+	ForbidURL  string                `yaml:"forbid-url"`
+	RequireURL string                `yaml:"require-url"`
+	Follow     bool                  `yaml:"follow"`
+	Self       bool                  `yaml:"self"`
+	Agent      string                `yaml:"agent"`
+	Normalize  StringList            `yaml:"normalize"`
+	Optional   bool                  `yaml:"optional"`
+	Field      string                `yaml:"field"`
+	Min        *int                  `yaml:"min"`
+	Max        *int                  `yaml:"max"`
+	Declared   *Source               `yaml:"declared"`
+	Types      StringList            `yaml:"types"`
+	Require    map[string]StringList `yaml:"require"`
+	Profile    string                `yaml:"profile"`
+	Match      string                `yaml:"match"`
+	Variants   []Variant             `yaml:"variants"`
+	Compare    string                `yaml:"compare"`
+	Strip      []string              `yaml:"strip"`
 
 	line     int
 	keyLines map[string]int
 	groupRe  *regexp.Regexp
 
 	forbidRe, requireRe *regexp.Regexp
+	matchRe             *regexp.Regexp
+	normalizeRe         []*regexp.Regexp
 }
 
 // Target is the url a redirect rule expects a request to end on, derived from the
@@ -164,6 +187,8 @@ var ruleTypes = map[string]bool{
 	"header": true, "proto": true, "status": true, "redirect": true,
 	"subresource-scheme": true, "link-scheme": true, "tls": true, "certificate": true,
 	"subresource": true, "cross-page": true, "reference": true, "sitemap": true, "robots": true,
+	"equal": true, "oracle": true, "count": true, "noscript": true, "jsonld": true,
+	"linked-from": true, "parity": true, "rendered": true,
 }
 
 var yamlLine = regexp.MustCompile(`line (\d+): (.*)`)
@@ -188,6 +213,34 @@ func Load(data []byte) (*Rules, error) {
 	return r, nil
 }
 
+func (r *Rules) loadOracleFile(dir string) error {
+	r.dir = dir
+	if r.OracleFile == "" {
+		return nil
+	}
+	file := r.OracleFile
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(dir, file)
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return fmt.Errorf("oracle-file: %w", err)
+	}
+	var entries map[string]map[string]any
+	if err := yaml.Unmarshal(data, &entries); err != nil {
+		return fmt.Errorf("oracle-file %s: %w", r.OracleFile, err)
+	}
+	if r.Oracle == nil {
+		r.Oracle = map[string]map[string]any{}
+	}
+	for page, fields := range entries {
+		if _, ok := r.Oracle[page]; !ok {
+			r.Oracle[page] = fields
+		}
+	}
+	return nil
+}
+
 // LoadFile reads and loads a rule file.
 func LoadFile(file string) (*Rules, error) {
 	data, err := os.ReadFile(file)
@@ -196,6 +249,9 @@ func LoadFile(file string) (*Rules, error) {
 	}
 	r, err := Load(data)
 	if err != nil {
+		return nil, fmt.Errorf("%s: %w", file, err)
+	}
+	if err := r.loadOracleFile(filepath.Dir(file)); err != nil {
 		return nil, fmt.Errorf("%s: %w", file, err)
 	}
 	return r, nil
@@ -315,6 +371,13 @@ func (r *Rules) lint() LintErrors {
 		}
 		lintType(rule, add)
 	}
+	if len(r.Oracle) == 0 && r.OracleFile == "" {
+		for i := range r.List {
+			if r.List[i].Type == "oracle" {
+				out = append(out, LintError{Line: r.List[i].line, Message: "oracle rules need an oracle or an oracle-file"})
+			}
+		}
+	}
 	return out
 }
 
@@ -432,6 +495,8 @@ func lintType(rule *Rule, add func(string, string, ...any)) {
 		lintRobots(rule, add)
 	case "cross-page":
 		lintCrossPage(rule, add)
+	case "equal", "oracle", "count", "noscript", "jsonld", "linked-from", "parity", "rendered":
+		lintContent(rule, add)
 	case "tls":
 		if len(rule.Accept) == 0 && len(rule.Refuse) == 0 {
 			add("", "needs accept or refuse")

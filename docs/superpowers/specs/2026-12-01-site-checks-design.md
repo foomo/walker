@@ -329,6 +329,29 @@ key is a lint error.
   probes are slow and belong on demand, not in a cycle); the page findings show
   in the result inspector next to the shape findings. The app comes last.
 
+### Rules for what a crawler sees
+
+Added after the first cut; the example is `docs/raw-html.checks.yaml`. Pages are
+read as the server sends them: no script runs and `<noscript>` is text.
+
+| type | looks at | fails when |
+|---|---|---|
+| `equal` | `sources` (two or more) of one page | the distinct normalized values differ, or one source has none |
+| `oracle` | one source against the `oracle`/`oracle-file` entry of the page | the value differs (`expect: contains`: it lacks the oracle value) |
+| `count` | the `select`ed elements | outside `count`/`min`/`max`, or differing from the number the page `declared`s (`expect: at-most` allows less) |
+| `noscript` | sources inside `<noscript>` | a value exists there and nowhere outside it |
+| `jsonld` | the JSON-LD blocks | invalid JSON, a missing `types` entry or `require`d path, two entities of one type that disagree |
+| `linked-from` | the links of all pages | a page `match` selects is not linked from its parent (`from`) or from any page |
+| `parity` | the same page requested as each `variant` | status or normalized content differs from the default request |
+| `rendered` | raw html against the browser's html | a value exists in only one of them, or the counts differ |
+
+`parity` and `rendered` request pages again after the run, `sample` per
+`group-by` group keeps that cheap. `rendered` needs a `Renderer`; without one it
+fails once per rule, because a rule that cannot run must not pass. The
+renderers in the repository drive a local Chrome (`--dump-dom`, only the user
+agent as a request header) or Lightpanda (`fetch --dump html`, all request
+headers, but part of the web platform only and no user agent with `Mozilla`).
+
 ### Coverage of the launch criteria (the first user)
 
 | AC | Rule | Notes |

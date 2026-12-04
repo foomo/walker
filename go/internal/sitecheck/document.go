@@ -48,6 +48,13 @@ func (r *Rules) CheckDocument(doc *goquery.Document, pageURL *url.URL) Outcome {
 			out.Findings = append(out.Findings, rule.checkReference(doc, pageURL)...)
 			continue
 		}
+		if findings, ran, handled := r.checkContent(rule, doc, pageURL); handled {
+			if ran {
+				out.Ran = append(out.Ran, rule.ID)
+			}
+			out.Findings = append(out.Findings, findings...)
+			continue
+		}
 		var refs []reference
 		switch rule.Type {
 		case "subresource-scheme":

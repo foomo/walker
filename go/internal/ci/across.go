@@ -19,8 +19,12 @@ func checkAcrossPages(rules *sitecheck.Rules, results []PageResult, opts Validat
 	if rules == nil {
 		return
 	}
+	opts = opts.withDefaults()
 	checkCrossPage(rules, results)
-	checkSubresources(rules, results, opts.withDefaults())
+	checkLinkedFrom(rules, results)
+	checkSubresources(rules, results, opts)
+	checkParity(rules, results, opts)
+	checkRendered(rules, results, opts)
 }
 
 // checkCrossPage compares the pages of each entity, the findings go to the

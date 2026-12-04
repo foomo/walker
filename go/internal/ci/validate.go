@@ -45,6 +45,9 @@ type ValidateOptions struct {
 	// BaseURL is what probes that are paths are joined to; the targets are
 	// resolved by the caller (ResolvePaths)
 	BaseURL string
+	// Renderer loads pages in a browser for the rendered rules, nil if there is
+	// none: those rules then fail instead of passing unchecked
+	Renderer Renderer
 	// Client replaces the http client, Timeout and Insecure do not apply then
 	Client *http.Client
 	// Context cancels the requests, nil is context.Background
@@ -162,6 +165,7 @@ func validatePage(root *semanticshape.Root, client *http.Client, target string, 
 			res.Ran = mergeRan(res.Ran, outcome.Ran)
 			res.Hosts = opts.Checks.HostsOf(page.evidence, doc, &pageURL)
 			res.Subresources = opts.Checks.CollectSubresources(doc, &pageURL)
+			res.LinkSets = opts.Checks.CollectLinkSets(doc, &pageURL)
 			if requested, errParse := url.Parse(target); errParse == nil {
 				res.CrossPage = opts.Checks.CollectCrossPage(doc, requested)
 			}

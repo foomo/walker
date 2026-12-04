@@ -1,0 +1,148 @@
+# What a crawler gets without running scripts: the content, the structured data
+# and the links of a shop's product and listing pages as the server sends them,
+# the same for every crawler, with no cookie. Selectors are examples, adapt them.
+#
+# Pages are fetched as html and parsed as is: scripts are not run, <noscript> is
+# text. Values that only a script writes, or that only sit in <noscript> or in a
+# hydration payload, are not there.
+#
+# One run per page type, the tags select the rules:
+#   validator validate --spec spec --tag pdp --list pdps.txt --chrome auto
+#   validator validate --spec spec --tag plp --list plps.txt --chrome auto
+# Pages that are not found answer 404, the probes are fetched whatever they answer.
+ownhosts: ["example.com", "*.example.com"]
+
+probes:
+  - /no-such-product-0000
+  - /no-such-category-0000/
+
+oracle-file: raw-html.oracle.yaml
+
+rules:
+  - id: unknown-urls-are-404
+    tags: [pdp, plp]
+    type: status
+    when: {kind: probe}
+    expect: ['404']
+
+  # structured data is in the html and agrees with itself and with the page
+  - id: pdp-structured-data
+    tags: [pdp]
+    type: jsonld
+    profile: rich-results
+    types: [Product, BreadcrumbList]
+
+  - id: plp-structured-data
+    tags: [plp]
+    type: jsonld
+    types: [BreadcrumbList]
+    require:
+      BreadcrumbList: [itemListElement.position, itemListElement.name]
+
+  - id: pdp-price-is-structured-price
+    tags: [pdp]
+    type: equal
+    sources:
+      - {jsonld: [price], in-type: [Product], normalize: [number]}
+      - {select: '[data-testid=price]', text: true, normalize: [number]}
+
+  - id: pdp-currency-is-structured-currency
+    tags: [pdp]
+    type: equal
+    sources:
+      - {jsonld: [priceCurrency], in-type: [Product]}
+      - {select: '[data-testid=price]', text: true, regex: '\b([A-Z]{3})\b'}
+
+  - id: pdp-availability-is-structured-availability
+    tags: [pdp]
+    type: equal
+    sources:
+      - {jsonld: [availability], in-type: [Product], regex: '([A-Za-z]+)$'}
+      - {select: '[data-testid=availability]', attr: data-availability}
+
+  # what the catalogue says is what the page says
+  - id: pdp-price-is-catalogue-price
+    tags: [pdp]
+    type: oracle
+    field: price
+    sources: [{select: '[data-testid=price]', text: true, normalize: [number]}]
+
+  - id: pdp-description-is-complete
+    tags: [pdp]
+    type: oracle
+    field: description
+    expect: contains
+    sources: [{select: '[data-testid=description]', text: true}]
+
+  # images carry a real url, not a placeholder that a script resolves
+  - id: images-have-a-url
+    tags: [pdp, plp]
+    type: count
+    select: ['main img:not([src]):not([srcset])', 'main img[src^="data:"]']
+    max: 0
+
+  # the listing is complete: every tile links to its page, the page's own count agrees
+  - id: plp-tiles-have-links
+    tags: [plp]
+    type: count
+    select: ['[data-testid=product-tile]:not(:has(a[href]))']
+    max: 0
+
+  - id: plp-tile-count-is-declared-count
+    tags: [plp]
+    type: count
+    select: ['[data-testid=product-tile]']
+    declared: {select: '[data-testid=page-size]', text: true, regex: '(\d+)'}
+    min: 1
+
+  # nothing that matters exists only in <noscript>
+  - id: no-content-only-in-noscript
+    tags: [pdp, plp]
+    type: noscript
+    sources:
+      - {select: 'a[href]', attr: href}
+      - {select: 'img', attr: src}
+      - {select: 'h1', text: true}
+
+  # facets and pagination are reachable by links in the html
+  - id: pagination-is-linked
+    tags: [plp]
+    type: linked-from
+    match: '^(https://www\.example\.com/[^?]+)\?page=([2-9]|[1-9]\d+)$'
+    from: '${1}'
+
+  - id: facet-is-linked-from-its-category
+    tags: [plp]
+    type: linked-from
+    match: '^(https://www\.example\.com/c/[^/?]+)/f/[^/?]+$'
+    from: '${1}'
+
+  # the same html for every crawler: no cloaking, nothing for browsers only
+  - id: crawlers-get-the-same-html
+    tags: [pdp, plp]
+    type: parity
+    group-by: '^https://www\.example\.com/(?:de|fr|it)/([a-z]+)/'
+    sample: 2
+    strip: ['nonce="[^"]*"', 'name="csrf-token" content="[^"]*"', '<!--.*?-->', 'data-build="[^"]*"']
+    variants:
+      - {name: googlebot, agent: "Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"}
+      - {name: gptbot, agent: "Mozilla/5.0 AppleWebKit/537.36 (KHTML, like Gecko); compatible; GPTBot/1.1; +https://openai.com/gptbot"}
+
+  # what the page shows after the scripts ran is what the html said
+  - id: hydration-changes-nothing-on-pdp
+    tags: [pdp]
+    type: rendered
+    sample: 3
+    sources:
+      - {select: 'h1', text: true}
+      - {select: '[data-testid=price]', text: true, normalize: [number]}
+      - {select: '[data-testid=availability]', text: true}
+      - {select: '[data-testid=description]', text: true}
+
+  - id: hydration-changes-no-listing
+    tags: [plp]
+    type: rendered
+    sample: 3
+    sources:
+      - {select: 'h1', text: true}
+      - {select: '[data-testid=product-tile] a[href]', attr: href}

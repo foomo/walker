@@ -40,6 +40,8 @@ type PageResult struct {
 	Subresources []vo.SubresourceRef
 	// CrossPage are the values the page contributes to the cross-page rules
 	CrossPage []vo.CrossPageValue
+	// LinkSets are the urls the page links to for the linked-from rules
+	LinkSets []vo.LinkSet
 }
 
 // HostResult is what CheckHosts found out about a host.

@@ -20,6 +20,7 @@ func (c *cli) validate(args []string) int {
 		out         outputFlags
 		spec        specFlags
 		tags        tagFlags
+		browser     browserFlags
 		list        string
 		baseURL     string
 		opts        ci.ValidateOptions
@@ -30,6 +31,7 @@ func (c *cli) validate(args []string) int {
 	fs.SetOutput(c.stderr)
 	spec.register(fs, "directory of the semantic shapes")
 	tags.register(fs)
+	browser.register(fs)
 	fs.StringVar(&list, "list", "", "file with one url or file per line, # starts a comment")
 	fs.StringVar(&baseURL, "base-url", "", "scheme://host that the targets, which are then paths like /product/1, are joined to")
 	fs.StringVar(&opts.Group, "group", "", "group of every page, default: the group header, then \"default\"")
@@ -94,6 +96,10 @@ func (c *cli) validate(args []string) int {
 		return 1
 	}
 	opts.Checks = rules
+	if opts.Renderer, err = browser.resolve(opts.Insecure); err != nil {
+		fmt.Fprintln(c.stderr, "validate:", err)
+		return 1
+	}
 
 	started := time.Now()
 	results := ci.ValidatePages(root, targets, opts)

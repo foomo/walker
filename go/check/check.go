@@ -29,6 +29,7 @@ import (
 
 	"github.com/foomo/walker/go/internal/ci"
 	"github.com/foomo/walker/go/internal/config"
+	"github.com/foomo/walker/go/internal/render"
 	"github.com/foomo/walker/go/internal/semanticshape"
 	"github.com/foomo/walker/go/internal/sitecheck"
 )
@@ -138,11 +139,35 @@ type Options struct {
 	RootCAs *x509.CertPool
 	// Dial replaces how the host checks connect, for a proxy or a test
 	Dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// Renderer loads pages in a browser for the rendered rules, see Chrome. Without
+	// one those rules fail, they do not pass unchecked.
+	Renderer Renderer
 	// FailOn is the level of findings that fails a page: "error" (default),
 	// "warn" or "none"
 	FailOn string
 	// MinScore fails pages whose shape score is below this percentage, 0 is off
 	MinScore float64
+}
+
+// Renderer loads a page in a browser, scripts included, and returns its html
+// once they ran. Only the user agent of the header is certain to apply.
+type Renderer interface {
+	Render(ctx context.Context, url string, header http.Header) ([]byte, error)
+}
+
+// Chrome returns a Renderer that drives a local Chrome or Chromium, one process
+// per page with a fresh profile. name is a path or a name on PATH; empty or
+// "auto" looks at $CHROME_BIN and the usual places.
+func Chrome(name string) (Renderer, error) {
+	return render.New(name)
+}
+
+// Lightpanda returns a Renderer that drives a local Lightpanda: much lighter than
+// Chrome, but it implements only part of the web platform and refuses a user
+// agent that contains "Mozilla". name is a path or a name on PATH; empty or
+// "auto" looks at $LIGHTPANDA_BIN, then PATH.
+func Lightpanda(name string) (Renderer, error) {
+	return render.NewLightpanda(name)
 }
 
 func (o Options) policy() (ci.Policy, error) {
@@ -197,6 +222,7 @@ func Pages(ctx context.Context, spec *Spec, targets []string, opts Options) (*Re
 		Concurrency: opts.Concurrency,
 		Checks:      spec.checks,
 		Client:      opts.Client,
+		Renderer:    opts.Renderer,
 		Context:     ctx,
 	})
 	return newResult(spec, policy, results, ci.CheckHosts(ctx, spec.checks, results, opts.hostProber()), false, started), nil
@@ -265,7 +291,7 @@ func Crawl(ctx context.Context, spec *Spec, site Site, opts Options) (*Result, e
 		MaxPages:  site.MaxPages,
 		ShapeRoot: spec.shapes,
 		Checks:    spec.checks,
-		Probe:     ci.ValidateOptions{Agent: agent, Headers: opts.Headers, Timeout: opts.Timeout, Insecure: true, Concurrency: concurrency, Client: opts.Client},
+		Probe:     ci.ValidateOptions{Agent: agent, Headers: opts.Headers, Timeout: opts.Timeout, Insecure: true, Concurrency: concurrency, Client: opts.Client, Renderer: opts.Renderer},
 	}
 	if site.MaxPages > 0 {
 		crawlOpts.PollEvery = 100 * time.Millisecond

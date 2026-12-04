@@ -47,6 +47,7 @@ usage:
 validate and crawl take --spec <dir> (shapes/ is the shape root, checks.yaml the
 site checks, both optional), or --shape-root <dir> and --checks <file> one by one
 --tag <t> / --skip-tag <t> run only, or leave out, the site checks with that tag
+--chrome <path|auto> or --lightpanda <path|auto> lets the rendered rules load pages in a browser
 
 run a subcommand with -help for its flags
 

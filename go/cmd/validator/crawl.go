@@ -17,6 +17,7 @@ func (c *cli) crawl(args []string) int {
 		baseURL               string
 		spec                  specFlags
 		tags                  tagFlags
+		browser               browserFlags
 		groupHeader           string
 		concurrency, maxPages int
 		fs                    = flag.NewFlagSet("crawl", flag.ContinueOnError)
@@ -25,6 +26,7 @@ func (c *cli) crawl(args []string) int {
 	fs.StringVar(&baseURL, "base-url", "", "replace the base url of the target, for a preview deployment; its paths stay")
 	spec.register(fs, "replace the shaperoot of the config")
 	tags.register(fs)
+	browser.register(fs)
 	fs.StringVar(&groupHeader, "group-header", "", "replace the groupheader of the config")
 	fs.IntVar(&concurrency, "concurrency", 0, "replace the concurrency of the config")
 	fs.IntVar(&maxPages, "max-pages", 0, "stop after this many pages and fail, 0 is no limit")
@@ -88,6 +90,10 @@ func (c *cli) crawl(args []string) int {
 
 	// like the walker, the crawl does not verify TLS, and neither do its probes
 	probe := ci.ValidateOptions{Agent: conf.Agent, Insecure: true, Concurrency: conf.Concurrency}
+	if probe.Renderer, err = browser.resolve(true); err != nil {
+		fmt.Fprintln(c.stderr, "crawl:", err)
+		return 1
+	}
 	started := time.Now()
 	results, truncated, err := ci.Crawl(context.Background(), conf, ci.CrawlOptions{MaxPages: maxPages, ShapeRoot: root, Checks: rules, Probe: probe})
 	if err != nil {

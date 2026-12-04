@@ -53,4 +53,7 @@ type ScrapeResult struct {
 	Subresources []SubresourceRef
 	// CrossPage are the values the page contributes to the cross-page rules
 	CrossPage []CrossPageValue
+	// LinkSets are the urls the page links to for the linked-from rules of the
+	// checks
+	LinkSets []LinkSet
 }

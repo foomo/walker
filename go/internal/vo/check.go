@@ -46,3 +46,9 @@ type CrossPageValue struct {
 	Entity string
 	Values []string
 }
+
+// LinkSet is the urls a page links to, for a linked-from rule.
+type LinkSet struct {
+	Rule string
+	URLs []string
+}
