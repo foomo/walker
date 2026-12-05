@@ -1,0 +1,5 @@
+{
+  "lighthouseVersion": "12.3.0",
+  "runtimeError": {"code": "NO_FCP", "message": "The page did not paint any content."},
+  "audits": {}
+}

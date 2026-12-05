@@ -52,6 +52,7 @@ type jsonPage struct {
 	Findings []jsonFinding `json:"findings"`
 	Probe    bool          `json:"probe,omitempty"`
 	Checks   []jsonCheck   `json:"checks,omitempty"`
+	Vitals   *jsonVitals   `json:"vitals,omitempty"`
 }
 
 type jsonRule struct {
@@ -120,6 +121,7 @@ func FormatJSON(w io.Writer, run Run) error {
 			Reasons:  append([]string{}, reasons...),
 			Findings: []jsonFinding{},
 			Probe:    r.Probe,
+			Vitals:   jsonVitalsOf(r.Vitals),
 		}
 		for _, f := range r.Checks {
 			page.Checks = append(page.Checks, jsonCheck{Level: string(f.Level), Rule: f.Rule, Tags: f.Tags, URL: f.URL, Source: f.Source, Message: f.Message})

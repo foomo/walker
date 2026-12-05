@@ -44,6 +44,8 @@ type PageResult struct {
 	LinkSets []vo.LinkSet
 	// Start is a start page of the crawl, the click-depth rules count from it
 	Start bool
+	// Vitals is what the web-vitals and ttfb rules measured, nil if neither ran
+	Vitals *vo.WebVitals
 }
 
 // HostResult is what CheckHosts found out about a host.

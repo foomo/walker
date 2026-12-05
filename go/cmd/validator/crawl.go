@@ -18,6 +18,7 @@ func (c *cli) crawl(args []string) int {
 		spec                  specFlags
 		tags                  tagFlags
 		browser               browserFlags
+		lighthouse            lighthouseFlags
 		groupHeader           string
 		concurrency, maxPages int
 		fs                    = flag.NewFlagSet("crawl", flag.ContinueOnError)
@@ -27,6 +28,7 @@ func (c *cli) crawl(args []string) int {
 	spec.register(fs, "replace the shaperoot of the config")
 	tags.register(fs)
 	browser.register(fs)
+	lighthouse.register(fs)
 	fs.StringVar(&groupHeader, "group-header", "", "replace the groupheader of the config")
 	fs.IntVar(&concurrency, "concurrency", 0, "replace the concurrency of the config")
 	fs.IntVar(&maxPages, "max-pages", 0, "stop after this many pages and fail, 0 is no limit")
@@ -91,6 +93,10 @@ func (c *cli) crawl(args []string) int {
 	// like the walker, the crawl does not verify TLS, and neither do its probes
 	probe := ci.ValidateOptions{Agent: conf.Agent, Insecure: true, Concurrency: conf.Concurrency}
 	if probe.Renderer, err = browser.resolve(true); err != nil {
+		fmt.Fprintln(c.stderr, "crawl:", err)
+		return 1
+	}
+	if probe.Auditor, err = lighthouse.resolve(browser, true); err != nil {
 		fmt.Fprintln(c.stderr, "crawl:", err)
 		return 1
 	}

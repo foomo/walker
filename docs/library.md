@@ -397,6 +397,8 @@ tags (`check.Check{ID, Tags}`); `res.WriteColor(os.Stdout)` prints the
 colored text report for a terminal. Go doc has the rest: `go doc
 github.com/foomo/walker/go/check`.
 
+`Options.Auditor` serves the `web-vitals` rules: `check.Lighthouse(name)` returns an `Auditor` that runs the Lighthouse CLI (a path or a name on `PATH`; empty or `auto` looks at `$LIGHTHOUSE_BIN`, then `PATH`), or implement `check.Auditor` yourself. Without one those rules fail, they do not pass unchecked. `Page.Vitals` holds what the `web-vitals` and `ttfb` rules measured. Both are additions to the v0 API, nothing existing changed. See `docs/web-vitals.checks.yaml`.
+
 The library logs through the default `log/slog` logger, at info level, and never
 prints. Silence or redirect it with `slog.SetDefault`.
 

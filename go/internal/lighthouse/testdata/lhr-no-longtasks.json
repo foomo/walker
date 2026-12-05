@@ -1,0 +1,12 @@
+{
+  "lighthouseVersion": "12.3.0",
+  "categories": {"performance": {"score": 0.9}},
+  "audits": {
+    "largest-contentful-paint": {"numericValue": 1000},
+    "first-contentful-paint": {"numericValue": 800},
+    "total-blocking-time": {"numericValue": 0},
+    "cumulative-layout-shift": {"numericValue": 0},
+    "largest-contentful-paint-element": {"details": {"type": "list", "items": []}},
+    "layout-shifts": {"details": {"type": "table", "items": []}}
+  }
+}

@@ -50,6 +50,9 @@ type ValidateOptions struct {
 	// Renderer loads pages in a browser for the rendered rules, nil if there is
 	// none: those rules then fail instead of passing unchecked
 	Renderer Renderer
+	// Auditor runs Lighthouse for the web-vitals rules, nil if there is none:
+	// those rules then fail instead of passing unchecked
+	Auditor Auditor
 	// Client replaces the http client, Timeout and Insecure do not apply then
 	Client *http.Client
 	// Context cancels the requests, nil is context.Background
@@ -271,6 +274,14 @@ func get(client *http.Client, target string, opts ValidateOptions) (*http.Respon
 
 // getWith is get with request headers that replace the ones of opts
 func getWith(client *http.Client, target string, opts ValidateOptions, headers http.Header) (*http.Response, error) {
+	req, err := newRequest(target, opts, headers)
+	if err != nil {
+		return nil, err
+	}
+	return client.Do(req)
+}
+
+func newRequest(target string, opts ValidateOptions, headers http.Header) (*http.Request, error) {
 	ctx := opts.Context
 	if ctx == nil {
 		ctx = context.Background()
@@ -286,7 +297,7 @@ func getWith(client *http.Client, target string, opts ValidateOptions, headers h
 	for k, v := range headers {
 		req.Header[http.CanonicalHeaderKey(k)] = v
 	}
-	return client.Do(req)
+	return req, nil
 }
 
 func fetch(client *http.Client, target string, opts ValidateOptions) (loaded, error) {

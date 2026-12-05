@@ -1,0 +1,60 @@
+# Core Web Vitals budgets for a few representative pages, measured with the
+# Lighthouse CLI, and the server response time of the same pages:
+#   validator validate --checks web-vitals.checks.yaml --lighthouse auto \
+#     https://www.example.com/ https://www.example.com/de/c/shoes https://www.example.com/fr/c/chaussures
+# An audit takes 20 to 40 seconds and they run one at a time, so a rule always
+# says which pages (when.url, sample) and runs: 5 audits per page and form
+# factor. Without --lighthouse the web-vitals rules fail instead of passing.
+# INP cannot be measured by a navigation audit: max-tbt and max-task are its lab
+# proxies, a scripted user flow or field data are the real thing.
+rules:
+  - id: home-vitals-mobile
+    tags: [web-vitals, mobile]
+    type: web-vitals
+    when: {url: '^https://www\.example\.com/$'}
+    form-factor: mobile
+    runs: 5
+    lighthouse-major: 12
+    max-lcp: 2.5s
+    max-lcp-worst: 4s
+    max-cls: 0.1
+    max-tbt: 200ms
+    max-task: 150ms
+    min-score: 90
+    lcp-element:
+      allow-tags: [img, h1, picture, video]
+      forbid: ['consent|cookie']
+    forbid-shift: ['consent|cookie|banner']
+
+  - id: home-vitals-desktop
+    tags: [web-vitals, desktop]
+    type: web-vitals
+    when: {url: '^https://www\.example\.com/$'}
+    form-factor: desktop
+    runs: 5
+    lighthouse-major: 12
+    max-lcp: 2.5s
+    max-lcp-worst: 4s
+    max-cls: 0.1
+    lcp-element:
+      allow-tags: [img, h1, picture, video]
+      forbid: ['consent|cookie']
+    forbid-shift: ['consent|cookie|banner']
+
+  # one listing page per language
+  - id: listing-vitals
+    tags: [web-vitals, mobile]
+    type: web-vitals
+    when: {url: '/c/'}
+    group-by: '^https://www\.example\.com/(de|fr|it)/'
+    sample: 1
+    runs: 3
+    max-lcp: 2.5s
+    max-cls: 0.1
+    min-score: 85
+
+  - id: server-response
+    tags: [web-vitals]
+    type: ttfb
+    sample: 3
+    max-ttfb: 800ms

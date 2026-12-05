@@ -1,0 +1,24 @@
+{
+  "lighthouseVersion": "12.3.0",
+  "categories": {"performance": {"score": 0.87}},
+  "audits": {
+    "largest-contentful-paint": {"numericValue": 2100},
+    "first-contentful-paint": {"numericValue": 1200},
+    "total-blocking-time": {"numericValue": 120},
+    "cumulative-layout-shift": {"numericValue": 0.024},
+    "largest-contentful-paint-element": {
+      "details": {
+        "type": "list",
+        "items": [
+          {"type": "table", "items": [{"node": {"type": "node", "selector": "main > img.hero", "snippet": "<img class=\"hero\" src=\"/h.jpg\">", "nodeLabel": "Hero"}}]},
+          {"type": "table", "items": [{"phase": "TTFB", "timing": 300}]}
+        ]
+      }
+    },
+    "long-tasks": {"details": {"type": "table", "items": [{"duration": 212, "startTime": 300}, {"duration": 80, "startTime": 900}]}},
+    "layout-shifts": {"details": {"type": "table", "items": [
+      {"node": {"type": "node", "selector": "#promo-banner", "snippet": "<div id=\"promo-banner\">"}, "score": 0.02},
+      {"node": {"type": "node", "selector": "nav.main", "snippet": "<nav class=\"main\">"}, "score": 0.004}
+    ]}}
+  }
+}

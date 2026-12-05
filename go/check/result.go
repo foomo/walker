@@ -76,6 +76,8 @@ type Page struct {
 	Passed []string
 	// PassedChecks are the same checks as Passed, with their tags
 	PassedChecks []Check
+	// Vitals is what the web-vitals and ttfb rules measured, nil if neither ran
+	Vitals *Vitals
 	// Failed is true if the page broke the policy or could not be checked
 	Failed bool
 	// Reasons is why the page broke the policy
@@ -175,6 +177,7 @@ func convertPage(r ci.PageResult, policy ci.Policy, tags map[string][]string) Pa
 	}
 	p.Passed = sitecheck.Outcome{Findings: r.Checks, Ran: r.Ran}.Passed()
 	p.PassedChecks = passedChecks(p.Passed, tags)
+	p.Vitals = vitalsFromInternal(r.Vitals)
 	p.Reasons = policy.Breaks(r)
 	p.Failed = state == StateError || len(p.Reasons) > 0
 	return p

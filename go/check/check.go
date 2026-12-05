@@ -142,6 +142,9 @@ type Options struct {
 	// Renderer loads pages in a browser for the rendered rules, see Chrome. Without
 	// one those rules fail, they do not pass unchecked.
 	Renderer Renderer
+	// Auditor runs Lighthouse for the web-vitals rules, see Lighthouse. Without
+	// one those rules fail, they do not pass unchecked.
+	Auditor Auditor
 	// FailOn is the level of findings that fails a page: "error" (default),
 	// "warn" or "none"
 	FailOn string
@@ -237,6 +240,7 @@ func Pages(ctx context.Context, spec *Spec, targets []string, opts Options) (*Re
 		Checks:      spec.checks,
 		Client:      opts.Client,
 		Renderer:    opts.Renderer,
+		Auditor:     internalOf(opts.Auditor),
 		Context:     ctx,
 	})
 	return newResult(spec, policy, results, ci.CheckHosts(ctx, spec.checks, results, opts.hostProber()), false, started), nil
@@ -305,7 +309,7 @@ func Crawl(ctx context.Context, spec *Spec, site Site, opts Options) (*Result, e
 		MaxPages:  site.MaxPages,
 		ShapeRoot: spec.shapes,
 		Checks:    spec.checks,
-		Probe:     ci.ValidateOptions{Agent: agent, Headers: opts.Headers, Timeout: opts.Timeout, Insecure: true, Concurrency: concurrency, Client: opts.Client, Renderer: opts.Renderer},
+		Probe:     ci.ValidateOptions{Agent: agent, Headers: opts.Headers, Timeout: opts.Timeout, Insecure: true, Concurrency: concurrency, Client: opts.Client, Renderer: opts.Renderer, Auditor: internalOf(opts.Auditor)},
 	}
 	if site.MaxPages > 0 {
 		crawlOpts.PollEvery = 100 * time.Millisecond

@@ -115,6 +115,9 @@ func FormatText(w io.Writer, run Run) error {
 			s.add("", "", fmt.Sprintf("score %s%% (%d/%d)", percentText(r.Report.Percent()), r.Report.Score.Points, r.Report.Score.Max))
 		}
 		checkLines(&s, r.Ran, r.Checks, tags)
+		for _, line := range vitalsLines(r.Vitals) {
+			s.add("", "", line)
+		}
 		if r.State == StateValidated && r.Report != nil {
 			shapeLines(&s, r.URL, r.Report)
 		}
