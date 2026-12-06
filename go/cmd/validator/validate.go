@@ -24,6 +24,7 @@ func (c *cli) validate(args []string) int {
 		lighthouse  lighthouseFlags
 		list        string
 		baseURL     string
+		variants    string
 		opts        ci.ValidateOptions
 		headers     = http.Header{}
 		fs          = flag.NewFlagSet("validate", flag.ContinueOnError)
@@ -36,6 +37,7 @@ func (c *cli) validate(args []string) int {
 	lighthouse.register(fs)
 	fs.StringVar(&list, "list", "", "file with one url or file per line, # starts a comment")
 	fs.StringVar(&baseURL, "base-url", "", "scheme://host that the targets, which are then paths like /product/1, are joined to")
+	fs.StringVar(&variants, "variants", "", "check every spelling of each url too: scheme, case, slash, host=<name> (repeatable), comma separated; the targets are canonical urls")
 	fs.StringVar(&opts.Group, "group", "", "group of every page, default: the group header, then \"default\"")
 	fs.StringVar(&opts.GroupHeader, "group-header", "", "response header that names the group of a page")
 	fs.StringVar(&opts.Agent, "agent", "foomo-walker", "user agent")
@@ -85,6 +87,16 @@ func (c *cli) validate(args []string) int {
 			return 1
 		}
 		opts.BaseURL = baseURL
+	}
+	if variants != "" {
+		spellings, err := ci.ParseVariants(variants)
+		if err == nil {
+			targets, err = ci.ExpandVariants(targets, spellings)
+		}
+		if err != nil {
+			fmt.Fprintln(c.stderr, "validate:", err)
+			return 1
+		}
 	}
 	root, rules, ok := c.loadSpec("validate", shapeRoot, checksFile)
 	if !ok {

@@ -191,10 +191,10 @@ func lintParity(rule *Rule, add func(string, string, ...any)) {
 }
 
 // NeedsRenderer reports whether an active rule compares the raw html with the
-// rendered page, which takes a browser.
+// rendered page or reads the console of the page, which takes a browser.
 func (r *Rules) NeedsRenderer() bool {
 	for i := range r.List {
-		if r.List[i].Type == "rendered" && r.active(&r.List[i]) {
+		if (r.List[i].Type == "rendered" || r.List[i].Type == "console") && r.active(&r.List[i]) {
 			return true
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -254,8 +255,29 @@ func (r *report) metrics() sitecheck.Metrics {
 			m.Shifts = append(m.Shifts, el)
 		}
 	}
+	if a, ok := r.Audits["network-requests"]; !ok || a.unusable() {
+		missing("network-requests")
+	} else {
+		for _, item := range items(a.Details) {
+			m.Requests = append(m.Requests, request(item))
+		}
+		m.Requests = slices.DeleteFunc(m.Requests, func(req sitecheck.NetworkRequest) bool { return req.URL == "" })
+	}
 	sort.Strings(m.Missing)
 	return m
+}
+
+// request reads a row of the network-requests audit. Data urls are no
+// request to anywhere.
+func request(item map[string]any) sitecheck.NetworkRequest {
+	u, _ := item["url"].(string)
+	if strings.HasPrefix(u, "data:") || strings.HasPrefix(u, "blob:") {
+		return sitecheck.NetworkRequest{}
+	}
+	status, _ := item["statusCode"].(float64)
+	cache, _ := item["cache"].(string)
+	preload, _ := item["isLinkPreload"].(bool)
+	return sitecheck.NetworkRequest{URL: u, Status: int(status), Cache: cache, Preload: preload}
 }
 
 func items(details map[string]any) []map[string]any {

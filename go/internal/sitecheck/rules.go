@@ -125,9 +125,13 @@ type Rule struct {
 	MinScore        *int                  `yaml:"min-score"`
 	LCPElement      *ElementRule          `yaml:"lcp-element"`
 	ForbidShift     StringList            `yaml:"forbid-shift"`
-	Percentile      *int                  `yaml:"percentile"`
-	Requests        *int                  `yaml:"requests"`
-	Warmup          *int                  `yaml:"warmup"`
+	AllowOrigins    StringList            `yaml:"allow-origins"`
+	FontDisplay     StringList            `yaml:"font-display"`
+	// MaxDuplicateDownloads is how many urls may be downloaded more than once
+	MaxDuplicateDownloads *int `yaml:"max-duplicate-downloads"`
+	Percentile            *int `yaml:"percentile"`
+	Requests              *int `yaml:"requests"`
+	Warmup                *int `yaml:"warmup"`
 
 	line     int
 	keyLines map[string]int
@@ -243,7 +247,7 @@ var ruleTypes = map[string]bool{
 	"subresource": true, "cross-page": true, "reference": true, "sitemap": true, "robots": true,
 	"equal": true, "oracle": true, "count": true, "noscript": true, "jsonld": true,
 	"linked-from": true, "parity": true, "rendered": true, "size": true, "nesting": true, "click-depth": true,
-	"text": true, "template": true, "unique": true, "web-vitals": true, "ttfb": true,
+	"text": true, "template": true, "unique": true, "web-vitals": true, "ttfb": true, "console": true,
 }
 
 var yamlLine = regexp.MustCompile(`line (\d+): (.*)`)
@@ -447,6 +451,7 @@ func (r *Rules) lint() LintErrors {
 		if rule.Check != "image" && (rule.Width != nil || rule.Height != nil || rule.DeclaredWidth != nil || rule.DeclaredHeight != nil) {
 			add("width", "width, height, declared-width and declared-height are only for image checks")
 		}
+		lintFontDisplay(rule, add)
 		lintType(rule, add)
 	}
 	if len(r.Oracle) == 0 && r.OracleFile == "" {
@@ -591,6 +596,7 @@ func lintType(rule *Rule, add func(string, string, ...any)) {
 		lintRobots(rule, add)
 	case "image":
 		lintImage(rule, add)
+	case "font-display":
 	case "cross-page":
 		lintCrossPage(rule, add)
 	case "equal", "oracle", "count", "noscript", "jsonld", "linked-from", "parity", "rendered", "size", "nesting", "click-depth", "text", "template", "unique":
@@ -599,6 +605,8 @@ func lintType(rule *Rule, add func(string, string, ...any)) {
 		lintWebVitals(rule, add)
 	case "ttfb":
 		lintTTFB(rule, add)
+	case "console":
+		lintConsole(rule, add)
 	case "tls":
 		if len(rule.Accept) == 0 && len(rule.Refuse) == 0 {
 			add("", "needs accept or refuse")
@@ -616,7 +624,7 @@ func lintType(rule *Rule, add func(string, string, ...any)) {
 }
 
 // subresourceChecks are the response rule types a subresource rule can run
-var subresourceChecks = []string{"header", "status", "redirect", "canonical", "image"}
+var subresourceChecks = []string{"header", "status", "redirect", "canonical", "image", "font-display"}
 
 func lintSubresource(rule *Rule, add func(string, string, ...any)) {
 	if len(rule.Select) == 0 {
@@ -719,5 +727,16 @@ func lintRedirect(rule *Rule, add func(string, string, ...any)) {
 	}
 	if t.Scheme == "" && t.Host == "" && !t.LowercasePath && !t.StripTrailingSlash {
 		add("target", "target needs one of scheme, host, lowercase-path, strip-trailing-slash")
+	}
+}
+
+func lintFontDisplay(rule *Rule, add func(string, string, ...any)) {
+	if len(rule.FontDisplay) > 0 && rule.Check != "font-display" {
+		add("font-display", "font-display is only for font-display checks")
+	}
+	for _, v := range rule.FontDisplay {
+		if !slices.Contains(fontDisplayValues, v) {
+			add("font-display", "unknown font-display %q, want %s", v, strings.Join(fontDisplayValues, ", "))
+		}
 	}
 }

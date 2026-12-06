@@ -24,7 +24,9 @@ type Metrics struct {
 	Score      float64
 	LCPElement *vo.VitalsElement
 	Shifts     []vo.VitalsElement
-	Missing    []string
+	// Requests is the network log of the load
+	Requests []NetworkRequest
+	Missing  []string
 }
 
 // AuditOptions say how a page is audited.
@@ -194,6 +196,15 @@ func (t PageTarget) CheckVitals(runs []Metrics) []vo.CheckFinding {
 	}
 	if rule.LCPElement != nil && !missing("largest-contentful-paint-element") {
 		out = append(out, t.checkLCPElement(runs)...)
+	}
+	if len(rule.AllowOrigins) > 0 && !missing("network-requests") {
+		out = append(out, t.checkOrigins(runs)...)
+	}
+	if rule.MaxDuplicateDownloads != nil && !missing("network-requests") {
+		out = append(out, t.checkDuplicates(runs)...)
+	}
+	if rule.LCPElement != nil && rule.LCPElement.Preloaded && !missing("network-requests") {
+		out = append(out, t.checkPreloaded(runs)...)
 	}
 	if len(rule.shiftForbidRe) > 0 && !missing("layout-shifts") {
 		seen := map[string]bool{}

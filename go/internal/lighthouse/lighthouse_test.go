@@ -81,7 +81,23 @@ func TestAuditParses(t *testing.T) {
 			{Tag: "div", Selector: "#promo-banner", Snippet: `<div id="promo-banner">`, Score: 0.02},
 			{Tag: "nav", Selector: "nav.main", Snippet: `<nav class="main">`, Score: 0.004},
 		},
+		Requests: []sitecheck.NetworkRequest{
+			{URL: "https://www.example.com/", Status: 200, Cache: "none"},
+			{URL: "https://www.example.com/hero.jpg", Status: 200, Cache: "none", Preload: true},
+			{URL: "https://www.example.com/font.woff2", Status: 200, Cache: "none", Preload: true},
+			{URL: "https://www.example.com/font.woff2", Status: 200, Cache: "none"},
+			{URL: "https://www.example.com/app.js", Status: 200, Cache: "memory"},
+			{URL: "https://tag.partner.net/gtm.js", Status: 200, Cache: "none"},
+		},
 	}, got)
+}
+
+func TestAuditNetworkLogIsMissingWithoutItsAudit(t *testing.T) {
+	bin := newFake(t, fake{raw: `{"lighthouseVersion":"13.7.0","audits":{}}`})
+	got, err := (&Lighthouse{Path: bin.path}).Audit(context.Background(), "http://t/", sitecheck.AuditOptions{})
+	require.NoError(t, err)
+	assert.Contains(t, got.Missing, "network-requests")
+	assert.Empty(t, got.Requests)
 }
 
 func TestAuditMissingAudits(t *testing.T) {

@@ -32,6 +32,9 @@ func TestCanonicalHostExample(t *testing.T) {
 		assert.Equal(t, []string{"apex-redirects-files"}, ids(r.EvaluateResponse(evidence(hop(probe, 302), hop("https://www.example.com/robots.txt", 200)), "probe")))
 	}
 
+	assert.Equal(t, []string{"apex-redirects-files"}, ids(r.EvaluateResponse(evidence(hop("https://example.com/robots.txt", 301), hop("https://www.example.com/other.txt", 200)), "probe")))
+	assert.Equal(t, []string{"apex-redirects-files"}, ids(r.EvaluateResponse(evidence(hop("https://example.com/robots.txt", 200)), "probe")))
+
 	loc, _ := url.Parse("https://www.example.com/sitemap_index.xml")
 	out := r.CheckSitemap([]byte(`<urlset><url><loc>https://example.com/a</loc></url></urlset>`), loc, nil)
 	assert.Equal(t, []string{"sitemap-no-apex"}, ids(out.Findings))

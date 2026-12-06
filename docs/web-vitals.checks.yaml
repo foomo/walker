@@ -53,6 +53,47 @@ rules:
     max-cls: 0.1
     min-score: 85
 
+  # What the page load fetched, from the network log of the same audit (no extra
+  # run when the rules share page, form factor and send-headers). Origins that a
+  # tag manager adds at run time are in it, a reference rule only sees the markup.
+  - id: home-network
+    tags: [web-vitals, third-party]
+    type: web-vitals
+    when: {url: '^https://www\.example\.com/$'}
+    # every request goes to one of these origins: a host glob, or scheme://host
+    allow-origins: [www.example.com, '*.example.com', 'https://cdn.partner.net']
+    # a url downloaded twice (a preload the browser does not reuse, a font without
+    # crossorigin); a cache hit is not a download
+    max-duplicate-downloads: 0
+    # urls the two checks above leave alone, by prefix
+    ignore: ['https://www.example.com/healthz']
+    # the largest element is an image that a <link rel=preload> fetched. Lighthouse
+    # cuts the src it shows at 75 characters, a cut url matches by its prefix, so two
+    # sizes of one image are told apart only if they differ before that
+    lcp-element:
+      allow-tags: [img]
+      preloaded: true
+
+  # A preload that nothing used within a few seconds of the load event: Chrome logs it
+  # to the console, Lighthouse leaves warnings out of its report. Needs --chrome;
+  # Chrome gives no level for the messages of a page, so the rule matches their text.
+  - id: no-unused-preload
+    tags: [web-vitals]
+    type: console
+    when: {url: '^https://www\.example\.com/'}
+    sample: 5
+    forbid: 'preloaded using link preload but not used'
+
+  # every @font-face of the stylesheets a page links names a font-display that does not
+  # hide the text while the font loads (swap, optional or fallback; `font-display: [...]`
+  # narrows it). Reads the built css, @import is not followed.
+  - id: font-display
+    tags: [web-vitals]
+    type: subresource
+    check: font-display
+    select: ['link[rel=stylesheet]']
+    attr: href
+
   - id: server-response
     tags: [web-vitals]
     type: ttfb

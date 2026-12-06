@@ -1,24 +1,227 @@
 {
   "lighthouseVersion": "12.3.0",
-  "categories": {"performance": {"score": 0.87}},
+  "categories": {
+    "performance": {
+      "score": 0.87
+    }
+  },
   "audits": {
-    "largest-contentful-paint": {"numericValue": 2100},
-    "first-contentful-paint": {"numericValue": 1200},
-    "total-blocking-time": {"numericValue": 120},
-    "cumulative-layout-shift": {"numericValue": 0.024},
+    "largest-contentful-paint": {
+      "numericValue": 2100
+    },
+    "first-contentful-paint": {
+      "numericValue": 1200
+    },
+    "total-blocking-time": {
+      "numericValue": 120
+    },
+    "cumulative-layout-shift": {
+      "numericValue": 0.024
+    },
     "largest-contentful-paint-element": {
       "details": {
         "type": "list",
         "items": [
-          {"type": "table", "items": [{"node": {"type": "node", "selector": "main > img.hero", "snippet": "<img class=\"hero\" src=\"/h.jpg\">", "nodeLabel": "Hero"}}]},
-          {"type": "table", "items": [{"phase": "TTFB", "timing": 300}]}
+          {
+            "type": "table",
+            "items": [
+              {
+                "node": {
+                  "type": "node",
+                  "selector": "main > img.hero",
+                  "snippet": "<img class=\"hero\" src=\"/h.jpg\">",
+                  "nodeLabel": "Hero"
+                }
+              }
+            ]
+          },
+          {
+            "type": "table",
+            "items": [
+              {
+                "phase": "TTFB",
+                "timing": 300
+              }
+            ]
+          }
         ]
       }
     },
-    "long-tasks": {"details": {"type": "table", "items": [{"duration": 212, "startTime": 300}, {"duration": 80, "startTime": 900}]}},
-    "layout-shifts": {"details": {"type": "table", "items": [
-      {"node": {"type": "node", "selector": "#promo-banner", "snippet": "<div id=\"promo-banner\">"}, "score": 0.02},
-      {"node": {"type": "node", "selector": "nav.main", "snippet": "<nav class=\"main\">"}, "score": 0.004}
-    ]}}
+    "long-tasks": {
+      "details": {
+        "type": "table",
+        "items": [
+          {
+            "duration": 212,
+            "startTime": 300
+          },
+          {
+            "duration": 80,
+            "startTime": 900
+          }
+        ]
+      }
+    },
+    "layout-shifts": {
+      "details": {
+        "type": "table",
+        "items": [
+          {
+            "node": {
+              "type": "node",
+              "selector": "#promo-banner",
+              "snippet": "<div id=\"promo-banner\">"
+            },
+            "score": 0.02
+          },
+          {
+            "node": {
+              "type": "node",
+              "selector": "nav.main",
+              "snippet": "<nav class=\"main\">"
+            },
+            "score": 0.004
+          }
+        ]
+      }
+    },
+    "network-requests": {
+      "id": "network-requests",
+      "title": "Network Requests",
+      "score": 1,
+      "scoreDisplayMode": "informative",
+      "details": {
+        "type": "table",
+        "headings": [
+          {
+            "key": "url",
+            "valueType": "url",
+            "label": "URL"
+          }
+        ],
+        "items": [
+          {
+            "url": "https://www.example.com/",
+            "protocol": "h2",
+            "cache": "none",
+            "finished": true,
+            "transferSize": 1000,
+            "resourceSize": 1000,
+            "statusCode": 200,
+            "mimeType": "text/html",
+            "resourceType": "Document",
+            "priority": "High",
+            "sessionTargetType": "page",
+            "rendererStartTime": 1.0,
+            "networkRequestTime": 1.0,
+            "networkEndTime": 5.0
+          },
+          {
+            "url": "https://www.example.com/hero.jpg",
+            "protocol": "h2",
+            "cache": "none",
+            "finished": true,
+            "transferSize": 1000,
+            "resourceSize": 1000,
+            "statusCode": 200,
+            "mimeType": "image/jpeg",
+            "resourceType": "Image",
+            "priority": "High",
+            "sessionTargetType": "page",
+            "rendererStartTime": 1.0,
+            "networkRequestTime": 1.0,
+            "networkEndTime": 5.0,
+            "isLinkPreload": true
+          },
+          {
+            "url": "https://www.example.com/font.woff2",
+            "protocol": "h2",
+            "cache": "none",
+            "finished": true,
+            "transferSize": 1000,
+            "resourceSize": 1000,
+            "statusCode": 200,
+            "mimeType": "text/plain",
+            "resourceType": "Font",
+            "priority": "High",
+            "sessionTargetType": "page",
+            "rendererStartTime": 1.0,
+            "networkRequestTime": 1.0,
+            "networkEndTime": 5.0,
+            "isLinkPreload": true
+          },
+          {
+            "url": "https://www.example.com/font.woff2",
+            "protocol": "h2",
+            "cache": "none",
+            "finished": true,
+            "transferSize": 1000,
+            "resourceSize": 1000,
+            "statusCode": 200,
+            "mimeType": "text/plain",
+            "resourceType": "Font",
+            "priority": "High",
+            "sessionTargetType": "page",
+            "rendererStartTime": 1.0,
+            "networkRequestTime": 1.0,
+            "networkEndTime": 5.0
+          },
+          {
+            "url": "https://www.example.com/app.js",
+            "protocol": "h2",
+            "cache": "memory",
+            "finished": true,
+            "transferSize": 1000,
+            "resourceSize": 1000,
+            "statusCode": 200,
+            "mimeType": "text/plain",
+            "resourceType": "Script",
+            "priority": "High",
+            "sessionTargetType": "page",
+            "rendererStartTime": 1.0,
+            "networkRequestTime": 1.0,
+            "networkEndTime": 5.0
+          },
+          {
+            "url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==",
+            "protocol": "h2",
+            "cache": "none",
+            "finished": true,
+            "transferSize": 1000,
+            "resourceSize": 1000,
+            "statusCode": 200,
+            "mimeType": "text/plain",
+            "resourceType": "Image",
+            "priority": "High",
+            "sessionTargetType": "page",
+            "rendererStartTime": 1.0,
+            "networkRequestTime": 1.0,
+            "networkEndTime": 5.0
+          },
+          {
+            "url": "https://tag.partner.net/gtm.js",
+            "protocol": "h2",
+            "cache": "none",
+            "finished": true,
+            "transferSize": 1000,
+            "resourceSize": 1000,
+            "statusCode": 200,
+            "mimeType": "text/plain",
+            "resourceType": "Script",
+            "priority": "High",
+            "sessionTargetType": "page",
+            "rendererStartTime": 1.0,
+            "networkRequestTime": 1.0,
+            "networkEndTime": 5.0,
+            "entity": "Partner"
+          }
+        ],
+        "debugData": {
+          "type": "debugdata",
+          "networkStartTimeTs": 1000,
+          "initiators": []
+        }
+      }
+    }
   }
 }

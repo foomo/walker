@@ -26,6 +26,7 @@ func checkAcrossPages(rules *sitecheck.Rules, results []PageResult, opts Validat
 	checkSubresources(rules, results, opts)
 	checkParity(rules, results, opts)
 	checkRendered(rules, results, opts)
+	checkConsole(rules, results, opts)
 	checkTTFB(rules, results, opts)
 	checkVitals(rules, results, opts)
 }
@@ -126,7 +127,7 @@ func checkSubresources(rules *sitecheck.Rules, results []PageResult, opts Valida
 }
 
 // fetchResponse requests a url and keeps what the rules read of the response.
-// The body is read only for a 2xx html response and only when a rule needs it,
+// The body is read only for a 2xx html, css or image response and only when a rule needs it,
 // and a failure to read it is returned apart so the evidence stays usable.
 func fetchResponse(client *http.Client, target string, headers http.Header, names []string, withBody bool, opts ValidateOptions) (evidence *vo.ResponseEvidence, body []byte, bodyErr, err error) {
 	resp, err := getWith(client, target, opts, headers)
@@ -141,6 +142,7 @@ func fetchResponse(client *http.Client, target string, headers http.Header, name
 	contentType, limit := strings.ToLower(resp.Header.Get("Content-Type")), int64(maxBodyBytes)
 	switch {
 	case strings.Contains(contentType, "html"):
+	case strings.Contains(contentType, "css"):
 	case strings.HasPrefix(contentType, "image/"):
 		limit = maxImageBytes
 	default:

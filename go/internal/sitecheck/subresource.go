@@ -201,6 +201,8 @@ func (t SubresourceTarget) CheckSubresource(ev vo.ResponseEvidence, body []byte)
 		return t.located(t.rule.checkCanonical(t.URL, ev, body))
 	case "image":
 		return t.located(t.rule.checkImage(t.URL, ev, body, t.Declared))
+	case "font-display":
+		return t.located(t.rule.checkFontDisplay(t.URL, ev, body))
 	}
 	findings, _ := t.rule.evaluate(t.rule.Check, ev)
 	return t.located(findings)
@@ -208,7 +210,7 @@ func (t SubresourceTarget) CheckSubresource(ev vo.ResponseEvidence, body []byte)
 
 // NeedsBody reports whether the check reads the response body.
 func (t SubresourceTarget) NeedsBody() bool {
-	return t.rule.Check == "canonical" || t.rule.Check == "image"
+	return t.rule.Check == "canonical" || t.rule.Check == "image" || t.rule.Check == "font-display"
 }
 
 // Failed is the finding for a subresource that could not be fetched.

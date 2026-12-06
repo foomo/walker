@@ -18,7 +18,8 @@ func TestWebVitalsExample(t *testing.T) {
 	}
 	assert.Equal(t, map[string]string{
 		"home-vitals-mobile": "web-vitals", "home-vitals-desktop": "web-vitals",
-		"listing-vitals": "web-vitals", "server-response": "ttfb",
+		"listing-vitals": "web-vitals", "home-network": "web-vitals", "server-response": "ttfb",
+		"no-unused-preload": "console", "font-display": "subresource",
 	}, got)
 
 	pages := []string{"https://www.example.com/", "https://www.example.com/fr/c/b", "https://www.example.com/de/c/z", "https://www.example.com/de/c/a"}
@@ -33,6 +34,7 @@ func TestWebVitalsExample(t *testing.T) {
 		{"home-vitals-desktop", "https://www.example.com/", "desktop"},
 		{"listing-vitals", "https://www.example.com/de/c/a", "mobile"},
 		{"listing-vitals", "https://www.example.com/fr/c/b", "mobile"},
+		{"home-network", "https://www.example.com/", "mobile"},
 	}, picks, "one listing page per language")
 	assert.Equal(t, 5, targets[0].VitalsPlan().Runs)
 
@@ -44,5 +46,20 @@ func TestWebVitalsExample(t *testing.T) {
 	requests, warmup := ttfb[0].TTFBPlan()
 	assert.Equal(t, 20, requests)
 	assert.Equal(t, 1, warmup)
-	assert.Equal(t, 800*time.Millisecond, *r.List[3].MaxTTFB)
+	for i := range r.List {
+		if r.List[i].ID == "server-response" {
+			assert.Equal(t, 800*time.Millisecond, *r.List[i].MaxTTFB)
+		}
+	}
+
+	network := targets[len(targets)-1]
+	assert.Equal(t, 1, network.VitalsPlan().Runs, "shares the audit of the other home rules")
+	assert.Equal(t, []string{"no-unused-preload"}, func() (ids []string) {
+		for _, c := range r.SelectPages("console", pages) {
+			if len(ids) == 0 || ids[len(ids)-1] != c.Rule {
+				ids = append(ids, c.Rule)
+			}
+		}
+		return
+	}())
 }

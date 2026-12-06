@@ -6,6 +6,11 @@
 # Run it on a list that holds every URL in every variant (apex and www,
 # http and https, mixed case, trailing slash):
 #   validator validate --checks canonical-host.checks.yaml --list urls.txt
+# or let walker spell every canonical URL wrong in every combination - the other
+# scheme, the apex, upper case and a trailing slash - and list only the canonical ones:
+#   validator validate --checks canonical-host.checks.yaml \
+#     --variants scheme,host=example.com,case,slash --list canonical-urls.txt
+# The rendered rule at the end takes a browser: --chrome auto or --lightpanda auto.
 ownhosts: ["example.com", "*.example.com"]
 hosts: [example.com, www.example.com]
 probes:
@@ -56,11 +61,16 @@ rules:
     verify: true
     names: [example.com, www.example.com]
 
-  # the apex serves no files of its own
+  # the apex serves no files of its own: a 301 to the same file on www
   - id: apex-redirects-files
-    type: status
-    expect: [301]
-    when: {kind: probe, hop: redirect, host: example.com}
+    type: redirect
+    from: any
+    max-hops: 1
+    code: 301
+    target:
+      scheme: https
+      host: www.example.com
+    when: {kind: probe, host: example.com}
 
   # nothing a page or a sitemap publishes names the apex or http
   - id: no-apex-references
@@ -77,3 +87,16 @@ rules:
     follow: true
     when: {kind: probe, host: www.example.com}
     forbid-url: '^http://([a-z0-9-]+\.)*example\.com(/|$)|^https://example\.com(/|$)'
+
+  # what a script writes into the page counts too: the rendered page publishes
+  # the same urls as the raw html, so the rule above covers both
+  - id: rendered-references-as-raw
+    type: rendered
+    when: {url: '^https://www\.example\.com/'}
+    expect: same
+    sources:
+      - {select: 'link[rel=canonical]', attr: href}
+      - {select: 'link[rel=alternate][hreflang]', attr: href}
+      - {select: 'meta[property="og:url"]', attr: content}
+      - {select: 'script[type="application/ld+json"]', jsonld: [url, "@id", item]}
+      - {select: 'a[href]', attr: href}

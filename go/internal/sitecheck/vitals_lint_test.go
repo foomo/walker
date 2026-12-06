@@ -32,6 +32,12 @@ func TestWebVitalsLint(t *testing.T) {
 		{"bad lcp-element regex", "    type: web-vitals\n    sample: 1\n    lcp-element: {forbid: [\"(\"]}\n", "regex"},
 		{"bad forbid-shift regex", "    type: web-vitals\n    sample: 1\n    forbid-shift: [\"[\"]\n", "regex"},
 		{"bad group-by regex", "    type: web-vitals\n    sample: 1\n    max-lcp: 2s\n    group-by: \"(\"\n", "regex"},
+		{"origins are a budget", "    type: web-vitals\n    sample: 1\n    allow-origins: [www.example.com]\n", ""},
+		{"duplicates are a budget", "    type: web-vitals\n    sample: 1\n    max-duplicate-downloads: 0\n", ""},
+		{"preloaded lcp is a budget", "    type: web-vitals\n    sample: 1\n    lcp-element: {preloaded: true}\n", ""},
+		{"empty origin", "    type: web-vitals\n    sample: 1\n    allow-origins: [\"\"]\n", "allow-origins"},
+		{"negative duplicates", "    type: web-vitals\n    sample: 1\n    max-duplicate-downloads: -1\n", "max-duplicate-downloads"},
+		{"origins on another rule", "    type: status\n    expect: \"200\"\n    allow-origins: [x.com]\n", "only for web-vitals"},
 		{"web-vitals key on another rule", "    type: status\n    expect: \"200\"\n    runs: 3\n", "only for web-vitals"},
 	}
 	for _, c := range cases {

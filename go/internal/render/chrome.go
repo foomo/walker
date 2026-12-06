@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/foomo/walker/go/internal/sitecheck"
 )
 
 // Viewport is the window size of the browser, 0 leaves Chrome's default.
@@ -76,6 +78,23 @@ func New(name string) (*Chrome, error) {
 // Render returns the html of the page after its scripts ran. Of the header only
 // the user agent is used, Chrome takes no other request header on its command line.
 func (c *Chrome) Render(ctx context.Context, target string, header http.Header) ([]byte, error) {
+	html, _, err := c.run(ctx, target, header, false)
+	return html, err
+}
+
+// Console loads the page like Render and returns what it wrote to the console,
+// the warnings of the browser itself included (a preload that was not used).
+// Chrome does not tell the level of a message of a web page on its command
+// line, so the messages are all there is, judged by their text.
+func (c *Chrome) Console(ctx context.Context, target string, header http.Header) ([]sitecheck.ConsoleMessage, error) {
+	_, stderr, err := c.run(ctx, target, header, true)
+	if err != nil {
+		return nil, err
+	}
+	return parseConsole(stderr), nil
+}
+
+func (c *Chrome) run(ctx context.Context, target string, header http.Header, logConsole bool) (html []byte, stderrOut string, err error) {
 	timeout := c.Timeout
 	if timeout <= 0 {
 		timeout = time.Minute
@@ -89,7 +108,7 @@ func (c *Chrome) Render(ctx context.Context, target string, header http.Header) 
 
 	profile, err := os.MkdirTemp("", "walker-chrome-")
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	defer os.RemoveAll(profile)
 
@@ -99,6 +118,9 @@ func (c *Chrome) Render(ctx context.Context, target string, header http.Header) 
 		"--user-data-dir=" + profile,
 		"--virtual-time-budget=" + strconv.Itoa(int(budget.Milliseconds())),
 		"--dump-dom",
+	}
+	if logConsole {
+		args = append(args, "--enable-logging=stderr", "--v=0")
 	}
 	if ua := header.Get("User-Agent"); ua != "" {
 		args = append(args, "--user-agent="+ua)
@@ -116,14 +138,14 @@ func (c *Chrome) Render(ctx context.Context, target string, header http.Header) 
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {
-			return nil, fmt.Errorf("render %s: %w", target, ctx.Err())
+			return nil, "", fmt.Errorf("render %s: %w", target, ctx.Err())
 		}
-		return nil, fmt.Errorf("render %s: %w: %s", target, err, lastLine(stderr.String()))
+		return nil, "", fmt.Errorf("render %s: %w: %s", target, err, lastLine(stderr.String()))
 	}
 	if stdout.Len() == 0 {
-		return nil, fmt.Errorf("render %s: the browser returned no html", target)
+		return nil, "", fmt.Errorf("render %s: the browser returned no html", target)
 	}
-	return stdout.Bytes(), nil
+	return stdout.Bytes(), stderr.String(), nil
 }
 
 func lastLine(s string) string {

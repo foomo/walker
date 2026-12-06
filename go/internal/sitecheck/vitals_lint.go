@@ -17,7 +17,8 @@ func lintVitalsKeys(rule *Rule, add func(string, string, ...any)) {
 			"send-headers": rule.SendHeaders, "max-lcp": rule.MaxLCP != nil, "max-fcp": rule.MaxFCP != nil,
 			"max-tbt": rule.MaxTBT != nil, "max-lcp-worst": rule.MaxLCPWorst != nil, "max-task": rule.MaxTask != nil,
 			"max-cls": rule.MaxCLS != nil, "min-score": rule.MinScore != nil, "lcp-element": rule.LCPElement != nil,
-			"forbid-shift": len(rule.ForbidShift) > 0,
+			"forbid-shift": len(rule.ForbidShift) > 0, "allow-origins": len(rule.AllowOrigins) > 0,
+			"max-duplicate-downloads": rule.MaxDuplicateDownloads != nil,
 		} {
 			if set {
 				add(key, "%s is only for web-vitals rules", key)
@@ -87,10 +88,18 @@ func lintWebVitals(rule *Rule, add func(string, string, ...any)) {
 		}
 		rule.shiftForbidRe = append(rule.shiftForbidRe, re)
 	}
-	hasBudget := rule.MaxLCP != nil || rule.MaxFCP != nil || rule.MaxTBT != nil || rule.MaxLCPWorst != nil ||
+	for _, entry := range rule.AllowOrigins {
+		if strings.TrimSpace(entry) == "" {
+			add("allow-origins", "allow-origins must not have an empty entry")
+		}
+	}
+	if rule.MaxDuplicateDownloads != nil && *rule.MaxDuplicateDownloads < 0 {
+		add("max-duplicate-downloads", "max-duplicate-downloads must not be negative")
+	}
+	hasBudget := len(rule.AllowOrigins) > 0 || rule.MaxDuplicateDownloads != nil || rule.MaxLCP != nil || rule.MaxFCP != nil || rule.MaxTBT != nil || rule.MaxLCPWorst != nil ||
 		rule.MaxTask != nil || rule.MaxCLS != nil || rule.MinScore != nil || rule.LCPElement != nil || len(rule.ForbidShift) > 0
 	if !hasBudget {
-		add("", "web-vitals rule needs a budget: one of max-lcp, max-fcp, max-tbt, max-cls, min-score, max-lcp-worst, max-task, lcp-element, forbid-shift")
+		add("", "web-vitals rule needs a budget: one of max-lcp, max-fcp, max-tbt, max-cls, min-score, max-lcp-worst, max-task, lcp-element, forbid-shift, allow-origins, max-duplicate-downloads")
 	}
 }
 
@@ -115,4 +124,6 @@ func lintTTFB(rule *Rule, add func(string, string, ...any)) {
 type ElementRule struct {
 	AllowTags StringList `yaml:"allow-tags"`
 	Forbid    StringList `yaml:"forbid"`
+	// Preloaded asks that the element is an image fetched by a link preload
+	Preloaded bool `yaml:"preloaded"`
 }
