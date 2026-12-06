@@ -20,7 +20,7 @@ broken:
 | `longest task 210ms, at most 150ms (mobile)` | `max-task`: a main-thread task of any run was too long |
 | `LCP element div (…) is not one of img, h1` / `… matches forbidden "consent"` | `lcp-element`: the largest paint is not the hero image or heading, but a consent layer or a late component |
 | `layout shift 0.08 from #promo-banner matches forbidden "banner"` | `forbid-shift`: a named element shifted the layout |
-| `lighthouse 11.7.1 ran, the rule wants major version 12` | `lighthouse-major` does not match the installed Lighthouse |
+| `lighthouse 11.7.1 ran, the rule wants major version 13` | `lighthouse-major` does not match the installed Lighthouse |
 | `lighthouse output has no long-tasks audit` | this Lighthouse did not report the audit a budget needs |
 | `cannot run: … which takes --lighthouse` | there was no Lighthouse; a rule that cannot run fails, it never passes unchecked |
 | `lighthouse: request failed: … NO_FCP: …` | Lighthouse could not measure the page (nothing painted, the page did not load) |
@@ -39,13 +39,15 @@ and `max-task` are the lab proxies; a scripted Lighthouse user flow or field dat
 Where the validator runs (your machine and the CI job):
 
 ```sh
-npm install -g lighthouse@12     # needs a current Node LTS
+npm install -g lighthouse@13     # or @12; needs a current Node LTS
 lighthouse --version
 ```
 and a Chrome or Chromium (any that knows `--headless=new`, Chrome 109 or newer).
 Pin the Lighthouse major version, with the same `lighthouse-major` in the rule:
 other majors report other audits and score differently, so numbers of two majors
-cannot be compared.
+cannot be compared. Walker reads Lighthouse 12 and 13. The element of the largest
+paint (`lcp-element`) comes from the audit `largest-contentful-paint-element` in
+12, which 13 removed, and from the node of `lcp-breakdown-insight` in 13.
 
 Walker finds Lighthouse with `--lighthouse <path>`, or with `--lighthouse auto`,
 which takes `$LIGHTHOUSE_BIN` and then `lighthouse` on the `PATH`. It never falls
@@ -66,7 +68,7 @@ rules:
     when: {url: '^https://www\.example\.com/$'}   # which pages
     form-factor: mobile                            # or desktop
     runs: 5                                        # audits per page, the median counts
-    lighthouse-major: 12
+    lighthouse-major: 13
     max-lcp: 2.5s
     max-lcp-worst: 4s
     max-cls: 0.1
@@ -157,7 +159,7 @@ web-vitals:
     - uses: actions/checkout@v4
     - uses: actions/setup-node@v4
       with: {node-version: 22}
-    - run: npm install -g lighthouse@12
+    - run: npm install -g lighthouse@13
     - name: Install the validator
       run: |
         curl -fsSL -o validator https://github.com/foomo/walker/releases/download/go/vX.Y.Z/validator_linux_amd64
@@ -185,7 +187,7 @@ web-vitals:
   timeout: 30 minutes
   script:
     - apt-get update && apt-get install -y --no-install-recommends chromium curl ca-certificates
-    - npm install -g lighthouse@12
+    - npm install -g lighthouse@13
     - curl -fsSL -o validator https://github.com/foomo/walker/releases/download/go/vX.Y.Z/validator_linux_amd64
     - chmod +x validator
     - ./validator validate --spec spec --tag web-vitals --lighthouse auto --chrome auto --chrome-arg=--no-sandbox --base-url "$PREVIEW_URL" --list spec/fixtures.txt --format junit --output vitals.xml
@@ -199,7 +201,7 @@ Your own CI image, if you run in a container:
 ```dockerfile
 FROM node:22-bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends chromium ca-certificates \
- && rm -rf /var/lib/apt/lists/* && npm install -g lighthouse@12
+ && rm -rf /var/lib/apt/lists/* && npm install -g lighthouse@13
 COPY validator /usr/local/bin/validator
 ENV CHROME_BIN=/usr/bin/chromium
 ```
@@ -253,10 +255,10 @@ audit the rules need.
 |---|---|
 | `lighthouse "…" not found, name one with --lighthouse or $LIGHTHOUSE_BIN` | not installed, or not on the `PATH` of the job; `lighthouse --version` first |
 | `cannot run: … which takes --lighthouse` | the flag is missing; the rule fails instead of passing |
-| `lighthouse … ran, the rule wants major version 12` | the installed major differs; install `lighthouse@12` or change the rule on purpose |
+| `lighthouse … ran, the rule wants major version 13` | the installed major differs; install `lighthouse@13` or change the rule on purpose |
 | `lighthouse: request failed: … NO_FCP` | the page painted nothing: a blank page, a block page, a redirect loop; open it with the same user agent and headers |
 | `… exit status 1: … Chrome …` | Chrome did not start: `--chrome-arg=--no-sandbox` in a container or as root, `--chrome-arg=--disable-dev-shm-usage` with a small `/dev/shm`, or `--chrome` names a path that is not a browser |
 | `timed out after 3m0s` | a slow page or a loaded runner; `--lighthouse-timeout 6m`, fewer pages |
-| `lighthouse output has no … audit` | this Lighthouse does not report that audit (newer versions reorganise audits); pin `lighthouse-major`, run the setup check above |
+| `lighthouse output has no … audit` | this Lighthouse does not report an audit a budget needs (Lighthouse reorganises audits between majors); pin `lighthouse-major` to 12 or 13, run the setup check above, and send the audit id if it is another one |
 | the numbers differ between local and CI | different machine, load and network; compare runs on one machine only |
 | `LCP 1s, at most 1s` | the finding rounds to the millisecond; the value is just over the budget |

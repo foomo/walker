@@ -1,0 +1,104 @@
+{
+  "lighthouseVersion": "13.7.0",
+  "categories": {
+    "performance": {
+      "score": 0.87
+    }
+  },
+  "audits": {
+    "largest-contentful-paint": {
+      "numericValue": 2100
+    },
+    "first-contentful-paint": {
+      "numericValue": 1200
+    },
+    "total-blocking-time": {
+      "numericValue": 120
+    },
+    "cumulative-layout-shift": {
+      "numericValue": 0.024
+    },
+    "long-tasks": {
+      "details": {
+        "type": "table",
+        "items": [
+          {
+            "duration": 212,
+            "startTime": 300
+          },
+          {
+            "duration": 80,
+            "startTime": 900
+          }
+        ]
+      }
+    },
+    "layout-shifts": {
+      "details": {
+        "type": "table",
+        "items": [
+          {
+            "node": {
+              "type": "node",
+              "selector": "#promo-banner",
+              "snippet": "<div id=\"promo-banner\">"
+            },
+            "score": 0.02
+          },
+          {
+            "node": {
+              "type": "node",
+              "selector": "nav.main",
+              "snippet": "<nav class=\"main\">"
+            },
+            "score": 0.004
+          }
+        ]
+      }
+    },
+    "lcp-breakdown-insight": {
+      "scoreDisplayMode": "informative",
+      "score": null,
+      "details": {
+        "type": "list",
+        "items": [
+          {
+            "type": "table",
+            "headings": [
+              {
+                "key": "label",
+                "valueType": "text"
+              },
+              {
+                "key": "duration",
+                "valueType": "ms"
+              }
+            ],
+            "items": [
+              {
+                "subpart": "timeToFirstByte",
+                "label": "Time to first byte",
+                "duration": 300
+              },
+              {
+                "subpart": "resourceLoadDelay",
+                "label": "Resource load delay",
+                "duration": 400
+              },
+              {
+                "subpart": "resourceLoadDuration",
+                "label": "Resource load duration",
+                "duration": 900
+              },
+              {
+                "subpart": "elementRenderDelay",
+                "label": "Element render delay",
+                "duration": 500
+              }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}

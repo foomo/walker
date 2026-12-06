@@ -214,11 +214,23 @@ func (r *report) metrics() sitecheck.Metrics {
 		missing("categories.performance")
 	}
 
-	if a, ok := r.Audits["largest-contentful-paint-element"]; !ok || a.unusable() {
+	// Lighthouse 13 dropped largest-contentful-paint-element, its insight
+	// carries the element; the audit of 12 stays the first choice
+	measured := false
+	for _, id := range []string{"largest-contentful-paint-element", "lcp-breakdown-insight"} {
+		a, ok := r.Audits[id]
+		if !ok || a.unusable() {
+			continue
+		}
+		measured = true
+		if node := firstNode(a.Details["items"]); node != nil {
+			el := element(node)
+			m.LCPElement = &el
+			break
+		}
+	}
+	if !measured {
 		missing("largest-contentful-paint-element")
-	} else if node := firstNode(a.Details["items"]); node != nil {
-		el := element(node)
-		m.LCPElement = &el
 	}
 	if a, ok := r.Audits["long-tasks"]; !ok || a.unusable() {
 		missing("long-tasks")
@@ -258,7 +270,8 @@ func items(details map[string]any) []map[string]any {
 }
 
 // firstNode finds the first element anywhere in the items of an audit: its
-// nesting differs between Lighthouse versions (a table inside a list).
+// nesting differs between Lighthouse versions (a table inside a list, or the
+// element itself as an item).
 func firstNode(v any) map[string]any {
 	switch v := v.(type) {
 	case []any:
@@ -268,6 +281,9 @@ func firstNode(v any) map[string]any {
 			}
 		}
 	case map[string]any:
+		if v["type"] == "node" {
+			return v
+		}
 		if node, ok := v["node"].(map[string]any); ok {
 			return node
 		}

@@ -14,7 +14,7 @@ rules:
     when: {url: '^https://www\.example\.com/$'}
     form-factor: mobile
     runs: 5
-    lighthouse-major: 12
+    lighthouse-major: 13
     max-lcp: 2.5s
     max-lcp-worst: 4s
     max-cls: 0.1
@@ -32,7 +32,7 @@ rules:
     when: {url: '^https://www\.example\.com/$'}
     form-factor: desktop
     runs: 5
-    lighthouse-major: 12
+    lighthouse-major: 13
     max-lcp: 2.5s
     max-lcp-worst: 4s
     max-cls: 0.1

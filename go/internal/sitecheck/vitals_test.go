@@ -86,7 +86,7 @@ func TestCheckVitals_LCPElement(t *testing.T) {
 
 func TestCheckVitals_NoLCPElementIsAFinding(t *testing.T) {
 	rule := targetOf(t, "web-vitals", "    lcp-element: {allow-tags: [img]}\n")
-	assert.Equal(t, []string{"lighthouse output has no largest-contentful-paint-element audit"},
+	assert.Equal(t, []string{"lighthouse output has no largest-contentful-paint-element (Lighthouse 12) or lcp-breakdown-insight (Lighthouse 13) audit"},
 		messages(rule.CheckVitals([]Metrics{{Missing: []string{"largest-contentful-paint-element"}}})))
 	assert.Equal(t, []string{"no LCP element was reported"}, messages(rule.CheckVitals([]Metrics{{}})))
 }

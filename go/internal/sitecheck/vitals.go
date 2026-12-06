@@ -148,7 +148,7 @@ func (t PageTarget) CheckVitals(runs []Metrics) []vo.CheckFinding {
 			if slices.Contains(m.Missing, audit) {
 				if !reported[audit] {
 					reported[audit] = true
-					out = append(out, rule.finding(t.URL, "lighthouse output has no %s audit", audit))
+					out = append(out, rule.finding(t.URL, "lighthouse output has no %s audit", auditLabel(audit)))
 				}
 				return true
 			}
@@ -247,4 +247,13 @@ func (t PageTarget) checkLCPElement(runs []Metrics) []vo.CheckFinding {
 		out = append(out, rule.finding(t.URL, "LCP element differs between runs: %s", strings.Join(selectors, ", ")))
 	}
 	return out
+}
+
+// auditLabel names an audit as the user will look for it: the LCP element is
+// another audit in each Lighthouse major
+func auditLabel(id string) string {
+	if id == "largest-contentful-paint-element" {
+		return id + " (Lighthouse 12) or lcp-breakdown-insight (Lighthouse 13)"
+	}
+	return id
 }

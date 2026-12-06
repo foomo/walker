@@ -279,3 +279,46 @@ func TestAuditedButErroredAuditsAreMissing(t *testing.T) {
 	assert.NotContains(t, got.Missing, "long-tasks", "a page without long tasks is the good case")
 	assert.Zero(t, got.LongestTask)
 }
+
+func TestAuditReadsTheLCPElementOfLighthouse13(t *testing.T) {
+	bin := newFake(t, fake{fixture: "lhr-13.json"})
+	got, err := (&Lighthouse{Path: bin.path}).Audit(context.Background(), "http://t/", sitecheck.AuditOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, "13.7.0", got.Version)
+	assert.Empty(t, got.Missing, "Lighthouse 13 has no largest-contentful-paint-element, the insight replaces it")
+	assert.Equal(t, &vo.VitalsElement{Tag: "img", Selector: "main > img.hero", Snippet: `<img class="hero" src="/h.jpg">`}, got.LCPElement)
+}
+
+func TestAuditLighthouse13WithoutAnLCPNode(t *testing.T) {
+	bin := newFake(t, fake{fixture: "lhr-13-no-node.json"})
+	got, err := (&Lighthouse{Path: bin.path}).Audit(context.Background(), "http://t/", sitecheck.AuditOptions{})
+	require.NoError(t, err)
+	assert.Nil(t, got.LCPElement, "the insight ran and named no element")
+	assert.NotContains(t, got.Missing, "largest-contentful-paint-element")
+
+	notApplicable := newFake(t, fake{raw: `{"lighthouseVersion":"13.7.0","audits":{"lcp-breakdown-insight":{"scoreDisplayMode":"notApplicable","score":null}}}`})
+	got, err = (&Lighthouse{Path: notApplicable.path}).Audit(context.Background(), "http://t/", sitecheck.AuditOptions{})
+	require.NoError(t, err)
+	assert.Nil(t, got.LCPElement)
+	assert.NotContains(t, got.Missing, "largest-contentful-paint-element")
+}
+
+func TestAuditLCPElementNeedsOneOfTheAudits(t *testing.T) {
+	neither := newFake(t, fake{raw: `{"lighthouseVersion":"13.7.0","audits":{}}`})
+	got, err := (&Lighthouse{Path: neither.path}).Audit(context.Background(), "http://t/", sitecheck.AuditOptions{})
+	require.NoError(t, err)
+	assert.Contains(t, got.Missing, "largest-contentful-paint-element")
+
+	errored := newFake(t, fake{raw: `{"lighthouseVersion":"13.7.0","audits":{"lcp-breakdown-insight":{"errorMessage":"trace failed","score":null}}}`})
+	got, err = (&Lighthouse{Path: errored.path}).Audit(context.Background(), "http://t/", sitecheck.AuditOptions{})
+	require.NoError(t, err)
+	assert.Contains(t, got.Missing, "largest-contentful-paint-element", "an insight that errored measured nothing")
+
+	oldWins := newFake(t, fake{raw: `{"lighthouseVersion":"12.3.0","audits":{
+		"largest-contentful-paint-element":{"details":{"type":"list","items":[{"type":"table","items":[{"node":{"selector":"old","snippet":"<h1>"}}]}]}},
+		"lcp-breakdown-insight":{"scoreDisplayMode":"informative","details":{"type":"list","items":[{"type":"node","selector":"new","snippet":"<img>"}]}}}}`})
+	got, err = (&Lighthouse{Path: oldWins.path}).Audit(context.Background(), "http://t/", sitecheck.AuditOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, got.LCPElement)
+	assert.Equal(t, "old", got.LCPElement.Selector, "the audit of Lighthouse 12 stays the first choice")
+}
