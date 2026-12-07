@@ -11,7 +11,7 @@ const paramRules = `
 ownhosts: [www.example.com]
 rules:
   - id: internal-links-have-no-foreign-params
-    tags: [AC-21.14]
+    tags: [reference-params]
     type: reference
     sources:
       - {select: 'a[href]', attr: href}

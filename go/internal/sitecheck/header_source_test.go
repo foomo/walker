@@ -11,7 +11,7 @@ import (
 const headerSourceRules = `
 rules:
   - id: link-header-agrees-with-html
-    tags: [AC-21.4]
+    tags: [header-source]
     type: equal
     normalize: [url]
     optional: true

@@ -1,0 +1,84 @@
+# Layout shift (CLS) checks for a fixture list of pages, mobile and desktop, one listing per
+# language. The markup and font rules need no browser; the web-vitals rules need Lighthouse,
+# the rendered rule needs Chrome:
+#   validator validate --spec spec --tag cls --lighthouse auto --chrome auto \
+#     --base-url https://preview.example.com --list fixtures.txt
+# What a navigation audit cannot see: shifts after a scroll or a click (lazy content further
+# down the page), and anything a person has to judge - walker reports, it does not decide the
+# cause. A scripted user flow (Puppeteer, Lighthouse timespan) or field data covers those.
+# The selectors of the slots and the consent layer are the part a site adapts.
+rules:
+  # an image or video that has no width and height and no inline aspect-ratio. Reads the raw
+  # html: an aspect-ratio that a stylesheet or a class sets is not visible here, so such
+  # elements are findings too - exclude them by selector (a wrapper class) or lower the rule.
+  - id: media-reserves-space
+    tags: [cls, media]
+    type: count
+    select:
+      - 'img:not([width][height]):not([style*="aspect-ratio"])'
+      - 'video:not([width][height]):not([style*="aspect-ratio"])'
+    max: 0
+
+  # a banner or top bar slot arrives in the server html, not from a script. The rendered dom is
+  # compared with the raw one: a count that grows is content that a script injects.
+  - id: banner-slot-is-server-rendered
+    tags: [cls, banner]
+    type: rendered
+    expect: count
+    sources:
+      - {select: '[data-slot="promo-banner"] > *', text: true}
+      - {select: '[data-slot="top-bar"] > *', text: true}
+
+  # no @font-face hides the text while the font loads. This is the first half of a font swap
+  # without a shift; the metric adjustment of the fallback (size-adjust, ascent-override,
+  # descent-override) is not checked. Linked stylesheets only, @import is not followed.
+  - id: font-display-swaps
+    tags: [cls, fonts]
+    type: subresource
+    check: font-display
+    font-display: [swap, optional]
+    select: ['link[rel=stylesheet]']
+    attr: href
+
+  # the budget: the median of five audits, both profiles, one listing page per language
+  - id: cls-mobile
+    tags: [cls, web-vitals, mobile]
+    type: web-vitals
+    when: {url: '/c/'}
+    group-by: '^https://www\.example\.com/(de|fr|it)/'
+    sample: 1
+    form-factor: mobile
+    runs: 5
+    lighthouse-major: 13
+    max-cls: 0.1
+    # Lighthouse names the elements that moved, not what pushed them. A consent layer that
+    # inserts above the content shifts the content, so name the containers that move too.
+    forbid-shift: ['consent|cookie|banner|top-bar|recommend|review']
+
+  - id: cls-desktop
+    tags: [cls, web-vitals, desktop]
+    type: web-vitals
+    when: {url: '/c/'}
+    group-by: '^https://www\.example\.com/(de|fr|it)/'
+    sample: 1
+    form-factor: desktop
+    runs: 5
+    lighthouse-major: 13
+    max-cls: 0.1
+    forbid-shift: ['consent|cookie|banner|top-bar|recommend|review']
+
+  # above 0.05 the largest shifting elements are in the report with their score, so the cause
+  # can be written down. A warning does not fail the run (--fail-on error); it also lists the
+  # shifts of a page that stays under the budget, which is the point.
+  - id: cls-needs-a-cause
+    tags: [cls, web-vitals, mobile]
+    type: web-vitals
+    severity: warning
+    when: {url: '/c/'}
+    group-by: '^https://www\.example\.com/(de|fr|it)/'
+    sample: 1
+    form-factor: mobile
+    runs: 5
+    lighthouse-major: 13
+    max-cls: 0.05
+    forbid-shift: ['.']

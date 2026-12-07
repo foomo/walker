@@ -10,7 +10,7 @@ import (
 func canonicalOfRules(extra string) string {
 	return `rules:
   - id: canonical-is-clean-url
-    tags: [AC-21.10]
+    tags: [canonical-of]
     type: canonical-of
 ` + extra
 }
@@ -58,7 +58,7 @@ func TestCanonicalOf(t *testing.T) {
 			require.NotEmpty(t, out.Findings)
 			assert.Contains(t, out.Findings[0].Message, tc.want)
 			assert.Equal(t, pageURL.String(), out.Findings[0].URL)
-			assert.Equal(t, []string{"AC-21.10"}, out.Findings[0].Tags)
+			assert.Equal(t, []string{"canonical-of"}, out.Findings[0].Tags)
 		})
 	}
 }

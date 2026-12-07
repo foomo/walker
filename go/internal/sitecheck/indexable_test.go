@@ -10,7 +10,7 @@ import (
 const indexableRules = `
 rules:
   - id: canonical-target-indexable
-    tags: [AC-21.5]
+    tags: [indexable]
     type: subresource
     select: ['link[rel=canonical]']
     attr: href
