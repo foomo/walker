@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/andybalholm/cascadia"
 	"github.com/foomo/walker/go/internal/vo"
@@ -31,6 +33,11 @@ func ParseRobots(status int, body []byte) (*Robots, error) {
 	return &Robots{data: data}, nil
 }
 
+// Allows says whether robots.txt lets agent fetch the url.
+func (r *Robots) Allows(agent string, u *url.URL) bool {
+	return r.data.FindGroup(agent).Test(u.RequestURI())
+}
+
 // IsRobots reports whether t is checked against robots.txt instead of being fetched.
 func (t SubresourceTarget) IsRobots() bool {
 	return t.rule.Type == "robots"
@@ -46,7 +53,7 @@ func (t SubresourceTarget) CheckRobots(r *Robots) []vo.CheckFinding {
 		return nil
 	}
 	agent := t.rule.robotsAgent()
-	if r.data.FindGroup(agent).Test(u.RequestURI()) {
+	if r.Allows(agent, u) {
 		return nil
 	}
 	return t.located([]vo.CheckFinding{t.rule.finding(t.URL, "disallowed for %s by robots.txt", agent)})
@@ -81,4 +88,42 @@ func lintRobots(rule *Rule, add func(string, string, ...any)) {
 	if rule.Attr == "" {
 		rule.Attr = "href"
 	}
+}
+
+// RobotsCache reads the robots.txt of each origin once, for as long as ttl
+// (forever if it is 0). A failure is kept as well, so a host that cannot be
+// read is not asked again for every page.
+type RobotsCache struct {
+	fetch   func(robotsURL string) (*Robots, error)
+	ttl     time.Duration
+	mu      sync.Mutex
+	entries map[string]*robotsEntry
+}
+
+type robotsEntry struct {
+	once   sync.Once
+	at     time.Time
+	robots *Robots
+	err    error
+}
+
+func NewRobotsCache(fetch func(robotsURL string) (*Robots, error), ttl time.Duration) *RobotsCache {
+	return &RobotsCache{fetch: fetch, ttl: ttl, entries: map[string]*robotsEntry{}}
+}
+
+// For is the robots.txt that governs the page url.
+func (c *RobotsCache) For(page *url.URL) (*Robots, error) {
+	key := page.Scheme + "://" + page.Host + "/robots.txt"
+	c.mu.Lock()
+	entry := c.entries[key]
+	if entry == nil || c.ttl > 0 && !entry.at.IsZero() && time.Since(entry.at) > c.ttl {
+		entry = &robotsEntry{}
+		c.entries[key] = entry
+	}
+	c.mu.Unlock()
+	entry.once.Do(func() {
+		entry.robots, entry.err = c.fetch(key)
+		entry.at = time.Now()
+	})
+	return entry.robots, entry.err
 }

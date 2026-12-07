@@ -35,12 +35,29 @@ func (r *Rules) EvaluateDocument(doc *goquery.Document, pageURL *url.URL) []vo.C
 	return r.CheckDocument(doc, pageURL).Findings
 }
 
-// CheckDocument is EvaluateDocument that also says which rules ran.
+// CheckDocument is EvaluateDocument that also says which rules ran. It judges
+// a page that answered 200.
 func (r *Rules) CheckDocument(doc *goquery.Document, pageURL *url.URL) Outcome {
+	return r.CheckPage(doc, pageURL, PageContext{})
+}
+
+// CheckPage is CheckDocument for a page with its response: the rules that
+// judge pages answered with other statuses (on-status) and the ones limited
+// by robots.txt or by a noindex run on it.
+func (r *Rules) CheckPage(doc *goquery.Document, pageURL *url.URL, pc PageContext) Outcome {
 	var out Outcome
 	for i := range r.List {
 		rule := &r.List[i]
-		if !r.active(rule) || !rule.appliesTo(doc, pageURL) {
+		if !r.active(rule) {
+			continue
+		}
+		applies, problem := rule.appliesToPage(doc, pageURL, pc)
+		if !applies {
+			continue
+		}
+		if problem != "" {
+			out.Ran = append(out.Ran, rule.ID)
+			out.Findings = append(out.Findings, rule.finding(pageURL.String(), "%s", problem))
 			continue
 		}
 		if rule.Type == "reference" {
@@ -48,7 +65,7 @@ func (r *Rules) CheckDocument(doc *goquery.Document, pageURL *url.URL) Outcome {
 			out.Findings = append(out.Findings, rule.checkReference(doc, pageURL)...)
 			continue
 		}
-		if findings, ran, handled := r.checkContent(rule, doc, pageURL); handled {
+		if findings, ran, handled := r.checkContent(rule, doc, pageURL, pc.headers()); handled {
 			if ran {
 				out.Ran = append(out.Ran, rule.ID)
 			}

@@ -2,8 +2,10 @@ package sitecheck
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -19,6 +21,9 @@ import (
 // regex keeps the first capture group (the whole match without one) of each
 // value and drops the values it does not match.
 type Source struct {
+	// Header reads the lines of a response header of the page, in equal and
+	// text rules: a source that needs no select
+	Header string     `yaml:"header"`
 	Select string     `yaml:"select"`
 	Attr   string     `yaml:"attr"`
 	Text   bool       `yaml:"text"`
@@ -49,8 +54,19 @@ func (s Source) selector() string {
 // values reads the values of the source; numbers and booleans of JSON-LD only
 // count with scalars, the url rules read strings.
 func (s Source) values(doc *goquery.Document, scalars bool) []referenceValue {
+	return s.valuesIn(doc, scalars, nil)
+}
+
+// valuesIn is values for a source that may read the response headers of the page
+func (s Source) valuesIn(doc *goquery.Document, scalars bool, headers http.Header) []referenceValue {
 	var out []referenceValue
 	selector := s.selector()
+	if s.Header != "" {
+		for _, line := range headers[http.CanonicalHeaderKey(s.Header)] {
+			out = append(out, referenceValue{"header " + s.Header, line})
+		}
+		return s.refine(out)
+	}
 	doc.Find(selector).Each(func(_ int, el *goquery.Selection) {
 		switch {
 		case len(s.JSONLD) > 0:
@@ -73,6 +89,11 @@ func (s Source) values(doc *goquery.Document, scalars bool) []referenceValue {
 			}
 		}
 	})
+	return s.refine(out)
+}
+
+// refine applies regex and map to the values read
+func (s Source) refine(out []referenceValue) []referenceValue {
 	if s.re != nil {
 		kept := out[:0]
 		for _, v := range out {
@@ -200,7 +221,13 @@ func (rule *Rule) checkURLValue(subject, label, raw string, resolved *url.URL) [
 	if resolved.Scheme != "http" && resolved.Scheme != "https" || ignored(resolved.String(), rule.Ignore) {
 		return nil
 	}
+	if rule.Own && !ownsHost(rule.When.ownHosts, resolved.Host) {
+		return nil
+	}
 	var out []vo.CheckFinding
+	if rule.paramPolicy {
+		out = append(out, rule.checkParams(subject, label, raw, resolved)...)
+	}
 	if rule.forbidRe != nil && rule.forbidRe.MatchString(resolved.String()) {
 		out = append(out, rule.finding(subject, "%s=%s matches the forbidden pattern", label, raw))
 	}
@@ -209,6 +236,21 @@ func (rule *Rule) checkURLValue(subject, label, raw string, resolved *url.URL) [
 	}
 	if base, err := url.Parse(subject); err == nil && rule.AllowFile != "" && rule.list != nil && !fragmentOnly(raw) && !rule.list.contains(resolved, base) {
 		out = append(out, rule.finding(subject, "%s=%s is not in %s", label, raw, rule.AllowFile))
+	}
+	return out
+}
+
+// checkParams reports every query key of the value that allow-params does not
+// list, each once
+func (rule *Rule) checkParams(subject, label, raw string, resolved *url.URL) []vo.CheckFinding {
+	var out []vo.CheckFinding
+	var seen []string
+	for _, p := range queryPairs(resolved.RawQuery) {
+		if rule.AllowParams.contains(p.key) || slices.Contains(seen, p.key) {
+			continue
+		}
+		seen = append(seen, p.key)
+		out = append(out, rule.finding(subject, "%s=%s has the query parameter %s, only %s are allowed", label, raw, p.key, allowedList(rule.AllowParams)))
 	}
 	return out
 }
@@ -225,8 +267,8 @@ func lintURLPatterns(rule *Rule, add func(string, string, ...any)) {
 			add("require-url", "regex: %v", err)
 		}
 	}
-	if rule.ForbidURL == "" && rule.RequireURL == "" && rule.AllowFile == "" {
-		add("", "needs forbid-url, require-url or allow-file")
+	if rule.ForbidURL == "" && rule.RequireURL == "" && rule.AllowFile == "" && !rule.paramPolicy {
+		add("", "needs forbid-url, require-url, allow-file or allow-params")
 	}
 }
 
@@ -236,13 +278,17 @@ func lintReference(rule *Rule, add func(string, string, ...any)) {
 	} else if rule.ForbidURL != "" || rule.RequireURL != "" {
 		add("self", "self is exclusive with forbid-url and require-url")
 	}
-	if rule.Self && rule.AllowFile != "" {
-		add("self", "self is exclusive with allow-file")
+	if rule.Self && (rule.AllowFile != "" || rule.paramPolicy) {
+		add("self", "self is exclusive with allow-file and allow-params")
 	}
 	if len(rule.Sources) == 0 {
 		add("sources", "sources is required")
 	}
 	for _, s := range rule.Sources {
+		if s.Header != "" {
+			add("sources", "a header source is for equal and text rules, not reference")
+			continue
+		}
 		if _, err := cascadia.Compile(s.Select); err != nil || strings.TrimSpace(s.Select) == "" {
 			add("sources", "invalid selector %q", s.Select)
 		}

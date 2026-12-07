@@ -29,7 +29,7 @@ func TestScrapeTTFB(t *testing.T) {
 	baseURL, _ := url.Parse(server.URL)
 	pool := newClientPool(1, "test", false, false)
 	chanResult := make(chan scrapeResultAndClient, 1)
-	go scrape(pool.clients[0], server.URL+"/start", baseURL, "", nil, nil, nil, nil, chanResult)
+	go scrape(pool.clients[0], server.URL+"/start", baseURL, "", nil, nil, nil, nil, nil, chanResult)
 	result := (<-chanResult).result
 
 	if result.Error != "" {

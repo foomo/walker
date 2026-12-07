@@ -125,6 +125,7 @@ func (w *Walker) scrapeloop() {
 	var robotsGroup *robotstxt.Group
 	var shapeRoot *semanticshape.Root
 	var checks *sitecheck.Rules
+	var robots *sitecheck.RobotsCache
 
 	// scheduling
 	var interval, offset time.Duration
@@ -283,7 +284,7 @@ func (w *Walker) scrapeloop() {
 								jobs[jobURL] = true
 								poolClient.busy = true
 								dispatched[poolClient] = cycle
-								go scrape(poolClient, jobURL, baseURL, groupHeader, scrapeFunc, validationFunc, shapeRoot, checks, w.chanResult)
+								go scrape(poolClient, jobURL, baseURL, groupHeader, scrapeFunc, validationFunc, shapeRoot, checks, robots, w.chanResult)
 								continue JobLoop
 							}
 						}
@@ -360,6 +361,7 @@ func (w *Walker) scrapeloop() {
 			ll.paging = st.conf.Paging
 			shapeRoot = st.shapeRoot
 			checks = st.checks
+			robots = newChecksRobots(st.conf.Agent)
 			ll.includePathPrefixes = st.conf.Target.Paths
 			ignoreRobots = st.conf.IgnoreRobots
 			ll.ignoreQueriesWith = st.conf.IgnoreQueriesWith

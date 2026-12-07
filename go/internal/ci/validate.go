@@ -88,6 +88,7 @@ func fetchAll(root *semanticshape.Root, targets, probes []string, opts ValidateO
 	all := append(slices.Clone(targets), probes...)
 	results := make([]PageResult, len(all))
 	sitemaps := &sitemapCache{}
+	robots := sitecheck.NewRobotsCache(func(robotsURL string) (*sitecheck.Robots, error) { return fetchRobots(client, robotsURL, opts) }, 0)
 	sem := make(chan struct{}, opts.Concurrency)
 	var wg sync.WaitGroup
 	for i, target := range all {
@@ -100,7 +101,7 @@ func fetchAll(root *semanticshape.Root, targets, probes []string, opts ValidateO
 				results[i] = probeURL(client, target, opts, sitemaps)
 				return
 			}
-			results[i] = validatePage(root, client, target, opts)
+			results[i] = validatePage(root, client, target, opts, robots)
 		}()
 	}
 	wg.Wait()
@@ -138,9 +139,12 @@ type loaded struct {
 	// evidence and finalURL are set for urls, once the server answered
 	evidence *vo.ResponseEvidence
 	finalURL *url.URL
+	// errorBody is set when body is the html of an error page that a rule
+	// asked for: the page is still an error
+	errorBody bool
 }
 
-func validatePage(root *semanticshape.Root, client *http.Client, target string, opts ValidateOptions) PageResult {
+func validatePage(root *semanticshape.Root, client *http.Client, target string, opts ValidateOptions, robots *sitecheck.RobotsCache) PageResult {
 	res := PageResult{URL: target}
 	var (
 		page loaded
@@ -157,15 +161,27 @@ func validatePage(root *semanticshape.Root, client *http.Client, target string, 
 		res.Checks, res.Ran = outcome.Findings, outcome.Ran
 		res.Hosts = opts.Checks.HostsOf(page.evidence, nil, nil)
 	}
+	if opts.Checks != nil && page.evidence != nil && len(page.evidence.Hops) > 1 && opts.Checks.WantsRedirectBodies() {
+		checkRedirectBody(client, target, &res, opts, robots)
+	}
 	if err != nil {
 		res.State, res.Reason = StateError, err.Error()
+		if page.errorBody && page.finalURL != nil {
+			if doc, errDoc := goquery.NewDocumentFromReader(bytes.NewReader(page.body)); errDoc == nil {
+				pageURL := *page.finalURL
+				pageURL.User = nil
+				outcome := opts.Checks.CheckPage(doc, &pageURL, pageContext(page.status, page.evidence, robots))
+				res.Checks = append(res.Checks, outcome.Findings...)
+				res.Ran = mergeRan(res.Ran, outcome.Ran)
+			}
+		}
 		return res
 	}
 	if opts.Checks != nil && page.finalURL != nil {
 		if doc, errDoc := goquery.NewDocumentFromReader(bytes.NewReader(page.body)); errDoc == nil {
 			pageURL := *page.finalURL
 			pageURL.User = nil
-			outcome := opts.Checks.CheckDocument(doc, &pageURL)
+			outcome := opts.Checks.CheckPage(doc, &pageURL, pageContext(page.status, page.evidence, robots))
 			res.Checks = append(res.Checks, outcome.Findings...)
 			res.Ran = mergeRan(res.Ran, outcome.Ran)
 			res.Hosts = opts.Checks.HostsOf(page.evidence, doc, &pageURL)
@@ -198,6 +214,47 @@ func validatePage(root *semanticshape.Root, client *http.Client, target string, 
 	}
 	res.State, res.Report = StateValidated, report
 	return res
+}
+
+func pageContext(status int, evidence *vo.ResponseEvidence, robots *sitecheck.RobotsCache) sitecheck.PageContext {
+	pc := sitecheck.PageContext{Status: status, Evidence: evidence}
+	if robots != nil {
+		pc.Robots = robots.For
+	}
+	return pc
+}
+
+// checkRedirectBody judges the answer of a redirect itself, the body the
+// client never sees, with the rules that ask for a 3xx page. It requests the
+// target again without following the redirect.
+func checkRedirectBody(client *http.Client, target string, res *PageResult, opts ValidateOptions, robots *sitecheck.RobotsCache) {
+	if !strings.HasPrefix(target, "http://") && !strings.HasPrefix(target, "https://") {
+		return
+	}
+	once := *client
+	once.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := get(&once, target, opts)
+	if err != nil {
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 300 || resp.StatusCode > 399 || !strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "html") {
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+	if err != nil {
+		return
+	}
+	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
+	if err != nil {
+		return
+	}
+	pageURL := *resp.Request.URL
+	pageURL.User = nil
+	evidence := sitecheck.BuildEvidence(resp, opts.Checks.HeaderNames())
+	outcome := opts.Checks.CheckPage(doc, &pageURL, pageContext(resp.StatusCode, evidence, robots))
+	res.Checks = append(res.Checks, outcome.Findings...)
+	res.Ran = mergeRan(res.Ran, outcome.Ran)
 }
 
 // probeURL fetches a url for the response checks only: any status will do. The
@@ -312,6 +369,11 @@ func fetch(client *http.Client, target string, opts ValidateOptions) (loaded, er
 		page.finalURL = resp.Request.URL
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		if opts.Checks != nil && opts.Checks.WantsStatus(resp.StatusCode) && strings.Contains(strings.ToLower(resp.Header.Get("Content-Type")), "html") {
+			if body, errRead := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes)); errRead == nil {
+				page.body, page.errorBody = body, true
+			}
+		}
 		return page, fmt.Errorf("the page returned %d %s", resp.StatusCode, http.StatusText(resp.StatusCode))
 	}
 	if ct := resp.Header.Get("Content-Type"); ct != "" && !strings.Contains(strings.ToLower(ct), "html") {

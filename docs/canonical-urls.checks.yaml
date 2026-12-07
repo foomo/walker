@@ -1,0 +1,73 @@
+# What a canonical link has to be, derived from the url of the page: the url
+# without every query parameter that does not select content, the kept ones
+# sorted. No list of expected canonicals is needed.
+#
+# Run it on parameter urls (filters, sorting, tracking noise) as well as on the
+# clean ones; `--variants query,query=gclid=1` spells each target with its
+# parameters reversed and with a noise parameter:
+#   validator validate --checks canonical-urls.checks.yaml --variants query,query=gclid=1 https://www.example.com/de/damen?page=2
+ownhosts: ["example.com", "*.example.com"]
+
+rules:
+  - id: canonical-is-clean-url
+    tags: [canonical]
+    type: canonical-of
+    allow-params: [page]
+    param-order: sorted
+    strip-fragment: true
+
+  - id: canonical-target-indexable
+    tags: [canonical]
+    type: subresource
+    select: ['link[rel=canonical]']
+    attr: href
+    check: indexable
+
+  - id: canonical-header-agrees-with-html
+    tags: [canonical]
+    type: equal
+    normalize: [url]
+    optional: true
+    sources:
+      - {header: Link, regex: '<([^>]+)>;\s*rel="?canonical'}
+      - {select: 'link[rel=canonical]', attr: href}
+
+  - id: error-pages-have-no-foreign-canonical
+    tags: [canonical]
+    type: reference
+    self: true
+    on-status: [404, 410]
+    sources:
+      - {select: 'link[rel=canonical]', attr: href}
+
+  - id: blocked-pages-have-no-foreign-canonical
+    tags: [canonical]
+    type: reference
+    self: true
+    when: {robots: disallowed}
+    sources:
+      - {select: 'link[rel=canonical]', attr: href}
+
+  - id: noindex-pages-have-no-foreign-canonical
+    tags: [canonical]
+    type: reference
+    self: true
+    when: {indexable: false}
+    sources:
+      - {select: 'link[rel=canonical]', attr: href}
+
+  - id: internal-links-have-no-foreign-params
+    tags: [canonical]
+    type: reference
+    sources:
+      - {select: 'a[href]', attr: href}
+    own: true
+    allow-params: [page]
+
+  - id: param-pages-match-clean-page
+    tags: [canonical]
+    type: cross-page
+    group-by: '^(/[^?]*)$'
+    select: ['main']
+    fingerprint: main
+    strip: ['\d{4}-\d\d-\d\dT[\d:.]+Z?']

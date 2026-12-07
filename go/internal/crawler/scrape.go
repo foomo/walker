@@ -42,6 +42,7 @@ func scrape(
 	validationFunc ValidationFunc,
 	shapeRoot *semanticshape.Root,
 	checks *sitecheck.Rules,
+	robots *sitecheck.RobotsCache,
 	chanResult chan scrapeResultAndClient,
 ) {
 	result := vo.ScrapeResult{
@@ -130,7 +131,11 @@ func scrape(
 		if checks != nil {
 			pageURL := *resp.Request.URL
 			pageURL.User = nil
-			outcome := checks.CheckDocument(nextDoc, &pageURL)
+			pc := sitecheck.PageContext{Status: resp.StatusCode, Evidence: result.Evidence}
+			if robots != nil {
+				pc.Robots = robots.For
+			}
+			outcome := checks.CheckPage(nextDoc, &pageURL, pc)
 			result.Checks = append(result.Checks, outcome.Findings...)
 			result.RulesRun = append(result.RulesRun, outcome.Ran...)
 			result.Hosts = checks.HostsOf(result.Evidence, nextDoc, &pageURL)

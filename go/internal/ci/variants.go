@@ -3,6 +3,7 @@ package ci
 import (
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 )
 
@@ -17,10 +18,15 @@ type Variants struct {
 	Case bool
 	// TrailingSlash adds the path with a trailing slash.
 	TrailingSlash bool
+	// Query adds the parameters of a target that has a query in reverse order.
+	Query bool
+	// Noise are parameters, name=value, that are appended to every target,
+	// each as a variant of its own.
+	Noise []string
 }
 
-// ParseVariants reads the --variants value: scheme, case, slash and host=name,
-// separated by commas.
+// ParseVariants reads the --variants value: scheme, case, slash, query,
+// query=name=value and host=name, separated by commas.
 func ParseVariants(s string) (Variants, error) {
 	var v Variants
 	for _, item := range strings.Split(s, ",") {
@@ -34,18 +40,22 @@ func ParseVariants(s string) (Variants, error) {
 			v.Case = true
 		case item == "slash":
 			v.TrailingSlash = true
+		case item == "query":
+			v.Query = true
+		case name == "query" && hasValue && value != "":
+			v.Noise = append(v.Noise, value)
 		case name == "host" && hasValue && value != "":
 			v.Hosts = append(v.Hosts, value)
 		default:
-			return Variants{}, fmt.Errorf("unknown variant %q, want scheme, case, slash or host=<name>", item)
+			return Variants{}, fmt.Errorf("unknown variant %q, want scheme, case, slash, query, query=<name>=<value> or host=<name>", item)
 		}
 	}
 	return v, nil
 }
 
 // ExpandVariants returns each target followed by its variants, every
-// combination of the spellings in v, without duplicates. The query is never
-// touched and the targets have to be urls.
+// combination of the spellings in v, without duplicates. The query is only
+// touched by Query and Noise, the targets have to be urls.
 func ExpandVariants(targets []string, v Variants) ([]string, error) {
 	var out []string
 	seen := map[string]bool{}
@@ -55,23 +65,51 @@ func ExpandVariants(targets []string, v Variants) ([]string, error) {
 			return nil, fmt.Errorf("%q is not a url: variants take a url, with --base-url a path is joined to it first", target)
 		}
 		path := u.EscapedPath()
-		query := ""
-		if u.RawQuery != "" {
-			query = "?" + u.RawQuery
-		}
+		queries := v.queries(u.RawQuery)
 		for _, scheme := range v.schemes(u.Scheme) {
 			for _, host := range v.hosts(u.Host) {
-				for _, p := range v.paths(path) {
-					s := scheme + "://" + host + p + query
-					if !seen[s] {
-						seen[s] = true
-						out = append(out, s)
+				for _, query := range queries {
+					for _, p := range v.paths(path) {
+						s := scheme + "://" + host + p + query
+						if !seen[s] {
+							seen[s] = true
+							out = append(out, s)
+						}
 					}
 				}
 			}
 		}
 	}
 	return out, nil
+}
+
+// queries are the spellings of a raw query, as "?..." or empty: as given, the
+// parameters reversed, and each of them with each noise parameter appended
+func (v Variants) queries(raw string) []string {
+	spellings := []string{raw}
+	if v.Query {
+		parts := strings.Split(raw, "&")
+		slices.Reverse(parts)
+		if reversed := strings.Join(parts, "&"); raw != "" && reversed != raw {
+			spellings = append(spellings, reversed)
+		}
+	}
+	all := slices.Clone(spellings)
+	for _, noise := range v.Noise {
+		for _, s := range spellings {
+			if s == "" {
+				all = append(all, noise)
+			} else {
+				all = append(all, s+"&"+noise)
+			}
+		}
+	}
+	for i, q := range all {
+		if q != "" {
+			all[i] = "?" + q
+		}
+	}
+	return all
 }
 
 func (v Variants) schemes(own string) []string {

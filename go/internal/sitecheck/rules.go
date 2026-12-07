@@ -127,6 +127,20 @@ type Rule struct {
 	ForbidShift     StringList            `yaml:"forbid-shift"`
 	AllowOrigins    StringList            `yaml:"allow-origins"`
 	FontDisplay     StringList            `yaml:"font-display"`
+	// AllowParams are the query parameters that may stay: in the canonical of
+	// a canonical-of rule, on the urls a reference rule reads. Empty allows none.
+	AllowParams   StringList `yaml:"allow-params"`
+	ParamOrder    string     `yaml:"param-order"`
+	StripFragment bool       `yaml:"strip-fragment"`
+	// Text and Fingerprint make a cross-page rule compare the text of the
+	// selected elements instead of an attribute; main hashes it
+	Text        bool   `yaml:"text"`
+	Fingerprint string `yaml:"fingerprint"`
+	// Own limits a reference rule to the urls on the ownhosts
+	Own bool `yaml:"own"`
+	// OnStatus are the response statuses a page rule judges the page of,
+	// 2xx by default
+	OnStatus StringList `yaml:"on-status"`
 	// MaxDuplicateDownloads is how many urls may be downloaded more than once
 	MaxDuplicateDownloads *int `yaml:"max-duplicate-downloads"`
 	Percentile            *int `yaml:"percentile"`
@@ -135,7 +149,9 @@ type Rule struct {
 
 	line     int
 	keyLines map[string]int
-	groupRe  *regexp.Regexp
+	// paramPolicy is set when allow-params is, an empty list included
+	paramPolicy bool
+	groupRe     *regexp.Regexp
 
 	forbidRe, requireRe *regexp.Regexp
 	matchRe             *regexp.Regexp
@@ -180,6 +196,13 @@ type When struct {
 	Own         bool              `yaml:"own"`
 	Has         StringList        `yaml:"has"`
 	NotHas      StringList        `yaml:"not-has"`
+	// Robots limits a rule to the pages robots.txt disallows or allows for
+	// Agent, default *
+	Robots string `yaml:"robots"`
+	// Indexable limits a rule to pages that a noindex keeps out of the index
+	// (false) or that none does (true), for Agent, default any
+	Indexable *bool  `yaml:"indexable"`
+	Agent     string `yaml:"agent"`
 
 	urlRe, notURLRe   *regexp.Regexp
 	hasSel, notHasSel []cascadia.Selector
@@ -247,7 +270,7 @@ var ruleTypes = map[string]bool{
 	"subresource": true, "cross-page": true, "reference": true, "sitemap": true, "robots": true,
 	"equal": true, "oracle": true, "count": true, "noscript": true, "jsonld": true,
 	"linked-from": true, "parity": true, "rendered": true, "size": true, "nesting": true, "click-depth": true,
-	"text": true, "template": true, "unique": true, "web-vitals": true, "ttfb": true, "console": true,
+	"text": true, "template": true, "unique": true, "canonical-of": true, "web-vitals": true, "ttfb": true, "console": true,
 }
 
 var yamlLine = regexp.MustCompile(`line (\d+): (.*)`)
@@ -401,8 +424,14 @@ func (r *Rules) lint() LintErrors {
 			}
 		}
 		rule.When.ownHosts = r.OwnHosts
+		rule.paramPolicy = len(rule.AllowParams) > 0 || rule.keyLines["allow-params"] != 0
 		if rule.When.Own && len(r.OwnHosts) == 0 {
 			add("when", "own needs ownhosts")
+		}
+		if rule.Own && rule.Type != "reference" {
+			add("own", "own is only for reference rules")
+		} else if rule.Own && len(r.OwnHosts) == 0 {
+			add("own", "own needs ownhosts")
 		}
 		lintWhen(rule, add)
 		for _, key := range []string{rule.EnabledIf, rule.DisabledIf} {
@@ -427,15 +456,25 @@ func (r *Rules) lint() LintErrors {
 		if rule.URLsFile != "" && rule.Type != "linked-from" {
 			add("urls-file", "urls-file is only for linked-from rules")
 		}
-		if rule.Agent != "" && rule.Type != "robots" {
-			add("agent", "agent is only for robots rules")
+		if rule.Agent != "" && rule.Type != "robots" && rule.Check != "indexable" {
+			add("agent", "agent is only for robots rules and indexable checks")
 		}
 		if rule.Check != "" && rule.Type != "subresource" {
 			add("check", "check is only for subresource rules")
 		}
+		if (rule.ParamOrder != "" || rule.StripFragment) && rule.Type != "canonical-of" {
+			add("param-order", "param-order and strip-fragment are only for canonical-of rules")
+		}
+		if rule.paramPolicy && rule.Type != "canonical-of" && rule.Type != "reference" {
+			add("allow-params", "allow-params is only for canonical-of and reference rules")
+		}
+		if (rule.Text || rule.Fingerprint != "") && rule.Type != "cross-page" {
+			add("text", "text is only for cross-page rules, fingerprint is only for cross-page rules")
+		}
 		if rule.Self && rule.Type != "reference" {
 			add("self", "self is only for reference rules")
 		}
+		lintOnStatus(rule, add)
 		lintVitalsKeys(rule, add)
 		if rule.Follow && rule.Type != "sitemap" {
 			add("follow", "follow is only for sitemap rules")
@@ -484,6 +523,17 @@ func lintWhen(rule *Rule, add func(string, string, ...any)) {
 	}
 	rule.When.hasSel = compileSelectors(rule.When.Has, add)
 	rule.When.notHasSel = compileSelectors(rule.When.NotHas, add)
+	switch rule.When.Robots {
+	case "", "allowed", "disallowed":
+	default:
+		add("when", "unknown robots %q, want allowed or disallowed", rule.When.Robots)
+	}
+	if (rule.When.Robots != "" || rule.When.Indexable != nil) && !rule.judgesPage() {
+		add("when", "robots and indexable are for rules that judge a page: not %s", rule.Type)
+	}
+	if rule.When.Agent != "" && rule.When.Robots == "" && rule.When.Indexable == nil {
+		add("when", "agent needs robots or indexable")
+	}
 	switch rule.When.Hop {
 	case "", "final", "redirect", "any":
 	default:
@@ -596,11 +646,13 @@ func lintType(rule *Rule, add func(string, string, ...any)) {
 		lintRobots(rule, add)
 	case "image":
 		lintImage(rule, add)
-	case "font-display":
+	case "font-display", "indexable":
 	case "cross-page":
 		lintCrossPage(rule, add)
 	case "equal", "oracle", "count", "noscript", "jsonld", "linked-from", "parity", "rendered", "size", "nesting", "click-depth", "text", "template", "unique":
 		lintContent(rule, add)
+	case "canonical-of":
+		lintCanonicalOf(rule, add)
 	case "web-vitals":
 		lintWebVitals(rule, add)
 	case "ttfb":
@@ -624,7 +676,7 @@ func lintType(rule *Rule, add func(string, string, ...any)) {
 }
 
 // subresourceChecks are the response rule types a subresource rule can run
-var subresourceChecks = []string{"header", "status", "redirect", "canonical", "image", "font-display"}
+var subresourceChecks = []string{"header", "status", "redirect", "canonical", "image", "font-display", "indexable"}
 
 func lintSubresource(rule *Rule, add func(string, string, ...any)) {
 	if len(rule.Select) == 0 {
@@ -679,9 +731,22 @@ func lintCrossPage(rule *Rule, add func(string, string, ...any)) {
 			add("select", "invalid selector %q", sel)
 		}
 	}
-	if rule.Attr == "" {
-		add("attr", "attr is required")
+	modes := 0
+	for _, set := range []bool{rule.Attr != "", rule.Text, rule.Fingerprint != ""} {
+		if set {
+			modes++
+		}
 	}
+	switch {
+	case modes == 0:
+		add("attr", "attr is required, or text or fingerprint")
+	case modes > 1:
+		add("attr", "attr, text and fingerprint: only one of them")
+	}
+	if rule.Fingerprint != "" && rule.Fingerprint != "main" {
+		add("fingerprint", "fingerprint is main, the only mode")
+	}
+	lintNormalize(rule.Normalize, add)
 	if len(rule.Expect) > 1 || (len(rule.Expect) == 1 && rule.Expect[0] != "same") {
 		add("expect", "expect is same, the only mode")
 	}

@@ -2,6 +2,7 @@ package sitecheck
 
 import (
 	"fmt"
+	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
@@ -17,11 +18,11 @@ import (
 // checkContent runs the rules that read the values of one page: equal, oracle,
 // count, noscript and jsonld. handled is false for every other type; ran says
 // whether the rule had anything to check on the page.
-func (r *Rules) checkContent(rule *Rule, doc *goquery.Document, pageURL *url.URL) (findings []vo.CheckFinding, ran, handled bool) {
+func (r *Rules) checkContent(rule *Rule, doc *goquery.Document, pageURL *url.URL, headers http.Header) (findings []vo.CheckFinding, ran, handled bool) {
 	handled = true
 	switch rule.Type {
 	case "equal":
-		findings, ran = rule.checkEqual(doc, pageURL)
+		findings, ran = rule.checkEqual(doc, pageURL, headers)
 	case "oracle":
 		findings, ran = rule.checkOracle(doc, pageURL, r.oracleFor(pageURL))
 	case "count":
@@ -31,7 +32,7 @@ func (r *Rules) checkContent(rule *Rule, doc *goquery.Document, pageURL *url.URL
 	case "jsonld":
 		findings, ran = rule.checkJSONLD(doc, pageURL), true
 	case "text":
-		findings, ran = rule.checkText(doc, pageURL)
+		findings, ran = rule.checkText(doc, pageURL, headers)
 	case "template":
 		findings, ran = rule.checkTemplate(doc, pageURL)
 	case "unique":
@@ -40,6 +41,8 @@ func (r *Rules) checkContent(rule *Rule, doc *goquery.Document, pageURL *url.URL
 		findings, ran = rule.checkSize(doc, pageURL)
 	case "nesting":
 		findings, ran = rule.checkNesting(doc, pageURL)
+	case "canonical-of":
+		findings, ran = rule.checkCanonicalOf(doc, pageURL), true
 	default:
 		handled = false
 	}
@@ -54,6 +57,8 @@ func (s Source) describe() string {
 			d += " of " + strings.Join(s.InType, ",")
 		}
 		return d
+	case s.Header != "":
+		return "header " + s.Header
 	case s.Text:
 		return s.selector() + " text"
 	}
@@ -70,15 +75,19 @@ func (rule *Rule) modes(s Source) StringList {
 
 // sourceValues are the distinct normalized values of a source.
 func (rule *Rule) sourceValues(doc *goquery.Document, s Source) []string {
-	return distinctSorted(normalizeAll(s.values(doc, true), rule.modes(s)))
+	return rule.sourceValuesIn(doc, s, nil)
 }
 
-func (rule *Rule) checkEqual(doc *goquery.Document, pageURL *url.URL) ([]vo.CheckFinding, bool) {
+func (rule *Rule) sourceValuesIn(doc *goquery.Document, s Source, headers http.Header) []string {
+	return distinctSorted(normalizeAll(s.valuesIn(doc, true, headers), rule.modes(s)))
+}
+
+func (rule *Rule) checkEqual(doc *goquery.Document, pageURL *url.URL, headers http.Header) ([]vo.CheckFinding, bool) {
 	page := pageURL.String()
 	values := make([][]string, len(rule.Sources))
 	missing := false
 	for i, s := range rule.Sources {
-		values[i] = rule.sourceValues(doc, s)
+		values[i] = rule.sourceValuesIn(doc, s, headers)
 		missing = missing || len(values[i]) == 0
 	}
 	var out []vo.CheckFinding
@@ -274,6 +283,9 @@ func lintContent(rule *Rule, add func(string, string, ...any)) {
 	lintNormalize(rule.Normalize, add)
 	for i := range rule.Sources {
 		lintValueSource(&rule.Sources[i], add)
+		if rule.Sources[i].Header != "" && rule.Type != "equal" && rule.Type != "text" {
+			add("sources", "a header source is for equal and text rules, not %s", rule.Type)
+		}
 	}
 	for _, sel := range rule.Select {
 		if !selectorOK(sel) {
@@ -380,17 +392,24 @@ func lintNormalize(modes StringList, add func(string, string, ...any)) {
 func lintValueSource(s *Source, add func(string, string, ...any)) {
 	lintNormalize(s.Normalize, add)
 	selector := s.selector()
-	if !selectorOK(selector) {
+	if s.Header != "" {
+		if s.Select != "" {
+			add("sources", "header takes no select")
+		}
+	} else if !selectorOK(selector) {
 		add("sources", "invalid or missing selector %q", selector)
 	}
 	modes := 0
-	for _, set := range []bool{s.Attr != "", s.Text, len(s.JSONLD) > 0} {
+	for _, set := range []bool{s.Attr != "", s.Text, len(s.JSONLD) > 0, s.Header != ""} {
 		if set {
 			modes++
 		}
 	}
 	if modes != 1 {
-		add("sources", "%q takes exactly one of attr, text, jsonld", selector)
+		add("sources", "%q takes exactly one of attr, text, jsonld, header", selector)
+	}
+	if s.Header != "" && (s.Raw || len(s.InType) > 0) {
+		add("sources", "header takes neither raw nor in-type")
 	}
 	if s.Raw && !s.Text {
 		add("sources", "raw is only for text sources")

@@ -1,6 +1,7 @@
 package sitecheck
 
 import (
+	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
@@ -26,10 +27,10 @@ var artefactLiterals = []string{"{{", "}}", "%s", "%d", "[object Object]"}
 
 var doubledSpace = regexp.MustCompile(`\s{2,}`)
 
-func (rule *Rule) checkText(doc *goquery.Document, pageURL *url.URL) ([]vo.CheckFinding, bool) {
+func (rule *Rule) checkText(doc *goquery.Document, pageURL *url.URL, headers http.Header) ([]vo.CheckFinding, bool) {
 	page := pageURL.String()
 	source := rule.Sources[0]
-	values := source.values(doc, true)
+	values := source.valuesIn(doc, true, headers)
 	if len(values) == 0 {
 		if rule.Optional {
 			return nil, false

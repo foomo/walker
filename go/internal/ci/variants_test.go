@@ -54,6 +54,58 @@ func TestExpandVariants(t *testing.T) {
 		assert.Equal(t, []string{"https://www.example.com/de/", "https://www.example.com/de"}, out)
 	})
 
+	t.Run("query reverses the parameters of a target that has some", func(t *testing.T) {
+		out, err := ExpandVariants([]string{"https://www.example.com/damen?a=1&b=2", "https://www.example.com/herren"}, Variants{Query: true})
+		require.NoError(t, err)
+		assert.Equal(t, []string{
+			"https://www.example.com/damen?a=1&b=2",
+			"https://www.example.com/damen?b=2&a=1",
+			"https://www.example.com/herren",
+		}, out)
+	})
+
+	t.Run("one parameter has nothing to reverse", func(t *testing.T) {
+		out, err := ExpandVariants([]string{"https://www.example.com/damen?a=1"}, Variants{Query: true})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"https://www.example.com/damen?a=1"}, out)
+	})
+
+	t.Run("a noise parameter is appended to every target", func(t *testing.T) {
+		out, err := ExpandVariants([]string{"https://www.example.com/damen", "https://www.example.com/damen?a=1&b=2"}, Variants{Noise: []string{"gclid=1"}})
+		require.NoError(t, err)
+		assert.Equal(t, []string{
+			"https://www.example.com/damen",
+			"https://www.example.com/damen?gclid=1",
+			"https://www.example.com/damen?a=1&b=2",
+			"https://www.example.com/damen?a=1&b=2&gclid=1",
+		}, out)
+	})
+
+	t.Run("noise parameters are separate variants and combine with the others", func(t *testing.T) {
+		out, err := ExpandVariants([]string{"https://www.example.com/de/damen?a=1&b=2"}, Variants{Query: true, Noise: []string{"gclid=1", "utm_source=x"}, TrailingSlash: true})
+		require.NoError(t, err)
+		assert.Equal(t, []string{
+			"https://www.example.com/de/damen?a=1&b=2",
+			"https://www.example.com/de/damen/?a=1&b=2",
+			"https://www.example.com/de/damen?b=2&a=1",
+			"https://www.example.com/de/damen/?b=2&a=1",
+			"https://www.example.com/de/damen?a=1&b=2&gclid=1",
+			"https://www.example.com/de/damen/?a=1&b=2&gclid=1",
+			"https://www.example.com/de/damen?b=2&a=1&gclid=1",
+			"https://www.example.com/de/damen/?b=2&a=1&gclid=1",
+			"https://www.example.com/de/damen?a=1&b=2&utm_source=x",
+			"https://www.example.com/de/damen/?a=1&b=2&utm_source=x",
+			"https://www.example.com/de/damen?b=2&a=1&utm_source=x",
+			"https://www.example.com/de/damen/?b=2&a=1&utm_source=x",
+		}, out)
+	})
+
+	t.Run("the spelling of the parameters is kept", func(t *testing.T) {
+		out, err := ExpandVariants([]string{"https://www.example.com/s?q=a%20b&x=c%2Fd"}, Variants{Query: true})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"https://www.example.com/s?q=a%20b&x=c%2Fd", "https://www.example.com/s?x=c%2Fd&q=a%20b"}, out)
+	})
+
 	t.Run("targets must be urls", func(t *testing.T) {
 		_, err := ExpandVariants([]string{"/de"}, Variants{Scheme: true})
 		assert.Error(t, err)
@@ -65,11 +117,15 @@ func TestParseVariants(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, Variants{Scheme: true, Case: true, TrailingSlash: true, Hosts: []string{"example.com", "other.com"}}, v)
 
+	v, err = ParseVariants("query,query=gclid=1,query=utm_source=x")
+	require.NoError(t, err)
+	assert.Equal(t, Variants{Query: true, Noise: []string{"gclid=1", "utm_source=x"}}, v)
+
 	v, err = ParseVariants("")
 	require.NoError(t, err)
 	assert.Equal(t, Variants{}, v)
 
-	for _, bad := range []string{"cases", "host=", "host"} {
+	for _, bad := range []string{"cases", "host=", "host", "query=", "queries"} {
 		_, err = ParseVariants(bad)
 		assert.Error(t, err, bad)
 	}

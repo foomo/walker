@@ -18,8 +18,19 @@ func (r *Rules) HeaderNames() []string {
 		if rule.Type == "header" || (rule.Type == "subresource" && rule.Check == "header") {
 			names[http.CanonicalHeaderKey(rule.Name)] = true
 		}
-		if rule.Type == "subresource" && (rule.Check == "canonical" || rule.Check == "image" || rule.Check == "font-display") {
+		if rule.Type == "subresource" && (rule.Check == "canonical" || rule.Check == "image" || rule.Check == "font-display" || rule.Check == "indexable") {
 			names["Content-Type"] = true
+		}
+		if rule.Type == "subresource" && rule.Check == "indexable" {
+			names["X-Robots-Tag"] = true
+		}
+		for _, source := range rule.Sources {
+			if source.Header != "" {
+				names[http.CanonicalHeaderKey(source.Header)] = true
+			}
+		}
+		if rule.When.Indexable != nil {
+			names["X-Robots-Tag"] = true
 		}
 		for _, c := range rule.When.Header {
 			names[http.CanonicalHeaderKey(c.Name)] = true

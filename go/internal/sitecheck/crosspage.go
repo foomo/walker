@@ -1,6 +1,8 @@
 package sitecheck
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"net/url"
 	"slices"
@@ -39,25 +41,74 @@ func (r *Rules) CollectCrossPage(doc *goquery.Document, target *url.URL) []vo.Cr
 			}
 			continue
 		}
-		found := map[string]bool{}
-		for _, selector := range rule.Select {
-			doc.Find(selector).Each(func(_ int, s *goquery.Selection) {
+		found := rule.crossPageValues(doc)
+		out = append(out, vo.CrossPageValue{Rule: rule.ID, Entity: m[1], Values: found})
+	}
+	return out
+}
+
+// crossPageValues are the sorted distinct values of a cross-page rule on a
+// page: the attribute of the selected elements, their text, or one hash of it
+func (rule *Rule) crossPageValues(doc *goquery.Document) []string {
+	found := map[string]bool{}
+	strip := func(value string) string {
+		for _, re := range rule.stripRe {
+			value = re.ReplaceAllString(value, "")
+		}
+		return value
+	}
+	var texts []string
+	for _, selector := range rule.Select {
+		doc.Find(selector).Each(func(_ int, s *goquery.Selection) {
+			switch {
+			case rule.Attr != "":
 				if value, ok := s.Attr(rule.Attr); ok {
-					for _, re := range rule.stripRe {
-						value = re.ReplaceAllString(value, "")
+					value = strip(value)
+					if len(rule.Normalize) > 0 {
+						value = normalize(value, rule.Normalize)
 					}
 					found[value] = true
 				}
-			})
-		}
-		values := make([]string, 0, len(found))
-		for v := range found {
-			values = append(values, v)
-		}
-		sort.Strings(values)
-		out = append(out, vo.CrossPageValue{Rule: rule.ID, Entity: m[1], Values: values})
+			default:
+				texts = append(texts, visibleText(s))
+			}
+		})
 	}
-	return out
+	if rule.Fingerprint != "" && len(texts) > 0 {
+		sum := sha256.Sum256([]byte(normalize(strip(strings.Join(texts, " ")), rule.Normalize)))
+		found[hex.EncodeToString(sum[:8])] = true
+	} else if rule.Fingerprint == "" {
+		for _, text := range texts {
+			if value := normalize(strip(text), rule.Normalize); value != "" {
+				found[value] = true
+			}
+		}
+	}
+	values := make([]string, 0, len(found))
+	for v := range found {
+		values = append(values, v)
+	}
+	sort.Strings(values)
+	return values
+}
+
+// visibleText is the text of an element without what scripts, styles and
+// templates hold, whitespace collapsed
+func visibleText(s *goquery.Selection) string {
+	c := s.Clone()
+	c.Find("script, style, noscript, template").Remove()
+	return collapseSpace(c.Text())
+}
+
+// valueLabel names what a cross-page rule compares, for its findings
+func (rule *Rule) valueLabel() string {
+	switch {
+	case rule.Fingerprint != "":
+		return "fingerprint of the text"
+	case rule.Text:
+		return "text"
+	}
+	return rule.Attr
 }
 
 // PageValues are the cross-page values of one page.
@@ -139,7 +190,7 @@ func (r *Rules) CheckCrossPage(pages []PageValues) map[string]Outcome {
 						"%s: %d values of %s, %d on %s", entity, len(m.values), strings.Join(rule.Select, ", "), len(reference.values), strings.Join(same, ", ")))
 				default:
 					outcome.Findings = append(outcome.Findings, rule.finding(m.page,
-						"%s: %s of %s differs from %s: extra [%s], missing [%s]", entity, rule.Attr, strings.Join(rule.Select, ", "),
+						"%s: %s of %s differs from %s: extra [%s], missing [%s]", entity, rule.valueLabel(), strings.Join(rule.Select, ", "),
 						strings.Join(same, ", "), strings.Join(difference(m.values, reference.values), ", "), strings.Join(difference(reference.values, m.values), ", ")))
 				}
 				out[m.page] = outcome

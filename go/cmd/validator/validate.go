@@ -37,7 +37,7 @@ func (c *cli) validate(args []string) int {
 	lighthouse.register(fs)
 	fs.StringVar(&list, "list", "", "file with one url or file per line, # starts a comment")
 	fs.StringVar(&baseURL, "base-url", "", "scheme://host that the targets, which are then paths like /product/1, are joined to")
-	fs.StringVar(&variants, "variants", "", "check every spelling of each url too: scheme, case, slash, host=<name> (repeatable), comma separated; the targets are canonical urls")
+	fs.StringVar(&variants, "variants", "", "check every spelling of each url too: scheme, case, slash, query (the parameters reversed), query=<name>=<value> (a noise parameter appended, repeatable), host=<name> (repeatable), comma separated; the targets are canonical urls")
 	fs.StringVar(&opts.Group, "group", "", "group of every page, default: the group header, then \"default\"")
 	fs.StringVar(&opts.GroupHeader, "group-header", "", "response header that names the group of a page")
 	fs.StringVar(&opts.Agent, "agent", "foomo-walker", "user agent")

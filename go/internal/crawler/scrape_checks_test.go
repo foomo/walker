@@ -70,7 +70,7 @@ func scrapeShop(t *testing.T, rt http.RoundTripper, checks *sitecheck.Rules, bas
 	pool := newClientPool(1, "test", false, checks != nil && checks.NeedsHTTP2())
 	pool.clients[0].client.Transport = rt
 	chanResult := make(chan scrapeResultAndClient, 1)
-	scrape(pool.clients[0], baseURL.String(), baseURL, "", nil, nil, nil, checks, chanResult)
+	scrape(pool.clients[0], baseURL.String(), baseURL, "", nil, nil, nil, checks, nil, chanResult)
 	return (<-chanResult).result
 }
 
