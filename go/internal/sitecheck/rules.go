@@ -98,7 +98,13 @@ type Rule struct {
 	Key      string `yaml:"key"`
 	KeyRegex string `yaml:"key-regex"`
 	// Sitemaps selects the sitemaps by url, {key} stands for the key of a reference
-	Sitemaps        string          `yaml:"sitemaps"`
+	Sitemaps string `yaml:"sitemaps"`
+	// RequireAgents are the User-agent groups a robots-file rule wants in the
+	// file, RequireSitemap the regex one Sitemap line has to match, DenyAll
+	// whether the file disallows the whole site for Agent (default *)
+	RequireAgents   StringList      `yaml:"require-agents"`
+	RequireSitemap  string          `yaml:"require-sitemap"`
+	DenyAll         *bool           `yaml:"deny-all"`
 	One             bool            `yaml:"one"`
 	NonEmpty        bool            `yaml:"non-empty"`
 	Distinct        bool            `yaml:"distinct"`
@@ -164,6 +170,7 @@ type Rule struct {
 	groupRe     *regexp.Regexp
 
 	forbidRe, requireRe *regexp.Regexp
+	sitemapRe           *regexp.Regexp
 	keyRe               *regexp.Regexp
 	matchRe             *regexp.Regexp
 	stripRe             []*regexp.Regexp
@@ -278,7 +285,7 @@ func (e LintErrors) Error() string {
 var ruleTypes = map[string]bool{
 	"header": true, "proto": true, "status": true, "redirect": true,
 	"subresource-scheme": true, "link-scheme": true, "tls": true, "certificate": true,
-	"subresource": true, "cross-page": true, "reference": true, "sitemap": true, "robots": true,
+	"subresource": true, "cross-page": true, "reference": true, "sitemap": true, "robots": true, "robots-file": true,
 	"equal": true, "oracle": true, "count": true, "noscript": true, "jsonld": true,
 	"linked-from": true, "parity": true, "rendered": true, "size": true, "nesting": true, "click-depth": true,
 	"text": true, "template": true, "unique": true, "reciprocal": true, "sitemap-coverage": true, "sitemap-agree": true, "canonical-of": true, "web-vitals": true, "ttfb": true, "console": true,
@@ -450,8 +457,14 @@ func (r *Rules) lint() LintErrors {
 				add("enabled-if", "unknown decision %q", key)
 			}
 		}
-		if (rule.ForbidURL != "" || rule.RequireURL != "") && rule.Type != "reference" && rule.Type != "sitemap" {
-			add("forbid-url", "forbid-url and require-url are only for reference and sitemap rules")
+		if rule.ForbidURL != "" && rule.Type != "reference" && rule.Type != "sitemap" && rule.Type != "robots-file" {
+			add("forbid-url", "forbid-url is only for reference, sitemap and robots-file rules")
+		}
+		if rule.RequireURL != "" && rule.Type != "reference" && rule.Type != "sitemap" {
+			add("require-url", "require-url is only for reference and sitemap rules")
+		}
+		if (len(rule.RequireAgents) > 0 || rule.RequireSitemap != "" || rule.DenyAll != nil) && rule.Type != "robots-file" {
+			add("require-agents", "require-agents, require-sitemap and deny-all are only for robots-file rules")
 		}
 		for key, set := range map[string]bool{"max-bytes": rule.MaxBytes != nil, "max-share": rule.MaxShare != nil, "compress": rule.Compress != ""} {
 			if set && rule.Type != "size" {
@@ -464,14 +477,17 @@ func (r *Rules) lint() LintErrors {
 		if rule.AllowFile != "" && rule.Type != "reference" && rule.Type != "sitemap" {
 			add("allow-file", "allow-file is only for reference and sitemap rules")
 		}
-		if (rule.RequireFile != "" || rule.Absolute) && rule.Type != "sitemap" {
-			add("require-file", "require-file and absolute are only for sitemap rules")
+		if rule.RequireFile != "" && rule.Type != "sitemap" {
+			add("require-file", "require-file is only for sitemap rules")
+		}
+		if rule.Absolute && rule.Type != "sitemap" && rule.Type != "robots-file" {
+			add("absolute", "absolute is only for sitemap and robots-file rules")
 		}
 		if rule.URLsFile != "" && rule.Type != "linked-from" {
 			add("urls-file", "urls-file is only for linked-from rules")
 		}
-		if rule.Agent != "" && rule.Type != "robots" && rule.Check != "indexable" {
-			add("agent", "agent is only for robots rules and indexable checks")
+		if rule.Agent != "" && rule.Type != "robots" && rule.Type != "robots-file" && rule.Check != "indexable" {
+			add("agent", "agent is only for robots rules, robots-file rules and indexable checks")
 		}
 		if rule.Check != "" && rule.Type != "subresource" {
 			add("check", "check is only for subresource rules")
@@ -664,6 +680,8 @@ func lintType(rule *Rule, add func(string, string, ...any)) {
 		lintSubresource(rule, add)
 	case "robots":
 		lintRobots(rule, add)
+	case "robots-file":
+		lintRobotsFile(rule, add)
 	case "image":
 		lintImage(rule, add)
 	case "font-display", "indexable":

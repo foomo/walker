@@ -50,3 +50,44 @@ rules:
 
 	assert.Empty(t, results[1].Ran, "a 404 is not parsed, status rules judge it")
 }
+
+func TestProbesCheckTheBodyOfRobotsTxt(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		fmt.Fprint(w, "User-agent: *\nDisallow: /\n")
+	})
+	mux.HandleFunc("/old/robots.txt", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/robots.txt", http.StatusMovedPermanently)
+	})
+	mux.HandleFunc("/sitemap_index.xml", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `<sitemapindex/>`)
+	})
+	srv := serve(t, mux)
+	gone := serve(t, http.NotFoundHandler())
+
+	checks := loadChecks(t, `
+rules:
+  - id: robots-open
+    type: robots-file
+    require-sitemap: '/sitemap_index\.xml$'
+    deny-all: false
+`)
+	results := Probes([]string{srv.URL + "/robots.txt", srv.URL + "/old/robots.txt", srv.URL + "/sitemap_index.xml", gone.URL + "/robots.txt"}, ValidateOptions{Checks: checks})
+	require.Len(t, results, 4)
+
+	assert.Equal(t, []string{"robots-open"}, results[0].Ran)
+	var messages []string
+	for _, f := range results[0].Checks {
+		messages = append(messages, f.Message)
+	}
+	assert.Contains(t, messages, "robots.txt disallows / for *")
+	assert.Contains(t, messages[0], "no Sitemap line matches")
+
+	assert.Empty(t, results[1].Ran, "a probe that redirects is judged by the redirect rules, the file once where it is served")
+	assert.Empty(t, results[2].Ran, "a sitemap is not a robots.txt")
+	assert.Empty(t, results[2].Checks)
+
+	require.Len(t, results[3].Checks, 1)
+	assert.Equal(t, "robots.txt answered 404", results[3].Checks[0].Message)
+}

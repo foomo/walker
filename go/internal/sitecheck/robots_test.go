@@ -118,3 +118,146 @@ func TestLintRobots(t *testing.T) {
 		assert.Contains(t, err.Error(), tc.want, name)
 	}
 }
+
+func robotsFileHop(status int) vo.Hop {
+	return vo.Hop{URL: "https://www.example.com/robots.txt", Status: status}
+}
+
+const robotsFileRules = `
+rules:
+  - id: robots-content
+    tags: [Req-25]
+    type: robots-file
+    require-agents: ['*']
+    require-sitemap: '^https://www\.example\.com/sitemap_index\.xml$'
+    forbid-url: '^http://'
+    absolute: true
+    deny-all: false
+`
+
+func TestCheckRobotsFile_Passes(t *testing.T) {
+	r := mustLoad(t, robotsFileRules)
+	out := r.CheckRobotsFile([]byte("User-agent: *\nDisallow: /cart\nSitemap: https://www.example.com/sitemap_index.xml\nSitemap: https://www.example.com/other.xml\n"), robotsFileHop(200))
+	assert.Empty(t, out.Findings)
+	assert.Equal(t, []string{"robots-content"}, out.Ran)
+	assert.Equal(t, []string{"robots-content"}, out.Passed())
+}
+
+func TestCheckRobotsFile_Findings(t *testing.T) {
+	r := mustLoad(t, robotsFileRules)
+	out := r.CheckRobotsFile([]byte("User-agent: Googlebot\nDisallow: /\nSitemap: /sitemap_index.xml\nSitemap: http://www.example.com/x.xml\n"), robotsFileHop(200))
+	assert.Equal(t, []string{
+		"no User-agent: * group",
+		"no Sitemap line matches ^https://www\\.example\\.com/sitemap_index\\.xml$, found /sitemap_index.xml, http://www.example.com/x.xml",
+		"Sitemap=/sitemap_index.xml is not an absolute url",
+		"Sitemap=http://www.example.com/x.xml matches the forbidden pattern",
+	}, messages(out.Findings))
+	for _, f := range out.Findings {
+		assert.Equal(t, "robots-content", f.Rule)
+		assert.Equal(t, "https://www.example.com/robots.txt", f.URL)
+		assert.Equal(t, []string{"Req-25"}, f.Tags)
+	}
+}
+
+func TestCheckRobotsFile_BlanketDisallow(t *testing.T) {
+	r := mustLoad(t, robotsFileRules)
+	out := r.CheckRobotsFile([]byte("User-agent: *\nDisallow: /\nSitemap: https://www.example.com/sitemap_index.xml\n"), robotsFileHop(200))
+	assert.Equal(t, []string{"robots.txt disallows / for *"}, messages(out.Findings))
+}
+
+func TestCheckRobotsFile_DenyAll(t *testing.T) {
+	r := mustLoad(t, "rules:\n  - id: deny\n    type: robots-file\n    deny-all: true\n")
+	assert.Empty(t, r.CheckRobotsFile([]byte("User-agent: *\nDisallow: /\n"), robotsFileHop(200)).Findings)
+	out := r.CheckRobotsFile([]byte("User-agent: *\nDisallow: /private\n"), robotsFileHop(200))
+	assert.Equal(t, []string{"robots.txt does not disallow / for *"}, messages(out.Findings))
+	assert.NotEmpty(t, r.CheckRobotsFile(nil, robotsFileHop(200)).Findings, "an empty file allows everything")
+}
+
+func TestCheckRobotsFile_Agent(t *testing.T) {
+	r := mustLoad(t, "rules:\n  - id: g\n    type: robots-file\n    agent: Googlebot\n    deny-all: false\n")
+	file := []byte("User-agent: *\nDisallow:\n\nUser-agent: Googlebot\nDisallow: /\n")
+	assert.Equal(t, []string{"robots.txt disallows / for Googlebot"}, messages(r.CheckRobotsFile(file, robotsFileHop(200)).Findings))
+}
+
+func TestCheckRobotsFile_Root(t *testing.T) {
+	r := mustLoad(t, "rules:\n  - id: deny\n    type: robots-file\n    deny-all: true\n")
+	for name, file := range map[string]string{
+		"disallow /":            "User-agent: *\nDisallow: /\n",
+		"wildcard":              "User-agent: *\nDisallow: /*\n",
+		"an allow below it":     "User-agent: *\nDisallow: /\nAllow: /public\n",
+		"crlf and a bom":        "\xef\xbb\xbfUser-agent: *\r\nDisallow: /\r\n",
+		"agent names are blind": "USER-AGENT: *\nDISALLOW: /\n",
+	} {
+		assert.Empty(t, r.CheckRobotsFile([]byte(file), robotsFileHop(200)).Findings, name)
+	}
+	for name, file := range map[string]string{
+		"a path":    "User-agent: *\nDisallow: /private\n",
+		"allow all": "User-agent: *\nDisallow:\n",
+	} {
+		assert.Len(t, r.CheckRobotsFile([]byte(file), robotsFileHop(200)).Findings, 1, name)
+	}
+}
+
+func TestCheckRobotsFile_Groups(t *testing.T) {
+	r := mustLoad(t, "rules:\n  - id: g\n    type: robots-file\n    require-agents: [Googlebot, '*']\n")
+	assert.Empty(t, r.CheckRobotsFile([]byte("User-agent: googlebot\nDisallow:\n\nUser-agent: *\nDisallow:\n"), robotsFileHop(200)).Findings)
+	out := r.CheckRobotsFile([]byte("User-agent: google\nDisallow:\n"), robotsFileHop(200))
+	assert.Equal(t, []string{"no User-agent: Googlebot group", "no User-agent: * group"}, messages(out.Findings), "a shorter name is another group, and the others do not fall back")
+}
+
+func TestCheckRobotsFile_ParseError(t *testing.T) {
+	r := mustLoad(t, robotsFileRules)
+	out := r.CheckRobotsFile([]byte("Disallow: /x\nUser-agent: *\n"), robotsFileHop(200))
+	require.Len(t, out.Findings, 1)
+	assert.Contains(t, out.Findings[0].Message, "robots.txt cannot be parsed")
+	assert.Equal(t, []string{"robots-content"}, out.Ran)
+}
+
+func TestCheckRobotsFile_Status(t *testing.T) {
+	r := mustLoad(t, robotsFileRules)
+	for _, status := range []int{404, 500} {
+		out := r.CheckRobotsFile([]byte("User-agent: *\n"), robotsFileHop(status))
+		assert.Len(t, out.Findings, 1, status)
+		assert.Contains(t, out.Findings[0].Message, "robots.txt answered")
+		assert.Equal(t, []string{"robots-content"}, out.Ran)
+	}
+}
+
+func TestCheckRobotsFile_When(t *testing.T) {
+	r := mustLoad(t, "rules:\n  - id: prod\n    type: robots-file\n    deny-all: false\n    when: {host: 'www.*'}\n  - id: stage\n    type: robots-file\n    deny-all: true\n    when: {host: 'stage.*'}\n")
+	hop := vo.Hop{URL: "https://stage.example.com/robots.txt", Status: 200}
+	out := r.CheckRobotsFile([]byte("User-agent: *\nDisallow: /\n"), hop)
+	assert.Equal(t, []string{"stage"}, out.Ran)
+	assert.Empty(t, out.Findings)
+}
+
+func TestCheckRobotsFile_OnlyRobotsTxt(t *testing.T) {
+	r := mustLoad(t, robotsFileRules)
+	out := r.CheckRobotsFile([]byte("<urlset/>"), vo.Hop{URL: "https://www.example.com/sitemap_index.xml", Status: 200})
+	assert.Empty(t, out.Ran)
+	assert.Empty(t, out.Findings)
+}
+
+func TestCheckRobotsFile_DisabledRule(t *testing.T) {
+	r := mustLoad(t, "decisions: {off: true}\nrules:\n  - id: x\n    type: robots-file\n    deny-all: true\n    disabled-if: off\n")
+	assert.Empty(t, r.CheckRobotsFile(nil, robotsFileHop(200)).Ran)
+}
+
+func TestLintRobotsFile(t *testing.T) {
+	for name, tc := range map[string]struct{ rule, want string }{
+		"nothing to check":    {"type: robots-file", "needs one of"},
+		"bad sitemap regex":   {"type: robots-file\n    require-sitemap: '('", "line 4: regex"},
+		"bad forbid regex":    {"type: robots-file\n    forbid-url: '('", "line 4: regex"},
+		"require-url":         {"type: robots-file\n    require-url: 'x'", "only for reference and sitemap"},
+		"sitemap on a header": {"type: header\n    name: X\n    count: 1\n    require-sitemap: 'x'", "only for robots-file"},
+		"agents on a header":  {"type: header\n    name: X\n    count: 1\n    require-agents: ['*']", "only for robots-file"},
+		"deny-all on a page":  {"type: status\n    expect: ['200']\n    deny-all: true", "only for robots-file"},
+		"empty agent":         {"type: robots-file\n    require-agents: ['']", "require-agents"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load([]byte("rules:\n  - id: r\n    " + tc.rule + "\n"))
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}

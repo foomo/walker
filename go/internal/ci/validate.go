@@ -276,6 +276,11 @@ func probeURL(client *http.Client, target string, opts ValidateOptions, sitemaps
 		outcome := opts.Checks.CheckResponse(*evidence, sitecheck.KindProbe)
 		res.Checks, res.Ran = outcome.Findings, outcome.Ran
 		res.Hosts = opts.Checks.HostsOf(evidence, nil, nil)
+		if hops := evidence.Hops; len(hops) == 1 {
+			outcome := opts.Checks.CheckRobotsFile(body, hops[0])
+			res.Checks = append(res.Checks, outcome.Findings...)
+			res.Ran = mergeRan(res.Ran, outcome.Ran)
+		}
 		if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
 			fetch := func(u string) ([]byte, error) { return sitemaps.load(client, u, opts) }
 			if opts.Checks.HasSitemapRules() {

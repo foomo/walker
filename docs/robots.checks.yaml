@@ -1,0 +1,75 @@
+# robots.txt of the production site as site checks: delivered as text/plain from
+# the canonical host only, cached for an hour at most, carrying a User-agent: *
+# group and the absolute sitemap index, no blanket Disallow, and no Disallow
+# rule that hides an indexable page. A site adapts ownhosts, the probes and the
+# sitemap pattern; the rules are the same for every site.
+#
+# The probes are fetched after the pages. List robots.txt on every host variant
+# (scheme and apex/www) so the redirect rule can see that none serves a file of
+# its own, and run it on a list or a sitemap for the last rule:
+#   validator validate --checks robots.checks.yaml --sitemap https://www.example.com/sitemap_index.xml --sitemap-sample 500
+# Run it again within 15 minutes of go-live (the output is the record):
+#   validator validate --checks robots.checks.yaml --format json --output robots-launch.json --list urls.txt
+# The validator does not obey robots.txt, so a deny-all file on a stage cannot
+# empty the run; a crawl that has to see such a stage sets ignorerobots: true.
+ownhosts: ["example.com", "*.example.com"]
+probes:
+  - https://www.example.com/robots.txt
+  - https://example.com/robots.txt
+  - http://www.example.com/robots.txt
+  - http://example.com/robots.txt
+
+rules:
+  - id: robots-status
+    tags: [Req-25.1]
+    type: status
+    expect: [200]
+    when: {kind: probe, url: '^https://www\.example\.com/robots\.txt$'}
+
+  - id: robots-content-type
+    tags: [Req-25.1]
+    type: header
+    name: Content-Type
+    value: {regex: '^text/plain'}
+    when: {kind: probe, url: '^https://www\.example\.com/robots\.txt$'}
+
+  # a User-agent: * group, the absolute sitemap index, no Disallow: / for *, no
+  # Sitemap line on http or the apex. The file is judged where a probe is served;
+  # a probe that redirects is the redirect rule's business
+  - id: robots-content
+    tags: [Req-25.1, Req-25.9]
+    type: robots-file
+    require-agents: ['*']
+    require-sitemap: '^https://www\.example\.com/sitemap_index\.xml$'
+    forbid-url: '^http://|^https://example\.com/'
+    absolute: true
+    deny-all: false
+
+  # every other host variant sends the request to the canonical file in one 301
+  - id: robots-one-file
+    tags: [Req-25.2]
+    type: redirect
+    from: any
+    max-hops: 1
+    code: 301
+    target:
+      scheme: https
+      host: www.example.com
+    when: {kind: probe, url: '/robots\.txt$'}
+
+  # the file is meant to be fetched again, not kept as a static asset; add
+  # optional: true to accept a response without Cache-Control
+  - id: robots-cache
+    tags: [Req-25.5]
+    type: header
+    name: Cache-Control
+    value: {regex: '(?:^|[ ,])max-age=(\d+)', max: 3600, join: true}
+    when: {kind: probe, url: '^https://www\.example\.com/robots\.txt$'}
+
+  # no page that may be indexed is disallowed: finds a pattern written too broadly
+  - id: robots-no-indexable-disallowed
+    tags: [Req-25.3]
+    type: count
+    select: ['html']
+    max: 0
+    when: {robots: disallowed, indexable: true}

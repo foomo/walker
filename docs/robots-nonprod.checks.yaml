@@ -1,0 +1,34 @@
+# robots.txt and access control of a stage, dev or int environment as site
+# checks: a deny-all file, and content that cannot be retrieved without
+# credentials. One file per environment, adapt the hosts.
+#
+# Run it without credentials, from outside the IP allowlist; the probes are all
+# it needs:
+#   validator validate --checks robots-nonprod.checks.yaml
+# robots.txt alone does not keep a url out of an index, a url that is linked
+# from elsewhere is indexed without being crawled: the credentials rule does the
+# work. It judges the requests of the run, so an IP restriction only holds
+# where the run comes from outside the allowlist.
+ownhosts: ["stage.example.com"]
+probes:
+  - https://stage.example.com/robots.txt
+  - https://stage.example.com/
+
+rules:
+  - id: stage-robots-status
+    tags: [Req-25.6]
+    type: status
+    expect: [200]
+    when: {kind: probe, url: '/robots\.txt$'}
+
+  - id: stage-robots-deny-all
+    tags: [Req-25.6]
+    type: robots-file
+    deny-all: true
+
+  # a content url answers 401 or 403 without credentials
+  - id: stage-needs-credentials
+    tags: [Req-25.6]
+    type: status
+    expect: [401, 403]
+    when: {kind: probe, not-url: '/robots\.txt$'}
