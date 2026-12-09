@@ -141,6 +141,7 @@ func scrape(
 			result.Hosts = checks.HostsOf(result.Evidence, nextDoc, &pageURL)
 			result.Subresources = checks.CollectSubresources(nextDoc, &pageURL)
 			result.LinkSets = checks.CollectLinkSets(nextDoc, &pageURL)
+			result.RefSets = checks.CollectRefs(nextDoc, &pageURL)
 			if requested, errParse := url.Parse(targetURL); errParse == nil {
 				result.CrossPage = checks.CollectCrossPage(nextDoc, requested)
 			}

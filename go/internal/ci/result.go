@@ -42,6 +42,11 @@ type PageResult struct {
 	CrossPage []vo.CrossPageValue
 	// LinkSets are the urls the page links to for the linked-from rules
 	LinkSets []vo.LinkSet
+	// RefSets are the urls the page names for the reciprocal and sitemap rules
+	RefSets []vo.RefSet
+	// Sitemaps are the sitemaps of a probe, read for the sitemap rules that
+	// compare them with the pages
+	Sitemaps []vo.SitemapSet
 	// Start is a start page of the crawl, the click-depth rules count from it
 	Start bool
 	// Vitals is what the web-vitals and ttfb rules measured, nil if neither ran

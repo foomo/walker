@@ -69,22 +69,27 @@ func (l *urlList) urls(base *url.URL) []*url.URL {
 func (r *Rules) loadListFiles(dir string) error {
 	for i := range r.List {
 		rule := &r.List[i]
-		key, name := "allow-file", rule.AllowFile
-		if rule.URLsFile != "" {
-			key, name = "urls-file", rule.URLsFile
+		for _, f := range []struct {
+			key, name string
+			target    **urlList
+		}{
+			{"allow-file", rule.AllowFile, &rule.list},
+			{"urls-file", rule.URLsFile, &rule.list},
+			{"require-file", rule.RequireFile, &rule.requireList},
+		} {
+			if f.name == "" {
+				continue
+			}
+			file := f.name
+			if !filepath.IsAbs(file) {
+				file = filepath.Join(dir, file)
+			}
+			l, err := readURLList(file)
+			if err != nil {
+				return fmt.Errorf("%s %s: %w", f.key, f.name, err)
+			}
+			*f.target = l
 		}
-		if name == "" {
-			continue
-		}
-		file := name
-		if !filepath.IsAbs(file) {
-			file = filepath.Join(dir, file)
-		}
-		l, err := readURLList(file)
-		if err != nil {
-			return fmt.Errorf("%s %s: %w", key, name, err)
-		}
-		rule.list = l
 	}
 	return nil
 }

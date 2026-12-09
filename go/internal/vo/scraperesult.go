@@ -56,4 +56,7 @@ type ScrapeResult struct {
 	// LinkSets are the urls the page links to for the linked-from rules of the
 	// checks
 	LinkSets []LinkSet
+	// RefSets are the urls the page names for the reciprocal and sitemap rules
+	// of the checks
+	RefSets []RefSet
 }

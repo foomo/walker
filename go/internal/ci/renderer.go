@@ -63,6 +63,39 @@ func checkLinkedFrom(rules *sitecheck.Rules, results []PageResult) {
 	}
 }
 
+// checkRefs compares the urls the pages name with each other and with the
+// sitemaps of the probes
+func checkRefs(rules *sitecheck.Rules, results []PageResult) {
+	var pages []sitecheck.PageRefSets
+	var sets []vo.SitemapSet
+	byURL := map[string]int{}
+	seen := map[string]bool{}
+	for i, r := range results {
+		if _, ok := byURL[r.URL]; !ok {
+			byURL[r.URL] = i
+		}
+		if loadedPage(r) && !seen[r.URL] {
+			seen[r.URL] = true
+			pages = append(pages, sitecheck.PageRefSets{Page: r.URL, Sets: r.RefSets})
+		}
+		sets = append(sets, r.Sitemaps...)
+	}
+	for _, outcomes := range []map[string]sitecheck.Outcome{
+		rules.CheckReciprocal(pages),
+		rules.CheckSitemapCoverage(pages, sets),
+		rules.CheckSitemapAgree(pages, sets),
+	} {
+		for subject, outcome := range outcomes {
+			i, ok := byURL[subject]
+			if !ok {
+				continue
+			}
+			results[i].Checks = append(results[i].Checks, outcome.Findings...)
+			results[i].Ran = mergeRan(results[i].Ran, outcome.Ran)
+		}
+	}
+}
+
 // checkClickDepth counts the clicks from the start pages of the crawl to the
 // pages the rules judge
 func checkClickDepth(rules *sitecheck.Rules, results []PageResult) {

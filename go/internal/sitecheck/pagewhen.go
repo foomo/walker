@@ -14,12 +14,12 @@ import (
 var pageRuleTypes = []string{
 	"reference", "equal", "oracle", "count", "noscript", "jsonld", "size", "nesting",
 	"text", "template", "unique", "cross-page", "subresource", "robots",
-	"subresource-scheme", "link-scheme", "canonical-of",
+	"subresource-scheme", "link-scheme", "canonical-of", "reciprocal", "sitemap-coverage", "sitemap-agree",
 }
 
 // collectorRuleTypes only collect from a page, a later step judges them, so
 // what the page's response was does not reach them
-var collectorRuleTypes = []string{"unique", "cross-page", "subresource", "robots"}
+var collectorRuleTypes = []string{"unique", "cross-page", "subresource", "robots", "reciprocal", "sitemap-coverage", "sitemap-agree"}
 
 // fetchedURLRuleTypes read when.url of the url they fetch, not of the page
 var fetchedURLRuleTypes = []string{"subresource", "robots"}

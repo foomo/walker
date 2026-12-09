@@ -124,7 +124,7 @@ func TestReference_SelfLint(t *testing.T) {
 	for name, tc := range map[string]struct{ src, want string }{
 		"with require-url": {"rules:\n  - id: a\n    type: reference\n    self: true\n    require-url: x\n    sources: [{select: a, attr: href}]\n", "self is exclusive with forbid-url and require-url"},
 		"with forbid-url":  {"rules:\n  - id: a\n    type: reference\n    self: true\n    forbid-url: x\n    sources: [{select: a, attr: href}]\n", "self is exclusive with forbid-url and require-url"},
-		"on a status rule": {"rules:\n  - id: a\n    type: status\n    self: true\n    expect: ['200']\n", "self is only for reference rules"},
+		"on a status rule": {"rules:\n  - id: a\n    type: status\n    self: true\n    expect: ['200']\n", "self is only for reference and reciprocal rules"},
 	} {
 		_, err := Load([]byte(tc.src))
 		require.Error(t, err, name)
@@ -185,10 +185,12 @@ func TestLintReferenceAllowFile(t *testing.T) {
 	assert.NoError(t, err)
 }
 
-func TestLintAllowFileIsForReferenceRules(t *testing.T) {
+func TestLintAllowFileIsForReferenceAndSitemapRules(t *testing.T) {
 	_, err := Load([]byte("rules:\n  - {id: a, type: sitemap, allow-file: l.txt, require-url: '^https://'}\n"))
+	require.NoError(t, err)
+	_, err = Load([]byte("rules:\n  - {id: a, type: status, allow-file: l.txt, expect: ['200']}\n"))
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "only for reference rules")
+	assert.Contains(t, err.Error(), "only for reference and sitemap rules")
 }
 
 func TestReferenceAllowFileJudgesEverySrcsetCandidate(t *testing.T) {
@@ -210,9 +212,9 @@ func TestLintKeysOnTheWrongRuleType(t *testing.T) {
 		"max-share":            {"{id: a, type: count, select: [a], min: 1, max-share: 10}", "max-share is only for size rules"},
 		"compress":             {"{id: a, type: count, select: [a], min: 1, compress: gzip}", "compress is only for size rules"},
 		"link":                 {"{id: a, type: count, select: [a], min: 1, link: a}", "link is only for nesting rules"},
-		"allow-file":           {"{id: a, type: count, select: [a], min: 1, allow-file: l.txt}", "allow-file is only for reference rules"},
+		"allow-file":           {"{id: a, type: count, select: [a], min: 1, allow-file: l.txt}", "allow-file is only for reference and sitemap rules"},
 		"urls-file":            {"{id: a, type: reference, urls-file: l.txt, require-url: x, sources: [{select: a, attr: href}]}", "urls-file is only for linked-from rules"},
-		"match and allow-file": {"{id: a, type: linked-from, match: x, allow-file: l.txt}", "allow-file is only for reference rules"},
+		"match and allow-file": {"{id: a, type: linked-from, match: x, allow-file: l.txt}", "allow-file is only for reference and sitemap rules"},
 		"click-depth from":     {"{id: a, type: click-depth, max: 1, from: x}", "from is not for click-depth rules"},
 		"click-depth ignore":   {"{id: a, type: click-depth, max: 1, ignore: [x]}", "ignore is not for click-depth rules"},
 	} {

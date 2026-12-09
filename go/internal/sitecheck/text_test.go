@@ -139,3 +139,15 @@ func TestTextUSPMustNotBeEmpty(t *testing.T) {
 		assert.Contains(t, msgs[0], "no USP", text)
 	}
 }
+
+func TestText_Distinct(t *testing.T) {
+	rule := `{id: once, type: text, distinct: true, normalize: [lower], sources: [{select: 'link[rel=alternate][hreflang]', attr: hreflang}]}`
+	got, ran := textFindings(t, rule, altHTML("de-CH=/a", "fr-CH=/b", "x-default=/a"))
+	assert.True(t, ran)
+	assert.Empty(t, got)
+	got, _ = textFindings(t, rule, altHTML("fr-CH=/b", "de-CH=/a", "fr-ch=/b"))
+	assert.Equal(t, []string{`link[rel=alternate][hreflang] hreflang: "fr-ch" appears 2 times`}, got)
+
+	_, err := Load([]byte("rules:\n  - {id: a, type: count, select: [a], min: 1, distinct: true}\n"))
+	assert.ErrorContains(t, err, "distinct is only for text rules")
+}

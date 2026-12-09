@@ -1,0 +1,8 @@
+# The sitemaps the index has to list, no more and no fewer. Paths join the
+# host of the index.
+/sitemap-de-category.xml
+/sitemap-de-product.xml
+/sitemap-fr-category.xml
+/sitemap-fr-product.xml
+/sitemap-it-category.xml
+/sitemap-it-product.xml

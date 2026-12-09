@@ -23,6 +23,8 @@ func (c *cli) validate(args []string) int {
 		browser     browserFlags
 		lighthouse  lighthouseFlags
 		list        string
+		sitemaps    []string
+		sample      int
 		baseURL     string
 		variants    string
 		opts        ci.ValidateOptions
@@ -36,6 +38,11 @@ func (c *cli) validate(args []string) int {
 	browser.register(fs)
 	lighthouse.register(fs)
 	fs.StringVar(&list, "list", "", "file with one url or file per line, # starts a comment")
+	fs.Func("sitemap", "sitemap or sitemap index whose urls are validated too, repeatable", func(s string) error {
+		sitemaps = append(sitemaps, s)
+		return nil
+	})
+	fs.IntVar(&sample, "sitemap-sample", 0, "validate only the first n urls of each sitemap, 0 is all")
 	fs.StringVar(&baseURL, "base-url", "", "scheme://host that the targets, which are then paths like /product/1, are joined to")
 	fs.StringVar(&variants, "variants", "", "check every spelling of each url too: scheme, case, slash, query (the parameters reversed), query=<name>=<value> (a noise parameter appended, repeatable), host=<name> (repeatable), comma separated; the targets are canonical urls")
 	fs.StringVar(&opts.Group, "group", "", "group of every page, default: the group header, then \"default\"")
@@ -88,6 +95,14 @@ func (c *cli) validate(args []string) int {
 		}
 		opts.BaseURL = baseURL
 	}
+	if len(sitemaps) > 0 {
+		listed, err := ci.SitemapTargets(sitemaps, sample, opts)
+		if err != nil {
+			fmt.Fprintln(c.stderr, "validate:", err)
+			return 2
+		}
+		targets = append(targets, listed...)
+	}
 	if variants != "" {
 		spellings, err := ci.ParseVariants(variants)
 		if err == nil {
@@ -106,7 +121,7 @@ func (c *cli) validate(args []string) int {
 		return 1
 	}
 	if len(targets) == 0 && (rules == nil || len(rules.Probes) == 0) {
-		fmt.Fprintln(c.stderr, "validate: no pages to validate, pass urls or files or --list")
+		fmt.Fprintln(c.stderr, "validate: no pages to validate, pass urls or files, --list or --sitemap")
 		return 1
 	}
 	opts.Checks = rules

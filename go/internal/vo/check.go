@@ -55,3 +55,40 @@ type LinkSet struct {
 	Rule string
 	URLs []string
 }
+
+// Ref is a url that a page or a sitemap entry names, with the key it names it
+// under (the value of an attribute such as hreflang), empty without one.
+type Ref struct {
+	Key string
+	URL string
+}
+
+// RefSet is what a page names for a reciprocal, sitemap-coverage or
+// sitemap-agree rule: its distinct references, sorted by url and key.
+type RefSet struct {
+	Rule string
+	Refs []Ref
+}
+
+// SitemapLink is a link element inside a sitemap url entry (xhtml:link) with
+// all its attributes.
+type SitemapLink struct {
+	Href  string
+	Attrs map[string]string
+}
+
+// SitemapEntry is a url entry of a sitemap: its loc and its link elements.
+type SitemapEntry struct {
+	Loc   string
+	Links []SitemapLink
+}
+
+// SitemapSet is the entries of one sitemap that lists urls. Probe is the url
+// that led to it: the sitemap itself, or the index it was found in.
+type SitemapSet struct {
+	URL     string
+	Probe   string
+	Entries []SitemapEntry
+	// Error is set when the sitemap could not be loaded or is none
+	Error string
+}

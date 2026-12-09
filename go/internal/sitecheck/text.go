@@ -43,6 +43,19 @@ func (rule *Rule) checkText(doc *goquery.Document, pageURL *url.URL, headers htt
 	if rule.One && len(values) != 1 {
 		add("%s: %d values, want 1", what, len(values))
 	}
+	if rule.Distinct {
+		counts := map[string]int{}
+		var order []string
+		for _, v := range values {
+			value := normalize(v.raw, rule.modes(source))
+			if counts[value]++; counts[value] == 2 {
+				order = append(order, value)
+			}
+		}
+		for _, value := range order {
+			add("%s: %q appears %d times", what, shorten(value), counts[value])
+		}
+	}
 	for _, v := range values {
 		value := normalize(v.raw, rule.modes(source))
 		length := utf8.RuneCountInString(value)
@@ -139,6 +152,7 @@ var textOnlyKeys = []struct {
 }{
 	{"one", func(r *Rule) bool { return r.One }},
 	{"non-empty", func(r *Rule) bool { return r.NonEmpty }},
+	{"distinct", func(r *Rule) bool { return r.Distinct }},
 	{"equals", func(r *Rule) bool { return len(r.Equals) > 0 }},
 	{"starts-with", func(r *Rule) bool { return len(r.StartsWith) > 0 }},
 	{"ends-with", func(r *Rule) bool { return len(r.EndsWith) > 0 }},

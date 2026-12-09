@@ -267,8 +267,8 @@ func lintURLPatterns(rule *Rule, add func(string, string, ...any)) {
 			add("require-url", "regex: %v", err)
 		}
 	}
-	if rule.ForbidURL == "" && rule.RequireURL == "" && rule.AllowFile == "" && !rule.paramPolicy {
-		add("", "needs forbid-url, require-url, allow-file or allow-params")
+	if rule.ForbidURL == "" && rule.RequireURL == "" && rule.AllowFile == "" && rule.RequireFile == "" && !rule.Absolute && !rule.paramPolicy {
+		add("", "needs forbid-url, require-url, allow-file, allow-params, require-file or absolute")
 	}
 }
 

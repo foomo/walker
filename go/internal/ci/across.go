@@ -22,6 +22,7 @@ func checkAcrossPages(rules *sitecheck.Rules, results []PageResult, opts Validat
 	opts = opts.withDefaults()
 	checkCrossPage(rules, results)
 	checkLinkedFrom(rules, results)
+	checkRefs(rules, results)
 	checkClickDepth(rules, results)
 	checkSubresources(rules, results, opts)
 	checkParity(rules, results, opts)

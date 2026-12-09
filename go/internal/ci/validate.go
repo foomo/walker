@@ -187,6 +187,7 @@ func validatePage(root *semanticshape.Root, client *http.Client, target string, 
 			res.Hosts = opts.Checks.HostsOf(page.evidence, doc, &pageURL)
 			res.Subresources = opts.Checks.CollectSubresources(doc, &pageURL)
 			res.LinkSets = opts.Checks.CollectLinkSets(doc, &pageURL)
+			res.RefSets = opts.Checks.CollectRefs(doc, &pageURL)
 			if requested, errParse := url.Parse(target); errParse == nil {
 				res.CrossPage = opts.Checks.CollectCrossPage(doc, requested)
 			}
@@ -275,11 +276,14 @@ func probeURL(client *http.Client, target string, opts ValidateOptions, sitemaps
 		outcome := opts.Checks.CheckResponse(*evidence, sitecheck.KindProbe)
 		res.Checks, res.Ran = outcome.Findings, outcome.Ran
 		res.Hosts = opts.Checks.HostsOf(evidence, nil, nil)
-		if resp.StatusCode >= 200 && resp.StatusCode <= 299 && opts.Checks.HasSitemapRules() {
+		if resp.StatusCode >= 200 && resp.StatusCode <= 299 {
 			fetch := func(u string) ([]byte, error) { return sitemaps.load(client, u, opts) }
-			outcome := opts.Checks.CheckSitemap(body, resp.Request.URL, fetch)
-			res.Checks = append(res.Checks, outcome.Findings...)
-			res.Ran = mergeRan(res.Ran, outcome.Ran)
+			if opts.Checks.HasSitemapRules() {
+				outcome := opts.Checks.CheckSitemap(body, resp.Request.URL, fetch)
+				res.Checks = append(res.Checks, outcome.Findings...)
+				res.Ran = mergeRan(res.Ran, outcome.Ran)
+			}
+			res.Sitemaps = opts.Checks.CollectSitemaps(body, resp.Request.URL, fetch)
 		}
 	}
 	return res

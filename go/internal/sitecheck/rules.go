@@ -32,101 +32,111 @@ type Rules struct {
 }
 
 type Rule struct {
-	ID              string                `yaml:"id"`
-	Tags            StringList            `yaml:"tags"`
-	Type            string                `yaml:"type"`
-	Severity        string                `yaml:"severity"`
-	Scope           string                `yaml:"scope"`
-	When            When                  `yaml:"when"`
-	EnabledIf       string                `yaml:"enabled-if"`
-	DisabledIf      string                `yaml:"disabled-if"`
-	Name            string                `yaml:"name"`
-	Count           *int                  `yaml:"count"`
-	Value           *ValueMatch           `yaml:"value"`
-	Contains        string                `yaml:"contains"`
-	AbsentText      string                `yaml:"absent-text"`
-	Expect          StringList            `yaml:"expect"`
-	From            string                `yaml:"from"`
-	To              string                `yaml:"to"`
-	Hops            *int                  `yaml:"hops"`
-	MaxHops         *int                  `yaml:"max-hops"`
-	Target          *Target               `yaml:"target"`
-	Code            int                   `yaml:"code"`
-	Forbid          string                `yaml:"forbid"`
-	Ignore          []string              `yaml:"ignore"`
-	Accept          []string              `yaml:"accept"`
-	Refuse          []string              `yaml:"refuse"`
-	Verify          bool                  `yaml:"verify"`
-	Names           []string              `yaml:"names"`
-	MinDays         int                   `yaml:"min-days"`
-	Select          StringList            `yaml:"select"`
-	Sample          int                   `yaml:"sample"`
-	Request         *Request              `yaml:"request"`
-	Check           string                `yaml:"check"`
-	GroupBy         string                `yaml:"group-by"`
-	Attr            string                `yaml:"attr"`
-	Sources         []Source              `yaml:"sources"`
-	ForbidURL       string                `yaml:"forbid-url"`
-	RequireURL      string                `yaml:"require-url"`
-	Follow          bool                  `yaml:"follow"`
-	Self            bool                  `yaml:"self"`
-	Agent           string                `yaml:"agent"`
-	Normalize       StringList            `yaml:"normalize"`
-	Optional        bool                  `yaml:"optional"`
-	Field           string                `yaml:"field"`
-	Min             *int                  `yaml:"min"`
-	Max             *int                  `yaml:"max"`
-	Declared        *Source               `yaml:"declared"`
-	Types           StringList            `yaml:"types"`
-	Require         map[string]StringList `yaml:"require"`
-	Profile         string                `yaml:"profile"`
-	Match           string                `yaml:"match"`
-	Variants        []Variant             `yaml:"variants"`
-	Compare         string                `yaml:"compare"`
-	Strip           []string              `yaml:"strip"`
-	MaxBytes        *int                  `yaml:"max-bytes"`
-	MaxShare        *int                  `yaml:"max-share"`
-	Compress        string                `yaml:"compress"`
-	Link            string                `yaml:"link"`
-	AllowFile       string                `yaml:"allow-file"`
-	URLsFile        string                `yaml:"urls-file"`
-	One             bool                  `yaml:"one"`
-	NonEmpty        bool                  `yaml:"non-empty"`
-	Equals          StringList            `yaml:"equals"`
-	StartsWith      StringList            `yaml:"starts-with"`
-	EndsWith        StringList            `yaml:"ends-with"`
-	MinLength       *int                  `yaml:"min-length"`
-	MaxLength       *int                  `yaml:"max-length"`
-	Artefacts       bool                  `yaml:"artefacts"`
-	Separators      StringList            `yaml:"separators"`
-	USP             *USP                  `yaml:"usp"`
-	Template        string                `yaml:"template"`
-	Actual          *Source               `yaml:"actual"`
-	Slots           map[string]Slot       `yaml:"slots"`
-	Shorten         string                `yaml:"shorten"`
-	ShortenSlots    StringList            `yaml:"shorten-slots"`
-	Separator       string                `yaml:"separator"`
-	KeepSegments    *int                  `yaml:"keep-segments"`
-	Width           *int                  `yaml:"width"`
-	Height          *int                  `yaml:"height"`
-	DeclaredWidth   *Source               `yaml:"declared-width"`
-	DeclaredHeight  *Source               `yaml:"declared-height"`
-	FormFactor      string                `yaml:"form-factor"`
-	Runs            int                   `yaml:"runs"`
-	LighthouseMajor *int                  `yaml:"lighthouse-major"`
-	SendHeaders     bool                  `yaml:"send-headers"`
-	MaxLCP          *time.Duration        `yaml:"max-lcp"`
-	MaxFCP          *time.Duration        `yaml:"max-fcp"`
-	MaxTBT          *time.Duration        `yaml:"max-tbt"`
-	MaxLCPWorst     *time.Duration        `yaml:"max-lcp-worst"`
-	MaxTask         *time.Duration        `yaml:"max-task"`
-	MaxTTFB         *time.Duration        `yaml:"max-ttfb"`
-	MaxCLS          *float64              `yaml:"max-cls"`
-	MinScore        *int                  `yaml:"min-score"`
-	LCPElement      *ElementRule          `yaml:"lcp-element"`
-	ForbidShift     StringList            `yaml:"forbid-shift"`
-	AllowOrigins    StringList            `yaml:"allow-origins"`
-	FontDisplay     StringList            `yaml:"font-display"`
+	ID          string                `yaml:"id"`
+	Tags        StringList            `yaml:"tags"`
+	Type        string                `yaml:"type"`
+	Severity    string                `yaml:"severity"`
+	Scope       string                `yaml:"scope"`
+	When        When                  `yaml:"when"`
+	EnabledIf   string                `yaml:"enabled-if"`
+	DisabledIf  string                `yaml:"disabled-if"`
+	Name        string                `yaml:"name"`
+	Count       *int                  `yaml:"count"`
+	Value       *ValueMatch           `yaml:"value"`
+	Contains    string                `yaml:"contains"`
+	AbsentText  string                `yaml:"absent-text"`
+	Expect      StringList            `yaml:"expect"`
+	From        string                `yaml:"from"`
+	To          string                `yaml:"to"`
+	Hops        *int                  `yaml:"hops"`
+	MaxHops     *int                  `yaml:"max-hops"`
+	Target      *Target               `yaml:"target"`
+	Code        int                   `yaml:"code"`
+	Forbid      string                `yaml:"forbid"`
+	Ignore      []string              `yaml:"ignore"`
+	Accept      []string              `yaml:"accept"`
+	Refuse      []string              `yaml:"refuse"`
+	Verify      bool                  `yaml:"verify"`
+	Names       []string              `yaml:"names"`
+	MinDays     int                   `yaml:"min-days"`
+	Select      StringList            `yaml:"select"`
+	Sample      int                   `yaml:"sample"`
+	Request     *Request              `yaml:"request"`
+	Check       string                `yaml:"check"`
+	GroupBy     string                `yaml:"group-by"`
+	Attr        string                `yaml:"attr"`
+	Sources     []Source              `yaml:"sources"`
+	ForbidURL   string                `yaml:"forbid-url"`
+	RequireURL  string                `yaml:"require-url"`
+	Follow      bool                  `yaml:"follow"`
+	Self        bool                  `yaml:"self"`
+	Agent       string                `yaml:"agent"`
+	Normalize   StringList            `yaml:"normalize"`
+	Optional    bool                  `yaml:"optional"`
+	Field       string                `yaml:"field"`
+	Min         *int                  `yaml:"min"`
+	Max         *int                  `yaml:"max"`
+	Declared    *Source               `yaml:"declared"`
+	Types       StringList            `yaml:"types"`
+	Require     map[string]StringList `yaml:"require"`
+	Profile     string                `yaml:"profile"`
+	Match       string                `yaml:"match"`
+	Variants    []Variant             `yaml:"variants"`
+	Compare     string                `yaml:"compare"`
+	Strip       []string              `yaml:"strip"`
+	MaxBytes    *int                  `yaml:"max-bytes"`
+	MaxShare    *int                  `yaml:"max-share"`
+	Compress    string                `yaml:"compress"`
+	Link        string                `yaml:"link"`
+	AllowFile   string                `yaml:"allow-file"`
+	URLsFile    string                `yaml:"urls-file"`
+	RequireFile string                `yaml:"require-file"`
+	Absolute    bool                  `yaml:"absolute"`
+	// Key names the attribute of a selected element that tells under which
+	// name it refers to the url (hreflang), KeyRegex keeps the first capture
+	// group of it and drops the elements it does not match
+	Key      string `yaml:"key"`
+	KeyRegex string `yaml:"key-regex"`
+	// Sitemaps selects the sitemaps by url, {key} stands for the key of a reference
+	Sitemaps        string          `yaml:"sitemaps"`
+	One             bool            `yaml:"one"`
+	NonEmpty        bool            `yaml:"non-empty"`
+	Distinct        bool            `yaml:"distinct"`
+	Equals          StringList      `yaml:"equals"`
+	StartsWith      StringList      `yaml:"starts-with"`
+	EndsWith        StringList      `yaml:"ends-with"`
+	MinLength       *int            `yaml:"min-length"`
+	MaxLength       *int            `yaml:"max-length"`
+	Artefacts       bool            `yaml:"artefacts"`
+	Separators      StringList      `yaml:"separators"`
+	USP             *USP            `yaml:"usp"`
+	Template        string          `yaml:"template"`
+	Actual          *Source         `yaml:"actual"`
+	Slots           map[string]Slot `yaml:"slots"`
+	Shorten         string          `yaml:"shorten"`
+	ShortenSlots    StringList      `yaml:"shorten-slots"`
+	Separator       string          `yaml:"separator"`
+	KeepSegments    *int            `yaml:"keep-segments"`
+	Width           *int            `yaml:"width"`
+	Height          *int            `yaml:"height"`
+	DeclaredWidth   *Source         `yaml:"declared-width"`
+	DeclaredHeight  *Source         `yaml:"declared-height"`
+	FormFactor      string          `yaml:"form-factor"`
+	Runs            int             `yaml:"runs"`
+	LighthouseMajor *int            `yaml:"lighthouse-major"`
+	SendHeaders     bool            `yaml:"send-headers"`
+	MaxLCP          *time.Duration  `yaml:"max-lcp"`
+	MaxFCP          *time.Duration  `yaml:"max-fcp"`
+	MaxTBT          *time.Duration  `yaml:"max-tbt"`
+	MaxLCPWorst     *time.Duration  `yaml:"max-lcp-worst"`
+	MaxTask         *time.Duration  `yaml:"max-task"`
+	MaxTTFB         *time.Duration  `yaml:"max-ttfb"`
+	MaxCLS          *float64        `yaml:"max-cls"`
+	MinScore        *int            `yaml:"min-score"`
+	LCPElement      *ElementRule    `yaml:"lcp-element"`
+	ForbidShift     StringList      `yaml:"forbid-shift"`
+	AllowOrigins    StringList      `yaml:"allow-origins"`
+	FontDisplay     StringList      `yaml:"font-display"`
 	// AllowParams are the query parameters that may stay: in the canonical of
 	// a canonical-of rule, on the urls a reference rule reads. Empty allows none.
 	AllowParams   StringList `yaml:"allow-params"`
@@ -154,9 +164,10 @@ type Rule struct {
 	groupRe     *regexp.Regexp
 
 	forbidRe, requireRe *regexp.Regexp
+	keyRe               *regexp.Regexp
 	matchRe             *regexp.Regexp
 	stripRe             []*regexp.Regexp
-	list                *urlList
+	list, requireList   *urlList
 	normalizeRe         []*regexp.Regexp
 	forbidTextRe        *regexp.Regexp
 	nodes               []templateNode
@@ -270,7 +281,7 @@ var ruleTypes = map[string]bool{
 	"subresource": true, "cross-page": true, "reference": true, "sitemap": true, "robots": true,
 	"equal": true, "oracle": true, "count": true, "noscript": true, "jsonld": true,
 	"linked-from": true, "parity": true, "rendered": true, "size": true, "nesting": true, "click-depth": true,
-	"text": true, "template": true, "unique": true, "canonical-of": true, "web-vitals": true, "ttfb": true, "console": true,
+	"text": true, "template": true, "unique": true, "reciprocal": true, "sitemap-coverage": true, "sitemap-agree": true, "canonical-of": true, "web-vitals": true, "ttfb": true, "console": true,
 }
 
 var yamlLine = regexp.MustCompile(`line (\d+): (.*)`)
@@ -450,8 +461,11 @@ func (r *Rules) lint() LintErrors {
 		if rule.Link != "" && rule.Type != "nesting" {
 			add("link", "link is only for nesting rules")
 		}
-		if rule.AllowFile != "" && rule.Type != "reference" {
-			add("allow-file", "allow-file is only for reference rules")
+		if rule.AllowFile != "" && rule.Type != "reference" && rule.Type != "sitemap" {
+			add("allow-file", "allow-file is only for reference and sitemap rules")
+		}
+		if (rule.RequireFile != "" || rule.Absolute) && rule.Type != "sitemap" {
+			add("require-file", "require-file and absolute are only for sitemap rules")
 		}
 		if rule.URLsFile != "" && rule.Type != "linked-from" {
 			add("urls-file", "urls-file is only for linked-from rules")
@@ -471,11 +485,17 @@ func (r *Rules) lint() LintErrors {
 		if (rule.Text || rule.Fingerprint != "") && rule.Type != "cross-page" {
 			add("text", "text is only for cross-page rules, fingerprint is only for cross-page rules")
 		}
-		if rule.Self && rule.Type != "reference" {
-			add("self", "self is only for reference rules")
+		if rule.Self && rule.Type != "reference" && rule.Type != "reciprocal" {
+			add("self", "self is only for reference and reciprocal rules")
 		}
 		lintOnStatus(rule, add)
 		lintVitalsKeys(rule, add)
+		if (rule.Key != "" || rule.KeyRegex != "") && !rule.readsRefs() {
+			add("key", "key and key-regex are only for reciprocal, sitemap-coverage and sitemap-agree rules")
+		}
+		if rule.Sitemaps != "" && rule.Type != "sitemap-coverage" && rule.Type != "sitemap-agree" {
+			add("sitemaps", "sitemaps is only for sitemap-coverage and sitemap-agree rules")
+		}
 		if rule.Follow && rule.Type != "sitemap" {
 			add("follow", "follow is only for sitemap rules")
 		}
@@ -651,6 +671,11 @@ func lintType(rule *Rule, add func(string, string, ...any)) {
 		lintCrossPage(rule, add)
 	case "equal", "oracle", "count", "noscript", "jsonld", "linked-from", "parity", "rendered", "size", "nesting", "click-depth", "text", "template", "unique":
 		lintContent(rule, add)
+	case "reciprocal", "sitemap-coverage", "sitemap-agree":
+		lintRefRule(rule, add)
+		if rule.Type != "reciprocal" {
+			lintSitemapSetRule(rule, add)
+		}
 	case "canonical-of":
 		lintCanonicalOf(rule, add)
 	case "web-vitals":

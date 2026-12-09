@@ -92,14 +92,30 @@ func (rule *Rule) checkSitemapBody(body []byte, loc *url.URL, fetch SitemapFetch
 		return
 	}
 	var children []string
+	listed := map[string]bool{}
 	for _, e := range entries {
+		if rule.Absolute {
+			if u, err := url.Parse(e.value); err != nil || !u.IsAbs() {
+				out.Findings = append(out.Findings, rule.finding(loc.String(), "%s=%s is not an absolute url", e.label, e.value))
+			}
+		}
 		resolved, err := loc.Parse(e.value)
 		if err != nil {
 			continue
 		}
+		if e.label == "loc" {
+			listed[urlKey(resolved)] = true
+		}
 		out.Findings = append(out.Findings, rule.checkURLValue(loc.String(), e.label, e.value, resolved)...)
 		if index && e.label == "loc" {
 			children = append(children, resolved.String())
+		}
+	}
+	if depth == 0 && rule.requireList != nil {
+		for _, want := range rule.requireList.urls(loc) {
+			if !listed[urlKey(want)] {
+				out.Findings = append(out.Findings, rule.finding(loc.String(), "%s from %s is not listed", want, rule.RequireFile))
+			}
 		}
 	}
 	if !rule.Follow || !index || fetch == nil || depth >= maxSitemapDepth {

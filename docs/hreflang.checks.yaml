@@ -1,0 +1,208 @@
+# Alternate language versions of a page as site checks: the hreflang block of
+# every page, the pages that name each other, the sitemaps that list them.
+# Nothing here knows what a language is. A key is an attribute of the element
+# that names a url (hreflang), the url a language directory has is a pattern:
+# change the values marked below, the rules stay.
+#
+# Pages (every language version, in every language, from a list or a crawl):
+#   validator validate --checks hreflang.checks.yaml --list urls.txt
+# Pages from the sitemaps, which also runs the rules on what they list:
+#   validator validate --checks hreflang.checks.yaml --base-url https://www.example.com \
+#     --sitemap https://www.example.com/sitemap_index.xml
+#
+# What the pages name is compared with each other and with the sitemaps once
+# all pages are loaded, so the run has to hold every language version of every
+# page it names: the pages that are missing are findings of the rules that need
+# them. The probe below is the one sitemap the run starts from.
+ownhosts: ["www.example.com"]
+probes:
+  - /sitemap_index.xml
+
+rules:
+  # --- the annotations of one page --------------------------------------------
+
+  # language, then region (ISO 639-1 and 3166-1), or x-default: loosen the
+  # pattern for a site that does not target regions
+  - id: alternate-codes-are-valid
+    tags: [hreflang]
+    type: text
+    optional: true
+    sources:
+      - {select: 'link[rel=alternate][hreflang]', attr: hreflang}
+    match: '^([a-z]{2}-[A-Z]{2}|x-default)$'
+
+  - id: alternate-codes-are-distinct
+    tags: [hreflang]
+    type: text
+    optional: true
+    distinct: true
+    normalize: [lower]
+    sources:
+      - {select: 'link[rel=alternate][hreflang]', attr: hreflang}
+
+  # a block that only names the page itself is not output: it needs one other
+  # version, or none at all
+  - id: alternates-name-another-version
+    tags: [hreflang]
+    type: count
+    select: ['link[rel=alternate][hreflang]:not([hreflang=x-default])']
+    min: 2
+    when:
+      has: ['link[rel=alternate][hreflang]']
+
+  - id: alternates-have-x-default
+    tags: [hreflang]
+    type: count
+    select: ['link[rel=alternate][hreflang=x-default]']
+    count: 1
+    when:
+      has: ['link[rel=alternate][hreflang]']
+
+  # set the code of the version that x-default stands for
+  - id: x-default-is-the-default-language
+    tags: [hreflang]
+    type: equal
+    optional: true
+    sources:
+      - {select: 'link[rel=alternate][hreflang=x-default]', attr: href}
+      - {select: 'link[rel=alternate][hreflang=de-CH]', attr: href}
+
+  # --- every url a page names -------------------------------------------------
+
+  - id: alternate-answers-200
+    tags: [hreflang]
+    type: subresource
+    select: ['link[rel=alternate][hreflang]']
+    attr: href
+    check: status
+    expect: ['200']
+
+  - id: alternate-canonical-is-itself
+    tags: [hreflang]
+    type: subresource
+    select: ['link[rel=alternate][hreflang]']
+    attr: href
+    check: canonical
+
+  - id: alternate-is-indexable
+    tags: [hreflang]
+    type: subresource
+    select: ['link[rel=alternate][hreflang]']
+    attr: href
+    check: indexable
+
+  - id: alternate-is-not-blocked
+    tags: [hreflang]
+    type: robots
+    select: ['link[rel=alternate][hreflang]']
+    attr: href
+    agent: Googlebot
+
+  # --- the pages of the run, with each other ----------------------------------
+
+  # the page names itself, and every page it names names it back under the key
+  # the page gives itself
+  - id: alternates-name-each-other
+    tags: [hreflang]
+    type: reciprocal
+    self: true
+    key: hreflang
+    sources:
+      - {select: 'link[rel=alternate][hreflang]', attr: href}
+
+  # --- the sitemaps -----------------------------------------------------------
+
+  # the index lists the agreed sitemaps and nothing else
+  - id: sitemap-index-is-exact
+    tags: [hreflang, sitemap]
+    type: sitemap
+    when: {url: '/sitemap_index\.xml$'}
+    allow-file: hreflang.sitemaps.txt
+    require-file: hreflang.sitemaps.txt
+
+  # sitemaps are fully qualified urls
+  - id: sitemap-urls-are-absolute
+    tags: [hreflang, sitemap]
+    type: sitemap
+    follow: true
+    absolute: true
+
+  # a sitemap lists what its language has (one rule per language, the sitemap
+  # names are those of sitemap-index-is-exact)
+  - id: sitemap-de-lists-de
+    tags: [hreflang, sitemap]
+    type: sitemap
+    when: {url: '/sitemap-de-'}
+    require-url: '^https://www\.example\.com/de(/|$)'
+  - id: sitemap-fr-lists-fr
+    tags: [hreflang, sitemap]
+    type: sitemap
+    when: {url: '/sitemap-fr-'}
+    require-url: '^https://www\.example\.com/fr(/|$)'
+  - id: sitemap-it-lists-it
+    tags: [hreflang, sitemap]
+    type: sitemap
+    when: {url: '/sitemap-it-'}
+    require-url: '^https://www\.example\.com/it(/|$)'
+
+  # what a page names as fr is listed by the fr sitemaps, and what they list
+  # is named as fr by a page; {key} is the first group of key-regex
+  - id: alternates-are-in-the-sitemaps
+    tags: [hreflang, sitemap]
+    type: sitemap-coverage
+    key: hreflang
+    key-regex: '^([a-z]{2})-'
+    sitemaps: '/sitemap-{key}-(category|product)\.xml$'
+    sources:
+      - {select: 'link[rel=alternate][hreflang]', attr: href}
+
+  # where the sitemaps carry the alternates too, they are the page's. Without
+  # optional a sitemap that leaves them out is a finding, which is what a site
+  # that delivers them in both places wants
+  - id: sitemap-alternates-are-the-pages
+    tags: [hreflang, sitemap]
+    type: sitemap-agree
+    optional: true
+    key: hreflang
+    key-regex: '^([a-z]{2})-'
+    sitemaps: '/sitemap-{key}-(category|product)\.xml$'
+    sources:
+      - {select: 'link[rel=alternate][hreflang]', attr: href}
+
+  # --- the language directory of a page ---------------------------------------
+
+  # everything a page publishes stays in its directory; the alternates are the
+  # one thing that may leave it. One rule per directory.
+  - id: de-page-stays-in-de
+    tags: [hreflang]
+    type: reference
+    own: true
+    when: {url: '^https://www\.example\.com/de(/|$)'}
+    sources:
+      - {select: 'link[rel=canonical]', attr: href}
+      - {select: 'meta[property="og:url"]', attr: content}
+      - {select: 'script[type="application/ld+json"]', jsonld: [url, "@id"]}
+      - {select: 'a[href]', attr: href}
+    require-url: '^https://www\.example\.com/de(/|$)'
+  - id: fr-page-stays-in-fr
+    tags: [hreflang]
+    type: reference
+    own: true
+    when: {url: '^https://www\.example\.com/fr(/|$)'}
+    sources:
+      - {select: 'link[rel=canonical]', attr: href}
+      - {select: 'meta[property="og:url"]', attr: content}
+      - {select: 'script[type="application/ld+json"]', jsonld: [url, "@id"]}
+      - {select: 'a[href]', attr: href}
+    require-url: '^https://www\.example\.com/fr(/|$)'
+  - id: it-page-stays-in-it
+    tags: [hreflang]
+    type: reference
+    own: true
+    when: {url: '^https://www\.example\.com/it(/|$)'}
+    sources:
+      - {select: 'link[rel=canonical]', attr: href}
+      - {select: 'meta[property="og:url"]', attr: content}
+      - {select: 'script[type="application/ld+json"]', jsonld: [url, "@id"]}
+      - {select: 'a[href]', attr: href}
+    require-url: '^https://www\.example\.com/it(/|$)'

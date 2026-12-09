@@ -144,7 +144,7 @@ func FromStatus(st vo.Status, startURLs []string) []PageResult {
 			url = key
 		}
 		seen[url] = true
-		res := PageResult{URL: url, Status: r.Code, Group: r.Group, Checks: r.Checks, Ran: r.RulesRun, Hosts: r.Hosts, Subresources: r.Subresources, CrossPage: r.CrossPage, LinkSets: r.LinkSets, Start: starts[url]}
+		res := PageResult{URL: url, Status: r.Code, Group: r.Group, Checks: r.Checks, Ran: r.RulesRun, Hosts: r.Hosts, Subresources: r.Subresources, CrossPage: r.CrossPage, LinkSets: r.LinkSets, RefSets: r.RefSets, Start: starts[url]}
 		loadFailure := ""
 		switch {
 		case r.Error != "":
