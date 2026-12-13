@@ -2,7 +2,8 @@ package vo
 
 import (
 	"math"
-	"sort"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -34,7 +35,7 @@ func Performance(results map[string]ScrapeResult) []GroupPerformance {
 	bucketList := GetBucketList()
 	performance := make([]GroupPerformance, 0, len(durations))
 	for group, groupDurations := range durations {
-		sort.Slice(groupDurations, func(i, j int) bool { return groupDurations[i] < groupDurations[j] })
+		slices.Sort(groupDurations)
 		gp := GroupPerformance{
 			Group:   group,
 			Pages:   len(groupDurations),
@@ -51,7 +52,7 @@ func Performance(results map[string]ScrapeResult) []GroupPerformance {
 		}
 		performance = append(performance, gp)
 	}
-	sort.Slice(performance, func(i, j int) bool { return performance[i].Group < performance[j].Group })
+	slices.SortFunc(performance, func(a, b GroupPerformance) int { return strings.Compare(a.Group, b.Group) })
 	return performance
 }
 

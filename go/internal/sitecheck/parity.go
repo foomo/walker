@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
@@ -45,13 +45,12 @@ type PageTarget struct {
 // group-by (the first capture group, one group without it) the first sample in
 // sorted order, 0 keeps them all. The result is in the order of the rules, then
 // by url.
-func (r *Rules) SelectPages(ruleType string, pages []string) []PageTarget {
-	sorted := append([]string(nil), pages...)
-	sort.Strings(sorted)
+func (r *Rules) SelectPages(ruleType RuleType, pages []string) []PageTarget {
+	sorted := slices.Clone(pages)
+	slices.Sort(sorted)
 	var out []PageTarget
-	for i := range r.List {
-		rule := &r.List[i]
-		if rule.Type != ruleType || !r.active(rule) || rule.When.Kind == KindProbe {
+	for rule := range r.rules(ruleType) {
+		if rule.When.Kind == KindProbe {
 			continue
 		}
 		counts := map[string]int{}
@@ -159,31 +158,31 @@ func firstDifference(a, b string) string {
 	return fmt.Sprintf("at character %d: %q against %q", i, around(ra), around(rb))
 }
 
-func lintParity(rule *Rule, add func(string, string, ...any)) {
+func lintParity(rule *Rule, l *linter) {
 	if len(rule.Variants) == 0 {
-		add("variants", "variants is required, the requests to compare with the default one")
+		l.addf("variants", "variants is required, the requests to compare with the default one")
 	}
 	names := map[string]bool{}
 	for _, v := range rule.Variants {
 		switch {
 		case v.Name == "":
-			add("variants", "a variant needs a name")
+			l.addf("variants", "a variant needs a name")
 		case names[v.Name]:
-			add("variants", "duplicate variant %q", v.Name)
+			l.addf("variants", "duplicate variant %q", v.Name)
 		case v.Agent == "" && len(v.Headers) == 0:
-			add("variants", "variant %q needs an agent or headers", v.Name)
+			l.addf("variants", "variant %q needs an agent or headers", v.Name)
 		}
 		names[v.Name] = true
 	}
 	switch rule.Compare {
 	case "", "html", "text":
 	default:
-		add("compare", "unknown compare %q, want html or text", rule.Compare)
+		l.addf("compare", "unknown compare %q, want html or text", rule.Compare)
 	}
 	for _, pattern := range rule.Strip {
 		re, err := regexp.Compile(pattern)
 		if err != nil {
-			add("strip", "regex: %v", err)
+			l.addf("strip", "regex: %v", err)
 			continue
 		}
 		rule.normalizeRe = append(rule.normalizeRe, re)
@@ -193,12 +192,7 @@ func lintParity(rule *Rule, add func(string, string, ...any)) {
 // NeedsRenderer reports whether an active rule compares the raw html with the
 // rendered page or reads the console of the page, which takes a browser.
 func (r *Rules) NeedsRenderer() bool {
-	for i := range r.List {
-		if (r.List[i].Type == "rendered" || r.List[i].Type == "console") && r.active(&r.List[i]) {
-			return true
-		}
-	}
-	return false
+	return r.has(RuleTypeRendered, RuleTypeConsole)
 }
 
 // CheckRendered compares the values of the rule's sources in the raw html of the
@@ -229,7 +223,7 @@ func (t PageTarget) CheckRendered(raw, rendered *goquery.Document) []vo.CheckFin
 }
 
 func sortedValues(values []string) []string {
-	sort.Strings(values)
+	slices.Sort(values)
 	return values
 }
 

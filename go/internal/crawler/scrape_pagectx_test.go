@@ -16,7 +16,7 @@ import (
 func pageShop(status int, headers map[string]string, body string) http.RoundTripper {
 	return roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		if req.URL.Path == "/robots.txt" {
-			return &http.Response{StatusCode: 200, Request: req, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("User-agent: *\nDisallow: /blocked\n"))}, nil
+			return &http.Response{StatusCode: http.StatusOK, Request: req, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("User-agent: *\nDisallow: /blocked\n"))}, nil
 		}
 		resp := &http.Response{StatusCode: status, Request: req, Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader(body))}
 		for k, v := range headers {
@@ -81,9 +81,8 @@ rules:
 		baseURL, err := url.Parse(srv.URL + path)
 		require.NoError(t, err)
 		pool := newClientPool(1, "test", false, false)
-		chanResult := make(chan scrapeResultAndClient, 1)
-		scrape(pool.clients[0], baseURL.String(), baseURL, "", nil, nil, nil, rules, robots, chanResult)
-		return (<-chanResult).result.RulesRun
+		s := scraper{baseURL: baseURL, checks: rules, robots: robots}
+		return s.scrape(t.Context(), pool.clients[0], baseURL.String()).result.RulesRun
 	}
 	assert.Equal(t, []string{"blocked"}, run("/blocked/page"))
 	assert.Empty(t, run("/open"))

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -78,7 +79,7 @@ func (s *service) GetSemanticDocument(targetURL, html string, content bool) (res
 // them, other schemes have no business here
 func checkPageURL(targetURL string) error {
 	if targetURL == "" {
-		return fmt.Errorf("neither a url nor html")
+		return errors.New("neither a url nor html")
 	}
 	u, err := url.Parse(targetURL)
 	if err != nil {

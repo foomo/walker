@@ -1,6 +1,7 @@
 package sitecheck
 
 import (
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
@@ -136,6 +137,14 @@ func zeroIfEmpty(s string) string {
 		return "0"
 	}
 	return s
+}
+
+// sortedSet are the members of a set in order. It is never nil: the values of
+// a scrape result would turn from [] into null on the wire.
+func sortedSet(set map[string]bool) []string {
+	out := slices.AppendSeq(make([]string, 0, len(set)), maps.Keys(set))
+	slices.Sort(out)
+	return out
 }
 
 func distinctSorted(values []string) []string {

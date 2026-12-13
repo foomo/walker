@@ -36,7 +36,7 @@ type ScrapeResult struct {
 	Time        time.Time
 	Structure   Structure
 	Validations []ResultValidation
-	Data        interface{}
+	Data        any
 	Group       string
 	// Evidence and Checks are only set when the walk has a checks file, see
 	// package sitecheck

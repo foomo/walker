@@ -20,7 +20,7 @@ func TestScrape(t *testing.T) {
 
 	doc.Find("noscript").Each(func(i int, s *goquery.Selection) {
 		fmt.Println(s.Text())
-		doc, errNewDoc := goquery.NewDocumentFromReader(bytes.NewBuffer([]byte(s.Text())))
+		doc, errNewDoc := goquery.NewDocumentFromReader(bytes.NewBufferString(s.Text()))
 		if errNewDoc == nil {
 			doc.Find("a").Each(func(i int, s *goquery.Selection) {
 				href, exists := s.Attr("href")

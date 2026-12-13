@@ -54,7 +54,7 @@ func TestFormatGitHubSeverities(t *testing.T) {
 
 func TestFormatGitHubCollapses(t *testing.T) {
 	run := Run{ShapeRoot: "shapes"}
-	for i := 0; i < 300; i++ {
+	for i := range 300 {
 		run.Results = append(run.Results, pageWith(fmt.Sprintf("https://shop/p/%d", i),
 			finding(semanticshape.SeverityError, "min-length", "too short", "default.semanticshape.html:5")))
 	}
@@ -114,7 +114,7 @@ func TestFormatGitHubRunProblemsComeFirst(t *testing.T) {
 
 func TestFormatGitHubCollapsesPageErrors(t *testing.T) {
 	run := Run{}
-	for i := 0; i < 300; i++ {
+	for i := range 300 {
 		run.Results = append(run.Results, PageResult{URL: fmt.Sprintf("https://shop/p/%d", i), State: StateError,
 			Reason: `no shape for group "blog" and no default`})
 	}

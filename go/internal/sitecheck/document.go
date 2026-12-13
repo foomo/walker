@@ -1,6 +1,7 @@
 package sitecheck
 
 import (
+	"context"
 	"net/url"
 	"slices"
 	"strings"
@@ -38,29 +39,29 @@ func (r *Rules) EvaluateDocument(doc *goquery.Document, pageURL *url.URL) []vo.C
 // CheckDocument is EvaluateDocument that also says which rules ran. It judges
 // a page that answered 200.
 func (r *Rules) CheckDocument(doc *goquery.Document, pageURL *url.URL) Outcome {
-	return r.CheckPage(doc, pageURL, PageContext{})
+	return r.checkPage(doc, pageURL, PageContext{}, nil)
 }
 
 // CheckPage is CheckDocument for a page with its response: the rules that
 // judge pages answered with other statuses (on-status) and the ones limited
 // by robots.txt or by a noindex run on it.
-func (r *Rules) CheckPage(doc *goquery.Document, pageURL *url.URL, pc PageContext) Outcome {
+func (r *Rules) CheckPage(ctx context.Context, doc *goquery.Document, pageURL *url.URL, pc PageContext) Outcome {
+	return r.checkPage(doc, pageURL, pc, pc.robotsReader(ctx))
+}
+
+func (r *Rules) checkPage(doc *goquery.Document, pageURL *url.URL, pc PageContext, robots robotsReader) Outcome {
 	var out Outcome
-	for i := range r.List {
-		rule := &r.List[i]
-		if !r.active(rule) {
-			continue
-		}
-		applies, problem := rule.appliesToPage(doc, pageURL, pc)
+	for rule := range r.rules() {
+		applies, err := rule.appliesToPage(doc, pageURL, pc, robots)
 		if !applies {
 			continue
 		}
-		if problem != "" {
+		if err != nil {
 			out.Ran = append(out.Ran, rule.ID)
-			out.Findings = append(out.Findings, rule.finding(pageURL.String(), "%s", problem))
+			out.Findings = append(out.Findings, rule.finding(pageURL.String(), "%v", err))
 			continue
 		}
-		if rule.Type == "reference" {
+		if rule.Type == RuleTypeReference {
 			out.Ran = append(out.Ran, rule.ID)
 			out.Findings = append(out.Findings, rule.checkReference(doc, pageURL)...)
 			continue
@@ -74,9 +75,9 @@ func (r *Rules) CheckPage(doc *goquery.Document, pageURL *url.URL, pc PageContex
 		}
 		var refs []reference
 		switch rule.Type {
-		case "subresource-scheme":
+		case RuleTypeSubresourceScheme:
 			refs = subresources(doc)
-		case "link-scheme":
+		case RuleTypeLinkScheme:
 			refs = links(doc)
 		default:
 			continue
@@ -106,7 +107,7 @@ func subresources(doc *goquery.Document) []reference {
 				refs = append(refs, reference{a.tag, a.attr, value})
 				return
 			}
-			for _, candidate := range strings.Split(value, ",") {
+			for candidate := range strings.SplitSeq(value, ",") {
 				if fields := strings.Fields(candidate); len(fields) > 0 {
 					refs = append(refs, reference{a.tag, a.attr, fields[0]})
 				}
@@ -115,7 +116,7 @@ func subresources(doc *goquery.Document) []reference {
 	}
 	doc.Find("link[href]").Each(func(_ int, s *goquery.Selection) {
 		rel, _ := s.Attr("rel")
-		for _, token := range strings.Fields(strings.ToLower(rel)) {
+		for token := range strings.FieldsSeq(strings.ToLower(rel)) {
 			if slices.Contains(loadedLinkRels, token) {
 				href, _ := s.Attr("href")
 				refs = append(refs, reference{"link", "href", href})

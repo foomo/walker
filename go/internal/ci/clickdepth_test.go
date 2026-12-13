@@ -26,7 +26,7 @@ func TestCheckAcrossPagesClickDepth(t *testing.T) {
 		depthResult("https://x/c/a", false, "https://x/c/b"),
 		depthResult("https://x/c/b", false),
 	}
-	checkAcrossPages(depthRules(t), results, ValidateOptions{})
+	newSession(ValidateOptions{Checks: depthRules(t)}).checkAcrossPages(t.Context(), results)
 	assert.Empty(t, results[1].Checks)
 	require.Len(t, results[2].Checks, 1)
 	assert.Equal(t, "2 clicks from the start, at most 1", results[2].Checks[0].Message)
@@ -39,7 +39,7 @@ func TestCheckAcrossPagesClickDepthWithoutStarts(t *testing.T) {
 		depthResult("https://x/c/b", false),
 		depthResult("https://x/c/a", false),
 	}
-	checkAcrossPages(depthRules(t), results, ValidateOptions{})
+	newSession(ValidateOptions{Checks: depthRules(t)}).checkAcrossPages(t.Context(), results)
 	require.Len(t, results[1].Checks, 1, "the first page in sorted order")
 	assert.Contains(t, results[1].Checks[0].Message, "needs a crawl")
 	assert.Empty(t, results[0].Checks)
@@ -69,7 +69,7 @@ func TestCheckAcrossPagesClickDepthThroughSkippedPages(t *testing.T) {
 	}
 	rules, err := sitecheck.Load([]byte("rules:\n  - {id: depth, type: click-depth, max: 2, match: '^https://x/c/'}\n"))
 	require.NoError(t, err)
-	checkAcrossPages(rules, results, ValidateOptions{})
+	newSession(ValidateOptions{Checks: rules}).checkAcrossPages(t.Context(), results)
 	assert.Empty(t, results[2].Checks, "a page that loaded is part of the run, whatever the shapes say")
 	assert.Contains(t, results[2].Ran, "depth")
 }

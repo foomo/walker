@@ -38,7 +38,7 @@ func (f *fakeAuditor) Audit(_ context.Context, url string, opts check.AuditOptio
 
 func okPage(t *testing.T) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte("<html><body>ok</body></html>"))
 	}))
@@ -85,7 +85,7 @@ func TestPagesWebVitalsRoundTripsTheMetrics(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 3, res.ExitCode())
 
-	var messages []string
+	messages := make([]string, 0, len(res.Pages[0].Findings))
 	for _, finding := range res.Pages[0].Findings {
 		messages = append(messages, finding.Message)
 	}

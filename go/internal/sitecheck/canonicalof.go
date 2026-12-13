@@ -1,9 +1,9 @@
 package sitecheck
 
 import (
+	"cmp"
 	"net/url"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
@@ -16,7 +16,7 @@ type queryPair struct{ key, raw string }
 // keeping their spelling.
 func queryPairs(rawQuery string) []queryPair {
 	var out []queryPair
-	for _, part := range strings.Split(rawQuery, "&") {
+	for part := range strings.SplitSeq(rawQuery, "&") {
 		if part == "" {
 			continue
 		}
@@ -48,7 +48,7 @@ func cleanQuery(rawQuery string, allow []string, asGiven bool) []queryPair {
 		}
 	}
 	if !asGiven {
-		sort.SliceStable(kept, func(i, j int) bool { return kept[i].key < kept[j].key })
+		slices.SortStableFunc(kept, func(a, b queryPair) int { return cmp.Compare(a.key, b.key) })
 	}
 	return kept
 }
@@ -134,13 +134,13 @@ func allowedList(allow []string) string {
 	return strings.Join(allow, ", ")
 }
 
-func lintCanonicalOf(rule *Rule, add func(string, string, ...any)) {
+func lintCanonicalOf(rule *Rule, l *linter) {
 	switch rule.ParamOrder {
 	case "", "sorted", "as-given":
 	default:
-		add("param-order", "param-order is sorted or as-given")
+		l.addf("param-order", "param-order is sorted or as-given")
 	}
 	if len(rule.Sources) > 0 || len(rule.Select) > 0 {
-		add("sources", "canonical-of reads link[rel=canonical], it takes no sources or select")
+		l.addf("sources", "canonical-of reads link[rel=canonical], it takes no sources or select")
 	}
 }

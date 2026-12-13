@@ -9,34 +9,30 @@ import (
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/foomo/walker/go/internal/vo"
-	"golang.org/x/net/html"
 )
 
-func lintSize(rule *Rule, add func(string, string, ...any)) {
+func lintSize(rule *Rule, l *linter) {
 	if len(rule.Select) == 0 {
-		add("select", "select is required")
+		l.addf("select", "select is required")
 	}
 	if rule.MaxBytes == nil && rule.MaxShare == nil {
-		add("", "size rule needs max-bytes or max-share")
+		l.addf("", "size rule needs max-bytes or max-share")
 	}
 	if rule.MaxBytes != nil && *rule.MaxBytes <= 0 {
-		add("max-bytes", "max-bytes must be positive")
+		l.addf("max-bytes", "max-bytes must be positive")
 	}
 	if rule.MaxShare != nil && (*rule.MaxShare < 1 || *rule.MaxShare > 100) {
-		add("max-share", "max-share is a percentage from 1 to 100")
+		l.addf("max-share", "max-share is a percentage from 1 to 100")
 	}
 	if rule.Compress != "" && rule.Compress != "gzip" {
-		add("compress", "compress is gzip, the only value")
+		l.addf("compress", "compress is gzip, the only value")
 	}
 }
 
 // checkSize measures the gzip size of the selected subtrees against the gzip
 // size of the document, both as serialized from the parsed page.
 func (rule *Rule) checkSize(doc *goquery.Document, pageURL *url.URL) ([]vo.CheckFinding, bool) {
-	selected := map[*html.Node]bool{}
-	for _, selector := range rule.Select {
-		doc.Find(selector).Each(func(_ int, s *goquery.Selection) { selected[s.Get(0)] = true })
-	}
+	selected := rule.selected(doc)
 	var subtrees bytes.Buffer
 	outermost := 0
 	doc.Find("*").Each(func(_ int, s *goquery.Selection) {

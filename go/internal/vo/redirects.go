@@ -1,6 +1,10 @@
 package vo
 
-import "sort"
+import (
+	"cmp"
+	"slices"
+	"strings"
+)
 
 // RedirectChain is a scraped url, that redirects, and where it is linked from
 type RedirectChain struct {
@@ -53,18 +57,15 @@ func Redirects(results map[string]ScrapeResult) []RedirectChain {
 	}
 	redirects := make([]RedirectChain, 0, len(chains))
 	for _, c := range chains {
-		sort.Slice(c.LinkedFrom, func(i, j int) bool { return c.LinkedFrom[i].TargetURL < c.LinkedFrom[j].TargetURL })
+		slices.SortFunc(c.LinkedFrom, compareLinkSources)
 		redirects = append(redirects, *c)
 	}
-	sort.Slice(redirects, func(i, j int) bool {
-		a, b := redirects[i], redirects[j]
-		if len(a.Hops) != len(b.Hops) {
-			return len(a.Hops) > len(b.Hops)
-		}
-		if len(a.LinkedFrom) != len(b.LinkedFrom) {
-			return len(a.LinkedFrom) > len(b.LinkedFrom)
-		}
-		return a.TargetURL < b.TargetURL
+	slices.SortFunc(redirects, func(a, b RedirectChain) int {
+		return cmp.Or(
+			cmp.Compare(len(b.Hops), len(a.Hops)),
+			cmp.Compare(len(b.LinkedFrom), len(a.LinkedFrom)),
+			strings.Compare(a.TargetURL, b.TargetURL),
+		)
 	})
 	return redirects
 }

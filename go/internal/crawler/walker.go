@@ -3,25 +3,51 @@
 package crawler
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/url"
-	"sort"
+	"strings"
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/foomo/walker/go/internal/config"
 	"github.com/foomo/walker/go/internal/semanticshape"
 	"github.com/foomo/walker/go/internal/sitecheck"
 	"github.com/foomo/walker/go/internal/vo"
+	"github.com/temoto/robotstxt"
 )
 
+// ErrStopped is the error of a walk on a walker that was stopped
+var ErrStopped = errors.New("the walker was stopped")
+
+type LinkListFilterFunc func(baseURL, docURL *url.URL, doc *goquery.Document) (vo.LinkList, error)
+type ScrapeFunc func(response *http.Response) (any, error)
+type ScrapeResultModifierFunc func(result vo.ScrapeResult) (vo.ScrapeResult, error)
+type ValidationFunc func(structure vo.Structure, scrapeData any) (vo.Validations, error)
+
+// Options customize a walk, the zero value is the plain walk
+type Options struct {
+	// LinkListFilter decides which links of a page are followed, instead of
+	// the rules of the config and robots.txt
+	LinkListFilter LinkListFilterFunc
+	// Scrape extracts custom data from the response of an html page
+	Scrape ScrapeFunc
+	// Validation judges the structure and the custom data of a page
+	Validation ValidationFunc
+	// ResultModifier changes a result before it is kept
+	ResultModifier ScrapeResultModifierFunc
+}
+
 type start struct {
-	conf                     config.Config
-	shapeRoot                *semanticshape.Root
-	checks                   *sitecheck.Rules
-	linkListFilterFunc       LinkListFilterFunc
-	validationFunc           ValidationFunc
-	scrapeFunc               ScrapeFunc
-	scrapeResultModifierFunc ScrapeResultModifierFunc
+	ctx         context.Context
+	conf        config.Config
+	baseURL     *url.URL
+	robotsGroup *robotstxt.Group
+	shapeRoot   *semanticshape.Root
+	checks      *sitecheck.Rules
+	opts        Options
+	reply       chan<- (<-chan vo.Status)
 }
 
 type statuses struct {
@@ -29,37 +55,15 @@ type statuses struct {
 	running  *vo.Status
 }
 
-type started struct {
-	Err              error
-	ChanLoopComplete chan vo.Status
-}
-
-type sortLenStrings []string
-
-func (p sortLenStrings) Len() int           { return len(p) }
-func (p sortLenStrings) Less(i, j int) bool { return len(p[i]) > len(p[j]) }
-func (p sortLenStrings) Swap(i, j int)      { p[i], p[j] = p[j], p[i] }
-
-func sortPathsByLength(paths []string) []string {
-	sls := make(sortLenStrings, len(paths))
-	copy(sls, paths)
-	sort.Sort(sls)
-	return []string(sls)
-}
-
-type LinkListFilterFunc func(baseURL, docURL *url.URL, doc *goquery.Document) (ll vo.LinkList, err error)
-type ScrapeFunc func(response *http.Response) (scarepeData interface{}, err error)
-type ScrapeResultModifierFunc func(result vo.ScrapeResult) (modifiedResult vo.ScrapeResult, err error)
-type ValidationFunc func(structure vo.Structure, scrapeData interface{}) (vo.Validations, error)
-
+// Walker requests carry the channel for their reply, so that concurrent
+// callers can not receive each other's answers.
 type Walker struct {
-	chanResult   chan scrapeResultAndClient
+	chanResult   chan scrapeResult
 	chanStart    chan start
-	chanStatus   chan vo.Status
-	chanStop     chan vo.Status
-	chanStarted  chan started
-	chanStatuses chan statuses
-	chanRestart  chan bool
+	chanStatus   chan chan<- vo.Status
+	chanStatuses chan chan<- statuses
+	chanRestart  chan chan<- bool
+	chanStop     chan chan<- vo.Status
 	// closed, when the scrape loop has stopped
 	chanDone chan struct{}
 	observer Observer
@@ -67,7 +71,7 @@ type Walker struct {
 
 // Observer is told about the events the scrape loop counts - its calls come
 // from the loop goroutine and must not block. Everything else about a scrape
-// is in the statuses of GetStatuses.
+// is in the statuses of Statuses.
 type Observer interface {
 	// Request is a completed request of a page of group with status code
 	// code - 0 if it failed
@@ -90,107 +94,141 @@ func New(observer Observer) *Walker {
 		observer = nopObserver{}
 	}
 	w := &Walker{
-		chanResult:   make(chan scrapeResultAndClient),
+		chanResult:   make(chan scrapeResult),
 		chanStart:    make(chan start),
-		chanStop:     make(chan vo.Status),
-		chanStatus:   make(chan vo.Status),
-		chanStarted:  make(chan started),
-		chanStatuses: make(chan statuses),
-		chanRestart:  make(chan bool),
+		chanStatus:   make(chan chan<- vo.Status),
+		chanStatuses: make(chan chan<- statuses),
+		chanRestart:  make(chan chan<- bool),
+		chanStop:     make(chan chan<- vo.Status),
 		chanDone:     make(chan struct{}),
 		observer:     observer,
 	}
-	go w.scrapeloop()
+	go newLoop(w).run()
 	return w
 }
 
 // Walk starts walking - the returned channel receives the status of every
 // completed scrape cycle. Receiving is optional: the channel only buffers the
 // latest completed cycle, older ones are dropped, if they were not received.
-// The shape root and the checks file of conf are loaded here.
-func (w *Walker) Walk(
-	conf *config.Config,
-	linkListFilter LinkListFilterFunc,
-	scrapeFunc ScrapeFunc,
-	validationFunc ValidationFunc,
-	scrapeResultModifierFunc ScrapeResultModifierFunc,
-) (chanLoopStatus chan vo.Status, err error) {
+// The shape root and the checks file of conf are loaded here. The walk ends
+// when ctx is done, as with Stop.
+func (w *Walker) Walk(ctx context.Context, conf *config.Config, opts Options) (<-chan vo.Status, error) {
 	var shapeRoot *semanticshape.Root
 	if conf.ShapeRoot != "" {
-		root, errLoad := semanticshape.LoadRoot(conf.ShapeRoot)
-		if errLoad != nil {
-			return nil, errLoad
+		root, err := semanticshape.LoadRoot(conf.ShapeRoot)
+		if err != nil {
+			return nil, err
 		}
 		shapeRoot = root
 	}
 	var checks *sitecheck.Rules
 	if conf.Checks != "" {
-		rules, errLoad := sitecheck.LoadFile(conf.Checks)
-		if errLoad != nil {
-			return nil, errLoad
+		rules, err := sitecheck.LoadFile(conf.Checks)
+		if err != nil {
+			return nil, err
 		}
 		checks = rules
 	}
-	return w.WalkLoaded(conf, shapeRoot, checks, linkListFilter, scrapeFunc, validationFunc, scrapeResultModifierFunc)
+	return w.WalkLoaded(ctx, conf, shapeRoot, checks, opts)
 }
 
 // WalkLoaded is Walk with a shape root and checks that are loaded already, nil
 // for none. ShapeRoot and Checks of conf are ignored.
 func (w *Walker) WalkLoaded(
+	ctx context.Context,
 	conf *config.Config,
 	shapeRoot *semanticshape.Root,
 	checks *sitecheck.Rules,
-	linkListFilter LinkListFilterFunc,
-	scrapeFunc ScrapeFunc,
-	validationFunc ValidationFunc,
-	scrapeResultModifierFunc ScrapeResultModifierFunc,
-) (chanLoopStatus chan vo.Status, err error) {
-	w.chanStart <- start{
-		shapeRoot:                shapeRoot,
-		checks:                   checks,
-		conf:                     *conf,
-		scrapeFunc:               scrapeFunc,
-		linkListFilterFunc:       linkListFilter,
-		validationFunc:           validationFunc,
-		scrapeResultModifierFunc: scrapeResultModifierFunc,
+	opts Options,
+) (<-chan vo.Status, error) {
+	baseURL, err := url.Parse(conf.Target.BaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("target %q: %w", conf.Target.BaseURL, err)
 	}
-	st := <-w.chanStarted
-	return st.ChanLoopComplete, st.Err
+	var robotsGroup *robotstxt.Group
+	if !conf.IgnoreRobots {
+		robotsGroup, err = allowedByRobots(ctx, conf)
+		if err != nil {
+			return nil, err
+		}
+	}
+	reply := make(chan (<-chan vo.Status), 1)
+	select {
+	case w.chanStart <- start{
+		ctx:         ctx,
+		conf:        *conf,
+		baseURL:     baseURL,
+		robotsGroup: robotsGroup,
+		shapeRoot:   shapeRoot,
+		checks:      checks,
+		opts:        opts,
+		reply:       reply,
+	}:
+		return <-reply, nil
+	case <-w.chanDone:
+		return nil, ErrStopped
+	}
 }
 
+// allowedByRobots reads the robots.txt of the target - it is an error, if it
+// keeps the agent away from a start path.
+func allowedByRobots(ctx context.Context, conf *config.Config) (*robotstxt.Group, error) {
+	data, err := getRobotsData(ctx, newRobotsClient(), conf.Agent, conf.Target.BaseURL)
+	if err != nil {
+		return nil, fmt.Errorf("robots.txt of %s: %w", conf.Target.BaseURL, err)
+	}
+	group := data.FindGroup(conf.Agent)
+	var forbidden []string
+	for _, p := range conf.Target.Paths {
+		if !group.Test(p) {
+			forbidden = append(forbidden, p)
+		}
+	}
+	if len(forbidden) > 0 {
+		return nil, fmt.Errorf("robots.txt does not allow access to the following path (you can either ignore robots or try as a different user agent): %s", strings.Join(forbidden, ", "))
+	}
+	return group, nil
+}
+
+// Stop ends the walk and the scrape loop and returns the status of the
+// current cycle - the zero status, if the walker was stopped before.
 func (w *Walker) Stop() vo.Status {
-	w.chanStop <- vo.Status{}
-	return <-w.chanStop
+	status, _ := ask(w, w.chanStop)
+	return status
 }
 
 // Restart starts a new scrape cycle right away - a running cycle is
 // aborted, the wait for a scheduled one ends. False, if there is no walk to
 // restart.
 func (w *Walker) Restart() bool {
-	select {
-	case w.chanRestart <- false:
-	case <-w.chanDone:
-		return false
-	}
-	return <-w.chanRestart
+	restarted, _ := ask(w, w.chanRestart)
+	return restarted
 }
 
-// GetStatus returns the status of the current cycle - once a cycle has
+// Status returns the status of the current cycle - once a cycle has
 // completed and walker waits for the next one, it is that completed cycle
-// with Running == false
-func (w *Walker) GetStatus() vo.Status {
-	w.chanStatus <- vo.Status{}
-	return <-w.chanStatus
+// with Running == false. It is the zero status, once the walker was stopped.
+func (w *Walker) Status() vo.Status {
+	status, _ := ask(w, w.chanStatus)
+	return status
 }
 
-// GetStatuses returns the last completed cycle and the cycle in progress,
+// Statuses returns the last completed cycle and the cycle in progress,
 // either one is nil if there is none - both are nil, once the walker was stopped
-func (w *Walker) GetStatuses() (complete, running *vo.Status) {
-	select {
-	case w.chanStatuses <- statuses{}:
-	case <-w.chanDone:
-		return nil, nil
-	}
-	st := <-w.chanStatuses
+func (w *Walker) Statuses() (complete, running *vo.Status) {
+	st, _ := ask(w, w.chanStatuses)
 	return st.complete, st.running
+}
+
+// ask sends a request to the scrape loop and waits for its reply - false, if
+// the loop has stopped. The loop answers every request it has received.
+func ask[T any](w *Walker, requests chan<- chan<- T) (T, bool) {
+	reply := make(chan T, 1)
+	select {
+	case requests <- reply:
+		return <-reply, true
+	case <-w.chanDone:
+		var zero T
+		return zero, false
+	}
 }

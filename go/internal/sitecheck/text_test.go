@@ -14,7 +14,7 @@ func textFindings(t *testing.T, rule, html string) ([]string, bool) {
 	t.Helper()
 	r := mustLoad(t, "rules:\n  - "+rule+"\n")
 	findings, ran := r.List[0].checkText(parseDoc(t, html), mustURL(t, "https://www.example.com/de/"), nil)
-	var msgs []string
+	msgs := make([]string, 0, len(findings))
 	for _, f := range findings {
 		msgs = append(msgs, f.Message)
 	}

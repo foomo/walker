@@ -15,7 +15,7 @@ func TestOtherFormatsAreByteIdentical(t *testing.T) {
 	for _, format := range []string{"json", "junit", "github"} {
 		for name, run := range runs {
 			t.Run(format+"/"+name, func(t *testing.T) {
-				golden(t, format+"-"+name+".golden", []byte(render(t, Formats[format], run)))
+				golden(t, format+"-"+name+".golden", []byte(render(t, formats[Format(format)], run)))
 			})
 		}
 	}

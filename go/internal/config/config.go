@@ -3,8 +3,8 @@ package config
 import (
 	"errors"
 	"fmt"
-	"io/ioutil"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -12,40 +12,54 @@ import (
 	yaml "gopkg.in/yaml.v3"
 )
 
-type CheckContent struct {
-	Title       bool
-	Description bool
-	Tags        []string
-}
+const strTag = "!!str"
 
 type Target struct {
 	BaseURL string
 	Paths   []string
 }
-type config struct {
-	Concurrency       int
-	Addr              string
-	Target            interface{}
-	Ignore            []string
-	IgnoreQueriesWith []string
-	IgnoreAllQueries  bool
-	UseCookies        bool
-	Depth             int
-	Paging            bool
-	IgnoreRobots      bool
-	GroupHeader       string
-	Agent             string
-	ShapeRoot         string
-	// SchemaRoot is the old name of ShapeRoot
-	SchemaRoot string
-	Checks     string
-	Interval   time.Duration
-	Offset     time.Duration
-}
 
-// type shortConfig struct {
-// 	Target string
-// }
+// UnmarshalYAML reads a target written as a url or as a mapping of baseurl and
+// paths, whose keys are matched in any case
+func (t *Target) UnmarshalYAML(n *yaml.Node) error {
+	switch n.Kind {
+	case yaml.ScalarNode:
+		if n.ShortTag() == strTag {
+			t.BaseURL = n.Value
+		}
+	case yaml.MappingNode:
+		var fields map[string]yaml.Node
+		if err := n.Decode(&fields); err != nil {
+			return err
+		}
+		for key, field := range fields {
+			value := &field
+			if value.Kind == yaml.AliasNode {
+				value = value.Alias
+			}
+			switch strings.ToLower(key) {
+			case "baseurl":
+				if value.Kind != yaml.ScalarNode || value.ShortTag() != strTag {
+					return errors.New("illegal type for target.BaseURL")
+				}
+				t.BaseURL = value.Value
+			case "paths":
+				if value.Kind != yaml.SequenceNode {
+					return errors.New("illegal type for target.Paths")
+				}
+				// not []string: a path is whatever yaml resolves the item to, 1.50 is "1.5"
+				var paths []any
+				if err := value.Decode(&paths); err != nil {
+					return err
+				}
+				for _, p := range paths {
+					t.Paths = append(t.Paths, fmt.Sprint(p))
+				}
+			}
+		}
+	}
+	return nil
+}
 
 type Config struct {
 	Concurrency       int
@@ -71,61 +85,54 @@ type Config struct {
 	Offset time.Duration
 }
 
-// Get loads the config file filename - a relative shaperoot is resolved
-// against the directory of the file, as configs write it
-func Get(filename string) (conf *Config, err error) {
-	yamlBytes, errRead := ioutil.ReadFile(filename)
-	if errRead != nil {
-		err = errRead
-		return
+func defaults() Config {
+	return Config{
+		Concurrency: 2,
+		Addr:        ":3001",
+		UseCookies:  true,
+		Agent:       "foomo-walker",
 	}
-	conf, err = Load(yamlBytes)
-	if err == nil && conf.ShapeRoot != "" && !filepath.IsAbs(conf.ShapeRoot) {
-		conf.ShapeRoot = filepath.Join(filepath.Dir(filename), conf.ShapeRoot)
-	}
-	if err == nil && conf.Checks != "" && !filepath.IsAbs(conf.Checks) {
-		conf.Checks = filepath.Join(filepath.Dir(filename), conf.Checks)
-	}
-	return conf, err
 }
 
-func Load(yamlBytes []byte) (conf *Config, err error) {
-	cnf := &config{
-		Concurrency:      2,
-		Addr:             ":3001",
-		UseCookies:       true,
-		IgnoreAllQueries: false,
-		IgnoreRobots:     false,
-		Agent:            "foomo-walker",
+// Get loads the config file filename - a relative shaperoot is resolved
+// against the directory of the file, as configs write it
+func Get(filename string) (*Config, error) {
+	yamlBytes, err := os.ReadFile(filename)
+	if err != nil {
+		return nil, err
 	}
-	errUnmarshal := yaml.Unmarshal(yamlBytes, &cnf)
-	if errUnmarshal != nil {
-		err = errUnmarshal
-		return
+	conf, err := Load(yamlBytes)
+	if err != nil {
+		return nil, err
 	}
+	dir := filepath.Dir(filename)
+	if conf.ShapeRoot != "" && !filepath.IsAbs(conf.ShapeRoot) {
+		conf.ShapeRoot = filepath.Join(dir, conf.ShapeRoot)
+	}
+	if conf.Checks != "" && !filepath.IsAbs(conf.Checks) {
+		conf.Checks = filepath.Join(dir, conf.Checks)
+	}
+	return conf, nil
+}
 
-	conf = &Config{
-		Concurrency:       cnf.Concurrency,
-		Addr:              cnf.Addr,
-		Ignore:            cnf.Ignore,
-		IgnoreQueriesWith: cnf.IgnoreQueriesWith,
-		IgnoreAllQueries:  cnf.IgnoreAllQueries,
-		UseCookies:        cnf.UseCookies,
-		Depth:             cnf.Depth,
-		Paging:            cnf.Paging,
-		IgnoreRobots:      cnf.IgnoreRobots,
-		GroupHeader:       cnf.GroupHeader,
-		Agent:             cnf.Agent,
-		ShapeRoot:         cnf.ShapeRoot,
-		Checks:            cnf.Checks,
-		Interval:          cnf.Interval,
-		Offset:            cnf.Offset,
+// config is what a config file holds: Config and the keys Load maps onto it
+type config struct {
+	Config `yaml:",inline"`
+	// SchemaRoot is the old name of ShapeRoot
+	SchemaRoot string
+}
+
+func Load(yamlBytes []byte) (*Config, error) {
+	file := config{Config: defaults()}
+	if err := yaml.Unmarshal(yamlBytes, &file); err != nil {
+		return nil, err
 	}
-	if cnf.SchemaRoot != "" {
-		if cnf.ShapeRoot != "" {
+	conf := file.Config
+	if file.SchemaRoot != "" {
+		if conf.ShapeRoot != "" {
 			return nil, errors.New("shaperoot and its old name schemaroot are both set")
 		}
-		conf.ShapeRoot = cnf.SchemaRoot
+		conf.ShapeRoot = file.SchemaRoot
 	}
 	if conf.Interval < 0 {
 		return nil, errors.New("interval must not be negative")
@@ -133,38 +140,10 @@ func Load(yamlBytes []byte) (conf *Config, err error) {
 	if conf.Offset < 0 || (conf.Offset > 0 && conf.Offset >= conf.Interval) {
 		return nil, errors.New("offset must be >= 0 and smaller than interval")
 	}
-
-	switch cnf.Target.(type) {
-	case string:
-		conf.Target.BaseURL = cnf.Target.(string)
-	case map[string]interface{}:
-		for key, v := range cnf.Target.(map[string]interface{}) {
-			key = strings.ToLower(key)
-			switch key {
-			case "baseurl":
-				switch v.(type) {
-				case string:
-					conf.Target.BaseURL = v.(string)
-				default:
-					return nil, errors.New("illegal type for target.BaseURL")
-				}
-			case "paths":
-				switch v.(type) {
-				case []interface{}:
-					for _, p := range v.([]interface{}) {
-						conf.Target.Paths = append(conf.Target.Paths, fmt.Sprint(p))
-					}
-				default:
-					return nil, errors.New("illegal type for target.Paths")
-				}
-
-			}
-		}
-	}
 	if len(conf.Target.Paths) == 0 {
-		baseURL, errURL := url.Parse(conf.Target.BaseURL)
-		if errURL != nil {
-			return nil, errors.New("target/target.baseurl can not be parsed: " + errURL.Error())
+		baseURL, err := url.Parse(conf.Target.BaseURL)
+		if err != nil {
+			return nil, fmt.Errorf("target/target.baseurl can not be parsed: %w", err)
 		}
 		if baseURL.Path == "" {
 			conf.Target.Paths = []string{"/"}
@@ -177,5 +156,5 @@ func Load(yamlBytes []byte) (conf *Config, err error) {
 	if conf.Target.BaseURL == "" {
 		return nil, errors.New("target base url must not be empty")
 	}
-	return
+	return &conf, nil
 }

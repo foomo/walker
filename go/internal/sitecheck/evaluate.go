@@ -2,6 +2,7 @@ package sitecheck
 
 import (
 	"fmt"
+	"iter"
 	"net/http"
 	"net/url"
 	"path"
@@ -10,11 +11,6 @@ import (
 	"strings"
 
 	"github.com/foomo/walker/go/internal/vo"
-)
-
-const (
-	KindPage  = "page"
-	KindProbe = "probe"
 )
 
 // Outcome is what rules found on a subject, and which of them had something to
@@ -43,16 +39,15 @@ func (o Outcome) Passed() []string {
 
 // EvaluateResponse runs the response rules on the hops of one request. kind is
 // KindPage for a crawled or listed page and KindProbe for a probe URL.
-func (r *Rules) EvaluateResponse(ev vo.ResponseEvidence, kind string) []vo.CheckFinding {
+func (r *Rules) EvaluateResponse(ev vo.ResponseEvidence, kind Kind) []vo.CheckFinding {
 	return r.CheckResponse(ev, kind).Findings
 }
 
 // CheckResponse is EvaluateResponse that also says which rules ran.
-func (r *Rules) CheckResponse(ev vo.ResponseEvidence, kind string) Outcome {
+func (r *Rules) CheckResponse(ev vo.ResponseEvidence, kind Kind) Outcome {
 	var out Outcome
-	for i := range r.List {
-		rule := &r.List[i]
-		if !r.active(rule) || rule.hostScoped() || (rule.When.Kind != "" && rule.When.Kind != kind) {
+	for rule := range r.rules() {
+		if rule.hostScoped() || (rule.When.Kind != "" && rule.When.Kind != kind) {
 			continue
 		}
 		findings, ran := rule.evaluate(rule.Type, ev)
@@ -64,34 +59,54 @@ func (r *Rules) CheckResponse(ev vo.ResponseEvidence, kind string) Outcome {
 	return out
 }
 
-// evaluate runs the assertion of kind (header, proto, status or redirect) of
-// the rule on the hops of one request and says whether it applied. A subresource
+// evaluate runs the assertion of a rule type (header, proto, status or redirect)
+// of the rule on the hops of one request and says whether it applied. A subresource
 // rule runs its check on the response of the subresource this way.
-func (rule *Rule) evaluate(kind string, ev vo.ResponseEvidence) (findings []vo.CheckFinding, ran bool) {
-	switch kind {
-	case "header":
+func (rule *Rule) evaluate(as RuleType, ev vo.ResponseEvidence) (findings []vo.CheckFinding, ran bool) {
+	switch as {
+	case RuleTypeHeader:
 		for _, h := range rule.hops(ev) {
 			ran = true
 			findings = append(findings, rule.checkHeader(h)...)
 		}
-	case "proto":
+	case RuleTypeProto:
 		for _, h := range rule.hops(ev) {
 			ran = true
 			if !slices.Contains(rule.Expect, h.Proto) {
 				findings = append(findings, rule.finding(h.URL, "protocol %s, want %s", h.Proto, strings.Join(rule.Expect, " or ")))
 			}
 		}
-	case "status":
+	case RuleTypeStatus:
 		for _, h := range rule.hops(ev) {
 			ran = true
 			if !slices.ContainsFunc(rule.Expect, func(p string) bool { return statusMatches(p, h.Status) }) {
 				findings = append(findings, rule.finding(h.URL, "status %d, want %s", h.Status, strings.Join(rule.Expect, " or ")))
 			}
 		}
-	case "redirect":
+	case RuleTypeRedirect:
 		findings, ran = rule.checkRedirect(ev)
 	}
 	return findings, ran
+}
+
+// rules are the active rules of the given types in the order of the file, all
+// active rules without a type
+func (r *Rules) rules(types ...RuleType) iter.Seq[*Rule] {
+	return func(yield func(*Rule) bool) {
+		for i := range r.List {
+			rule := &r.List[i]
+			if (len(types) == 0 || slices.Contains(types, rule.Type)) && r.active(rule) && !yield(rule) {
+				return
+			}
+		}
+	}
+}
+
+func (r *Rules) has(types ...RuleType) bool {
+	for range r.rules(types...) {
+		return true
+	}
+	return false
 }
 
 func (r *Rules) active(rule *Rule) bool {
@@ -102,7 +117,7 @@ func (r *Rules) active(rule *Rule) bool {
 }
 
 func (rule *Rule) hostScoped() bool {
-	return rule.Scope == "host" || rule.Type == "tls" || rule.Type == "certificate"
+	return rule.Scope == "host" || rule.Type == RuleTypeTLS || rule.Type == RuleTypeCertificate
 }
 
 func (rule *Rule) level() vo.ValidationLevel {
@@ -115,12 +130,12 @@ func (rule *Rule) level() vo.ValidationLevel {
 	return vo.ValidationLevelError
 }
 
-func (rule *Rule) finding(url, format string, args ...any) vo.CheckFinding {
+func (rule *Rule) finding(subject, format string, args ...any) vo.CheckFinding {
 	return vo.CheckFinding{
 		Rule:    rule.ID,
 		Tags:    slices.Clone(rule.Tags),
 		Level:   rule.level(),
-		URL:     url,
+		URL:     subject,
 		Message: fmt.Sprintf(format, args...),
 	}
 }
@@ -169,7 +184,7 @@ func (w When) matches(h vo.Hop) bool {
 		return false
 	}
 	if w.Host != "" {
-		if ok, _ := path.Match(w.Host, u.Hostname()); !ok {
+		if ok, err := path.Match(w.Host, u.Hostname()); err != nil || !ok {
 			return false
 		}
 	}
@@ -277,12 +292,12 @@ func (rule *Rule) checkHeader(h vo.Hop) []vo.CheckFinding {
 	return out
 }
 
-func (rule *Rule) checkValue(url string, lines []string) []vo.CheckFinding {
+func (rule *Rule) checkValue(subject string, lines []string) []vo.CheckFinding {
 	if len(lines) == 0 {
 		if rule.Value.Optional {
 			return nil
 		}
-		return []vo.CheckFinding{rule.finding(url, "%s: header missing", rule.Name)}
+		return []vo.CheckFinding{rule.finding(subject, "%s: header missing", rule.Name)}
 	}
 	if rule.Value.Join {
 		lines = []string{strings.Join(lines, ", ")}
@@ -292,7 +307,7 @@ func (rule *Rule) checkValue(url string, lines []string) []vo.CheckFinding {
 		m := rule.Value.re.FindStringSubmatch(line)
 		if m == nil {
 			if !rule.Value.Optional {
-				out = append(out, rule.finding(url, "%s: %q does not match %s", rule.Name, line, rule.Value.Regex))
+				out = append(out, rule.finding(subject, "%s: %q does not match %s", rule.Name, line, rule.Value.Regex))
 			}
 			continue
 		}
@@ -304,10 +319,10 @@ func (rule *Rule) checkValue(url string, lines []string) []vo.CheckFinding {
 			continue
 		}
 		if rule.Value.Min != nil && n < *rule.Value.Min {
-			out = append(out, rule.finding(url, "%s: %d is below %d", rule.Name, n, *rule.Value.Min))
+			out = append(out, rule.finding(subject, "%s: %d is below %d", rule.Name, n, *rule.Value.Min))
 		}
 		if rule.Value.Max != nil && n > *rule.Value.Max {
-			out = append(out, rule.finding(url, "%s: %d is above %d", rule.Name, n, *rule.Value.Max))
+			out = append(out, rule.finding(subject, "%s: %d is above %d", rule.Name, n, *rule.Value.Max))
 		}
 	}
 	return out

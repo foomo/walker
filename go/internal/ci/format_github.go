@@ -7,8 +7,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-
-	"github.com/foomo/walker/go/internal/vo"
 )
 
 type annotation struct {
@@ -53,7 +51,7 @@ func FormatGitHub(w io.Writer, run Run) error {
 				break
 			}
 			for _, f := range r.Report.Findings {
-				level := annotationLevel(string(f.Severity))
+				level := annotationLevel(LevelOf(f.Severity))
 				key := annotationKey{level: level, source: f.Source, rule: label(f.Rule, f.Tags), message: f.Message}
 				a, ok := byKey[key]
 				if !ok {
@@ -69,7 +67,7 @@ func FormatGitHub(w io.Writer, run Run) error {
 			}
 		}
 		for _, f := range r.Checks {
-			level := checkAnnotationLevel(f.Level)
+			level := annotationLevel(LevelOf(f.Level))
 			key := annotationKey{level: level, rule: ruleLabel(f), message: f.Message}
 			a, ok := byKey[key]
 			if !ok {
@@ -85,7 +83,7 @@ func FormatGitHub(w io.Writer, run Run) error {
 	}
 	for _, h := range run.Hosts {
 		for _, f := range h.Checks {
-			level := checkAnnotationLevel(f.Level)
+			level := annotationLevel(LevelOf(f.Level))
 			key := annotationKey{level: level, rule: ruleLabel(f), message: f.Message}
 			a, ok := byKey[key]
 			if !ok {
@@ -135,21 +133,12 @@ func (a *annotation) command() string {
 	return head + "::" + escapeData(message)
 }
 
-func checkAnnotationLevel(level vo.ValidationLevel) string {
+// annotationLevel is the workflow command of a level
+func annotationLevel(level Level) string {
 	switch level {
-	case vo.ValidationLevelError:
+	case LevelError:
 		return "error"
-	case vo.ValidationLevelWarning:
-		return "warning"
-	}
-	return "notice"
-}
-
-func annotationLevel(severity string) string {
-	switch severity {
-	case "error":
-		return "error"
-	case "warn":
+	case LevelWarn:
 		return "warning"
 	}
 	return "notice"
@@ -158,15 +147,15 @@ func annotationLevel(severity string) string {
 // splitSource splits "<file>:<line>"; a source without a numeric line is
 // all file
 func splitSource(source string) (file string, line int) {
-	i := strings.LastIndex(source, ":")
-	if i < 0 {
+	before, after, ok := strings.CutLast(source, ":")
+	if !ok {
 		return source, 0
 	}
-	n, err := strconv.Atoi(source[i+1:])
+	n, err := strconv.Atoi(after)
 	if err != nil || n <= 0 {
 		return source, 0
 	}
-	return source[:i], n
+	return before, n
 }
 
 func annotationFile(shapeRoot, file string) string {

@@ -45,6 +45,15 @@ func TestPositions(t *testing.T) {
 	assert.Equal(t, len(text), offset(text, position{5, 0}))
 }
 
+// message is what the client reads: a response or a notification of the server
+type message struct {
+	ID     json.RawMessage `json:"id"`
+	Method string          `json:"method"`
+	Params json.RawMessage `json:"params"`
+	Result json.RawMessage `json:"result"`
+	Error  *responseError  `json:"error"`
+}
+
 // client drives the server over pipes like an editor - it reads in the
 // background, pipes do not buffer and the server writes notifications any time
 type client struct {
@@ -66,8 +75,8 @@ func startServer(t *testing.T) *client {
 	go func() {
 		defer close(c.messages)
 		for {
-			m, err := c.c.read()
-			if err != nil {
+			m := &message{}
+			if err := c.c.read(m); err != nil {
 				return
 			}
 			c.messages <- m
@@ -83,10 +92,15 @@ func (c *client) notify(method string, params any) {
 
 // request sends a request and returns its result, notifications in between are collected
 func (c *client) request(method string, params any, notifications *[]*message) json.RawMessage {
+	return c.call(method, params, notifications).Result
+}
+
+// call sends a request and returns the response, notifications in between are collected
+func (c *client) call(method string, params any, notifications *[]*message) *message {
 	c.id++
 	data, _ := json.Marshal(params)
 	id, _ := json.Marshal(c.id)
-	require.NoError(c.t, c.c.write(&message{ID: id, Method: method, Params: data}))
+	require.NoError(c.t, c.c.write(request{JSONRPC: jsonRPCVersion, ID: id, Method: method, Params: data}))
 	for {
 		var m *message
 		select {
@@ -101,8 +115,8 @@ func (c *client) request(method string, params any, notifications *[]*message) j
 			}
 			continue
 		}
-		result, _ := json.Marshal(m.Result)
-		return result
+		assert.JSONEq(c.t, string(id), string(m.ID))
+		return m
 	}
 }
 
@@ -179,9 +193,59 @@ func TestServerIgnoresFilesOutsideShapeRoots(t *testing.T) {
 	assert.Empty(t, notifications)
 }
 
-func labels(items []completionItem) (labels []string) {
-	for _, item := range items {
-		labels = append(labels, item.Label)
+func TestServerAnswersRequests(t *testing.T) {
+	dir := t.TempDir()
+	uri := pathToURI(filepath.Join(dir, "page.semanticshape.html"))
+	c := startServer(t)
+
+	var initialized initializeResult
+	require.NoError(t, json.Unmarshal(c.request("initialize", map[string]any{}, nil), &initialized))
+	assert.Equal(t, initializeResult{
+		Capabilities: serverCapabilities{
+			TextDocumentSync:   textDocumentSyncOptions{OpenClose: true, Change: syncFull},
+			CompletionProvider: completionOptions{TriggerCharacters: []string{"<", ":", "\"", "/", "-"}},
+			HoverProvider:      true,
+		},
+		ServerInfo: serverInfo{Name: "semanticshape-lsp"},
+	}, initialized)
+
+	for name, method := range map[string]string{"completion": "textDocument/completion", "hover": "textDocument/hover"} {
+		t.Run(name+" with params that do not parse", func(t *testing.T) {
+			m := c.call(method, map[string]any{"textDocument": "not an object"}, nil)
+			require.NotNil(t, m.Error)
+			assert.Equal(t, codeInvalidParams, m.Error.Code)
+			assert.Contains(t, m.Error.Message, "invalid params")
+			assert.Empty(t, m.Result)
+		})
+	}
+
+	position := map[string]any{"textDocument": map[string]any{"uri": uri}, "position": position{0, 0}}
+	m := c.call("textDocument/hover", position, nil)
+	assert.Nil(t, m.Error)
+	assert.JSONEq(t, "null", string(m.Result))
+	m = c.call("textDocument/completion", position, nil)
+	assert.Nil(t, m.Error)
+	assert.JSONEq(t, "[]", string(m.Result))
+
+	m = c.call("textDocument/unknown", nil, nil)
+	require.NotNil(t, m.Error)
+	assert.Equal(t, codeMethodNotFound, m.Error.Code)
+
+	m = c.call("shutdown", nil, nil)
+	assert.Nil(t, m.Error)
+	assert.JSONEq(t, "null", string(m.Result))
+}
+
+func TestReadRejectsNegativeLength(t *testing.T) {
+	c := &conn{in: bufio.NewReader(strings.NewReader("Content-Length: -1\r\n\r\n{}"))}
+	var req request
+	assert.ErrorContains(t, c.read(&req), "invalid Content-Length")
+}
+
+func labels(items []completionItem) []string {
+	labels := make([]string, len(items))
+	for i, item := range items {
+		labels[i] = item.Label
 	}
 	return labels
 }

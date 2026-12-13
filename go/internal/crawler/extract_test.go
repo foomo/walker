@@ -36,16 +36,14 @@ const emptyDocHTML = ``
 func getDoc(t *testing.T, html string) *goquery.Document {
 	htmlReader := bytes.NewReader([]byte(html))
 	doc, errDoc := goquery.NewDocumentFromReader(htmlReader)
-	assert.Nil(t, errDoc)
+	assert.NoError(t, errDoc)
 	return doc
 }
 
 func TestExtract(t *testing.T) {
 	testDoc := getDoc(t, testDocHTML)
 	emptyDoc := getDoc(t, emptyDocHTML)
-	testDocStructure, eStucture := ExtractStructure(testDoc)
-	t.Log(testDocStructure, eStucture)
+	testDocStructure := ExtractStructure(testDoc)
 	spew.Dump(testDocStructure)
-	emptyDocStructure, eStucture := ExtractStructure(emptyDoc)
-	t.Log(emptyDocStructure, eStucture)
+	t.Log(ExtractStructure(emptyDoc))
 }

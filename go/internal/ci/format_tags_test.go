@@ -22,7 +22,7 @@ func TestShapeTagsAreInEveryFormat(t *testing.T) {
 	for _, format := range []string{"text", "json", "junit", "github"} {
 		t.Run(format, func(t *testing.T) {
 			var buf bytes.Buffer
-			require.NoError(t, Formats[format](&buf, taggedShapeRun()))
+			require.NoError(t, formats[Format(format)](&buf, taggedShapeRun()))
 			assert.Contains(t, buf.String(), "Req-62.1")
 		})
 	}
@@ -36,7 +36,7 @@ func TestCheckSourceIsInEveryFormat(t *testing.T) {
 	for _, format := range []string{"text", "json", "junit", "github"} {
 		t.Run(format, func(t *testing.T) {
 			var buf bytes.Buffer
-			require.NoError(t, Formats[format](&buf, run))
+			require.NoError(t, formats[Format(format)](&buf, run))
 			assert.Contains(t, buf.String(), "https://x/image/a")
 			assert.Contains(t, buf.String(), "https://x/p/1")
 		})

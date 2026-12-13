@@ -1,8 +1,8 @@
 package ci
 
 import (
+	"context"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 
@@ -16,22 +16,21 @@ const maxSitemapTargetDepth = 2
 // deep. sample keeps the first sample locs of each urlset, 0 keeps them all.
 // A sitemap that cannot be loaded or read is an error, there is nothing to
 // say about the pages it would have listed.
-func SitemapTargets(sitemaps []string, sample int, opts ValidateOptions) ([]string, error) {
-	opts = opts.withDefaults()
-	client := opts.httpClient()
+func SitemapTargets(ctx context.Context, sitemaps []string, sample int, opts ValidateOptions) ([]string, error) {
+	s := newSession(opts)
 	var out []string
 	seen := map[string]bool{}
 	var walk func(target string, depth int) error
 	walk = func(target string, depth int) error {
-		resp, err := get(client, target, opts)
+		resp, err := s.get(ctx, target)
 		if err != nil {
 			return fmt.Errorf("sitemap %s: %w", target, err)
 		}
-		defer resp.Body.Close()
+		defer func() { _ = resp.Body.Close() }()
 		if resp.StatusCode < 200 || resp.StatusCode > 299 {
 			return fmt.Errorf("sitemap %s: %d %s", target, resp.StatusCode, http.StatusText(resp.StatusCode))
 		}
-		body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes))
+		body, err := readBody(resp.Body)
 		if err != nil {
 			return fmt.Errorf("sitemap %s: %w", target, err)
 		}

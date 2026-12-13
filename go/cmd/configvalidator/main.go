@@ -11,9 +11,11 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 
@@ -139,7 +141,7 @@ func write(file string) error {
 			return err
 		}
 		var err error
-		if data, err = os.ReadFile(file); err != nil && !os.IsNotExist(err) {
+		if data, err = os.ReadFile(file); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 	}

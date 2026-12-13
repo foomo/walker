@@ -1,6 +1,7 @@
 package demoshop
 
 import (
+	"bytes"
 	"embed"
 	"encoding/json"
 	"fmt"
@@ -150,17 +151,20 @@ type page struct {
 	Product     *Product
 }
 
-func (s *site) render(w http.ResponseWriter, r *http.Request, status int, group, name string, p *page) {
+func (s *site) render(w http.ResponseWriter, status int, group, name string, p *page) {
 	p.SiteName = siteName
 	p.Directory = s.directory
+	var body bytes.Buffer
+	if err := s.templates.ExecuteTemplate(&body, name, p); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
 	if group != "" {
 		w.Header().Set(GroupHeader, group)
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
-	if err := s.templates.ExecuteTemplate(w, name, p); err != nil {
-		http.Error(w, err.Error(), http.StatusInternalServerError)
-	}
+	_, _ = body.WriteTo(w)
 }
 
 func (s *site) index(w http.ResponseWriter, r *http.Request) {
@@ -178,7 +182,7 @@ func (s *site) index(w http.ResponseWriter, r *http.Request) {
 		"name":     siteName,
 		"url":      base + "/",
 	}))
-	s.render(w, r, http.StatusOK, "index", "index", p)
+	s.render(w, http.StatusOK, "index", "index", p)
 }
 
 func (s *site) category(w http.ResponseWriter, r *http.Request) {
@@ -199,7 +203,7 @@ func (s *site) category(w http.ResponseWriter, r *http.Request) {
 		Breadcrumbs: []crumb{{"Home", "/"}, {category.Name, "/category/" + category.ID}},
 	}
 	// a host carousel: every list item is a complete product with its own page
-	items := []map[string]any{}
+	items := make([]map[string]any, 0, len(category.Products))
 	for i := range category.Products {
 		product := &category.Products[i]
 		items = append(items, map[string]any{
@@ -217,7 +221,7 @@ func (s *site) category(w http.ResponseWriter, r *http.Request) {
 			"itemListElement": items,
 		}),
 	)
-	s.render(w, r, http.StatusOK, "category", "category", p)
+	s.render(w, http.StatusOK, "category", "category", p)
 }
 
 func (s *site) product(w http.ResponseWriter, r *http.Request) {
@@ -242,7 +246,7 @@ func (s *site) product(w http.ResponseWriter, r *http.Request) {
 	ld := productLD(base, product, category, true)
 	ld["@context"] = "https://schema.org"
 	p.LinkedData = append(p.LinkedData, linkedData(ld), breadcrumbList(base, p.Breadcrumbs))
-	s.render(w, r, http.StatusOK, "product", "product", p)
+	s.render(w, http.StatusOK, "product", "product", p)
 }
 
 // productLD is the Product structured data - with everything merchant
@@ -322,7 +326,7 @@ func (s *site) image(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *site) notFound(w http.ResponseWriter, r *http.Request) {
-	s.render(w, r, http.StatusNotFound, "", "notfound", &page{
+	s.render(w, http.StatusNotFound, "", "notfound", &page{
 		Title:       "Not found | " + siteName,
 		Description: "This page does not exist - maybe a robot took it for a joy ride in one of our cars.",
 		Canonical:   baseURL(r) + r.URL.Path,
@@ -347,7 +351,7 @@ func baseURL(r *http.Request) string {
 }
 
 func breadcrumbList(base string, crumbs []crumb) template.JS {
-	items := []map[string]any{}
+	items := make([]map[string]any, 0, len(crumbs))
 	for i, c := range crumbs {
 		items = append(items, map[string]any{
 			"@type":    "ListItem",

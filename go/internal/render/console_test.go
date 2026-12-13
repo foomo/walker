@@ -75,7 +75,7 @@ func TestChrome_RealConsole(t *testing.T) {
 	require.NoError(t, err)
 	got, err := c.Console(context.Background(), srv.URL, nil)
 	require.NoError(t, err)
-	var texts []string
+	texts := make([]string, 0, len(got))
 	for _, m := range got {
 		texts = append(texts, m.Text)
 	}

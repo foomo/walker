@@ -76,3 +76,11 @@ func TestLintLinkedFromURLsFile(t *testing.T) {
 	_, err := Load([]byte("rules:\n  - {id: a, type: linked-from, urls-file: l.txt}\n"))
 	assert.NoError(t, err)
 }
+
+func TestLinkedFromParentIsNoURL(t *testing.T) {
+	r := mustLoad(t, "rules:\n  - {id: parent, type: linked-from, match: '^https://x/c/(.+)$', from: 'https://x/%zz/$1'}\n")
+	page := "https://x/c/a"
+	got := r.CheckLinkedFrom([]PageLinks{{Page: page, Sets: []vo.LinkSet{{Rule: "parent"}}}})
+	require.Len(t, got[page].Findings, 1)
+	assert.Equal(t, "its parent https://x/%zz/a is not part of the run, the link cannot be checked", got[page].Findings[0].Message)
+}

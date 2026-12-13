@@ -19,7 +19,7 @@ type metaPage struct {
 
 func (p metaPage) html() string {
 	host := "https://www.example.com"
-	lang := strings.SplitN(strings.TrimPrefix(p.url, host+"/"), "/", 2)[0]
+	lang, _, _ := strings.Cut(strings.TrimPrefix(p.url, host+"/"), "/")
 	return fmt.Sprintf(`<html lang="%[1]s"><head>
 <title>%[2]s</title>
 <meta name="description" content="%[3]s">
@@ -101,7 +101,7 @@ func TestMetadataExample(t *testing.T) {
 	r, err := LoadFile(metadataExample)
 	require.NoError(t, err)
 
-	var ids []string
+	ids := make([]string, 0, len(r.Active()))
 	for _, rule := range r.Active() {
 		ids = append(ids, rule.ID)
 	}
@@ -146,10 +146,10 @@ func TestMetadataMutations(t *testing.T) {
 	r, err := LoadFile(metadataExample)
 	require.NoError(t, err)
 
-	replace := func(old, new string) func(string) string {
+	replace := func(old, replacement string) func(string) string {
 		return func(s string) string {
 			require.Contains(t, s, old)
-			return strings.ReplaceAll(s, old, new)
+			return strings.ReplaceAll(s, old, replacement)
 		}
 	}
 	for name, tc := range map[string]struct {
@@ -208,7 +208,7 @@ func TestMetadataUrlNormalizeAcceptsEquivalentOGURL(t *testing.T) {
 func TestMetadataTitlesAreUnique(t *testing.T) {
 	r, err := LoadFile(metadataExample)
 	require.NoError(t, err)
-	var pages []PageValues
+	pages := make([]PageValues, 0, 3)
 	for _, url := range []string{"https://www.example.com/en/c/a", "https://www.example.com/en/c/b", "https://www.example.com/de/c/a"} {
 		p := categoryEN
 		p.url = url

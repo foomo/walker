@@ -1,7 +1,8 @@
 package semanticshape
 
 import (
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 )
 
@@ -24,6 +25,16 @@ type VocabularyElement struct {
 	Attributes []VocabularyAttribute
 	// HasChildren is true for elements that contain other shape elements
 	HasChildren bool
+}
+
+// Language describes the shape language for editor tooling
+type Language struct {
+	// Elements are the val:* elements, sorted by name
+	Elements []VocabularyElement
+	// ElementRules are the rules of html elements, with the val: prefix
+	ElementRules []VocabularyAttribute
+	// ValueRules are the rules of a rule list, as in attr-* and value
+	ValueRules []VocabularyAttribute
 }
 
 var ruleDocs = map[string]string{
@@ -109,16 +120,9 @@ func ruleAttribute(name, prefix string) VocabularyAttribute {
 	return VocabularyAttribute{Name: prefix + name, Doc: doc, Values: ruleValues[name], Boolean: booleanRules[name]}
 }
 
-func ruleNames(k kind) (names []string) {
-	for name := range allowedRules[k] {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
-}
-
-func rulesOf(k kind, prefix string) (attributes []VocabularyAttribute) {
-	for _, name := range ruleNames(k) {
+func rulesOf(k kind, prefix string) []VocabularyAttribute {
+	attributes := make([]VocabularyAttribute, 0, len(allowedRules[k]))
+	for _, name := range slices.Sorted(maps.Keys(allowedRules[k])) {
 		if name == "attr-*" {
 			name = "attr-"
 		}
@@ -129,13 +133,9 @@ func rulesOf(k kind, prefix string) (attributes []VocabularyAttribute) {
 
 // Vocabulary describes the shape language: the val:* elements, the rules
 // of html elements (with val: prefix) and the rules of a rule list
-func Vocabulary() (elements []VocabularyElement, elementRules []VocabularyAttribute, valueRules []VocabularyAttribute) {
-	names := make([]string, 0, len(elementDocs))
-	for name := range elementDocs {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	for _, name := range names {
+func Vocabulary() Language {
+	elements := make([]VocabularyElement, 0, len(elementDocs))
+	for _, name := range slices.Sorted(maps.Keys(elementDocs)) {
 		e := VocabularyElement{Name: name, Doc: elementDocs[name], HasChildren: elementHasChildren[name]}
 		for _, s := range structuralAttrs[name] {
 			e.Attributes = append(e.Attributes, VocabularyAttribute{Name: s, Doc: structuralDocs[name][s], Structural: true})
@@ -151,23 +151,25 @@ func Vocabulary() (elements []VocabularyElement, elementRules []VocabularyAttrib
 		}
 		elements = append(elements, e)
 	}
-	elementRules = rulesOf(kindElement, "val:")
-	valueRules = []VocabularyAttribute{
-		{Name: "required", Doc: "Present and not empty."},
-		{Name: "empty", Doc: "Absent or empty."},
-		{Name: "min-length:", Doc: "Minimum length in characters, inclusive."},
-		{Name: "max-length:", Doc: "Maximum length in characters, inclusive."},
-		{Name: "length:", Doc: "Exact length in characters."},
-		{Name: "min-words:", Doc: "Minimum number of words."},
-		{Name: "max-words:", Doc: "Maximum number of words."},
-		{Name: "one-of:", Doc: "One of the alternatives: `one-of:a|b|c`."},
-		{Name: "url", Doc: "Parses as a URL."},
-		{Name: "url:absolute", Doc: "An absolute http(s) URL."},
-		{Name: "unique", Doc: "No other matched node of the element has the same value. Every node after the first with a value is a finding."},
-		{Name: "unique:max-duplicates=", Doc: "Allow this many repetitions of a value: `unique:max-duplicates=1` tolerates one duplicate."},
-		{Name: "regex:", Doc: "Go regexp - must be the last rule, takes everything after `regex:`."},
-		{Name: "severity:", Doc: "Severity of this attribute's findings: error, warn or info."},
-		{Name: "penalty:", Doc: "Penalty of this attribute's findings."},
+	return Language{
+		Elements:     elements,
+		ElementRules: rulesOf(kindElement, "val:"),
+		ValueRules: []VocabularyAttribute{
+			{Name: "required", Doc: "Present and not empty."},
+			{Name: "empty", Doc: "Absent or empty."},
+			{Name: "min-length:", Doc: "Minimum length in characters, inclusive."},
+			{Name: "max-length:", Doc: "Maximum length in characters, inclusive."},
+			{Name: "length:", Doc: "Exact length in characters."},
+			{Name: "min-words:", Doc: "Minimum number of words."},
+			{Name: "max-words:", Doc: "Maximum number of words."},
+			{Name: "one-of:", Doc: "One of the alternatives: `one-of:a|b|c`."},
+			{Name: "url", Doc: "Parses as a URL."},
+			{Name: "url:absolute", Doc: "An absolute http(s) URL."},
+			{Name: "unique", Doc: "No other matched node of the element has the same value. Every node after the first with a value is a finding."},
+			{Name: "unique:max-duplicates=", Doc: "Allow this many repetitions of a value: `unique:max-duplicates=1` tolerates one duplicate."},
+			{Name: "regex:", Doc: "Go regexp - must be the last rule, takes everything after `regex:`."},
+			{Name: "severity:", Doc: "Severity of this attribute's findings: error, warn or info."},
+			{Name: "penalty:", Doc: "Penalty of this attribute's findings."},
+		},
 	}
-	return elements, elementRules, valueRules
 }

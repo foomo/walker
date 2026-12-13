@@ -1,0 +1,47 @@
+STATUS running - no scrape cycle running, last cycle completed at 2026-10-10T14:10:00Z
+next cycle at 2026-10-10T15:00:00Z
+
+STATUS complete
+=============================================================================
+cycle started at 2026-10-10T14:00:00Z completed at 2026-10-10T14:10:00Z took 10m0s
+scheduled 2026-10-10T14:00:00Z deadline 2026-10-10T15:00:00Z
+
+summary
+-----------------------------------------------------------------------------
+
+status codes
+-----------------------------------------------------------------------------
+0 1
+200 6
+404 1
+500 1
+
+performance buckets
+-----------------------------------------------------------------------------
+group: default
+0 	 0 %	( 0s => 50ms ) awesome
+0 	 0 %	( 50ms => 100ms ) great
+0 	 0 %	( 100ms => 200ms ) ok, google loves you
+0 	 0 %	( 200ms => 300ms ) not too good, but still ok
+0 	 0 %	( 300ms => 500ms ) not great
+0 	 0 %	( 500ms => 1s ) bad, users start to feel a real difference
+0 	 0 %	( 1s => 3s ) really bad, you are loosing users
+0 	 0 %	( 3s => 5s ) ouch this seems broken
+0 	 0 %	( 5s => 10s ) catastrophic you site seems to be down
+1 	 100 %	( 10s => 1h0m0s ) end of the world - this must not happen
+p50 10s p90 10s max 10s
+group: page
+2 	 25 %	( 0s => 50ms ) awesome
+1 	 13 %	( 50ms => 100ms ) great
+1 	 13 %	( 100ms => 200ms ) ok, google loves you
+1 	 13 %	( 200ms => 300ms ) not too good, but still ok
+1 	 13 %	( 300ms => 500ms ) not great
+1 	 13 %	( 500ms => 1s ) bad, users start to feel a real difference
+0 	 0 %	( 1s => 3s ) really bad, you are loosing users
+1 	 13 %	( 3s => 5s ) ouch this seems broken
+0 	 0 %	( 5s => 10s ) catastrophic you site seems to be down
+0 	 0 %	( 10s => 1h0m0s ) end of the world - this must not happen
+p50 120ms p90 3.5s max 3.5s
+=> 2026-10-10 14:00:15 +0000 UTC - 2026-10-10 15:00:00 +0000 UTC
+
+

@@ -51,7 +51,7 @@ rules:
     name: Strict-Transport-Security
     count: 1
 `)
-	got := ValidatePages(root, []string{srv.URL + "/"}, ValidateOptions{GroupHeader: demoshop.GroupHeader, Checks: checks})
+	got := ValidatePages(t.Context(), root, []string{srv.URL + "/"}, ValidateOptions{GroupHeader: demoshop.GroupHeader, Checks: checks})
 	require.Len(t, got, 1)
 	assert.Equal(t, StateValidated, got[0].State, got[0].Reason)
 	assert.NotNil(t, got[0].Report)
@@ -61,12 +61,12 @@ rules:
 }
 
 func TestValidatePagesWithoutShapesOnlyChecks(t *testing.T) {
-	srv := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := serve(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = io.WriteString(w, `<html><body><img src="http://img.test/a.jpg"></body></html>`)
 	}))
 	checks := loadChecks(t, "rules:\n  - id: mixed\n    type: subresource-scheme\n    forbid: http\n")
-	got := ValidatePages(nil, []string{srv.URL + "/"}, ValidateOptions{Checks: checks})
+	got := ValidatePages(t.Context(), nil, []string{srv.URL + "/"}, ValidateOptions{Checks: checks})
 	require.Len(t, got, 1)
 	assert.Equal(t, StateChecked, got[0].State, got[0].Reason)
 	assert.Nil(t, got[0].Report)
@@ -78,7 +78,7 @@ func TestValidatePagesWithoutShapesOnlyChecks(t *testing.T) {
 func TestValidatePagesKeepsTheChecksOfAPageThatDidNotLoad(t *testing.T) {
 	srv := demoServer(t)
 	checks := loadChecks(t, "rules:\n  - id: ok\n    type: status\n    expect: 200\n")
-	got := ValidatePages(nil, []string{srv.URL + "/nope"}, ValidateOptions{Checks: checks})
+	got := ValidatePages(t.Context(), nil, []string{srv.URL + "/nope"}, ValidateOptions{Checks: checks})
 	assert.Equal(t, StateError, got[0].State)
 	assert.Equal(t, 404, got[0].Status)
 	require.Len(t, got[0].Checks, 1)
@@ -103,7 +103,7 @@ rules:
     count: 1
     when: {kind: page}
 `)
-	got := ValidatePages(nil, []string{srv.URL + "/"}, ValidateOptions{Checks: checks})
+	got := ValidatePages(t.Context(), nil, []string{srv.URL + "/"}, ValidateOptions{Checks: checks})
 	require.Len(t, got, 2, "the second probe is a target already")
 	assert.False(t, got[0].Probe)
 	assert.Equal(t, []string{"page-only"}, ruleIDs(got[0]))
@@ -117,7 +117,7 @@ rules:
 
 func TestValidatePagesProbeThatCannotBeReached(t *testing.T) {
 	checks := loadChecks(t, "probes: [\"http://127.0.0.1:1/\"]\nrules:\n  - id: a\n    type: status\n    expect: 200\n")
-	got := ValidatePages(nil, nil, ValidateOptions{Checks: checks})
+	got := ValidatePages(t.Context(), nil, nil, ValidateOptions{Checks: checks})
 	require.Len(t, got, 1)
 	assert.True(t, got[0].Probe)
 	assert.Equal(t, StateError, got[0].State)
@@ -141,7 +141,7 @@ func TestValidatePagesSeesTheRedirectsOfAnInjectedClient(t *testing.T) {
 		return resp, nil
 	})}
 	checks := loadChecks(t, "rules:\n  - id: to-https\n    type: redirect\n    from: http\n    to: https\n    hops: 1\n    code: 301\n")
-	got := ValidatePages(nil, []string{"http://shop.test/"}, ValidateOptions{Checks: checks, Client: client})
+	got := ValidatePages(t.Context(), nil, []string{"http://shop.test/"}, ValidateOptions{Checks: checks, Client: client})
 	require.Len(t, got, 1)
 	assert.Equal(t, StateChecked, got[0].State, got[0].Reason)
 	require.Len(t, got[0].Checks, 1)
@@ -151,7 +151,7 @@ func TestValidatePagesSeesTheRedirectsOfAnInjectedClient(t *testing.T) {
 func TestValidatePagesChecksSkipFiles(t *testing.T) {
 	checks := loadChecks(t, "rules:\n  - id: a\n    type: status\n    expect: 200\n")
 	file := writeHTML(t, "<html><body></body></html>")
-	got := ValidatePages(nil, []string{file}, ValidateOptions{Checks: checks})
+	got := ValidatePages(t.Context(), nil, []string{file}, ValidateOptions{Checks: checks})
 	require.Len(t, got, 1)
 	assert.Equal(t, StateChecked, got[0].State, got[0].Reason)
 	assert.Empty(t, got[0].Checks, "a file has no response")
@@ -161,7 +161,7 @@ func TestValidatePagesStopsWithTheContext(t *testing.T) {
 	srv := demoServer(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	got := ValidatePages(nil, []string{srv.URL + "/"}, ValidateOptions{Context: ctx})
+	got := ValidatePages(ctx, nil, []string{srv.URL + "/"}, ValidateOptions{})
 	require.Len(t, got, 1)
 	assert.Equal(t, StateError, got[0].State)
 	assert.Contains(t, got[0].Reason, "context canceled")
@@ -177,7 +177,7 @@ rules:
   - {id: for-both, type: status, expect: [200, 404]}
   - {id: mixed, type: subresource-scheme, forbid: http}
 `)
-	got := ValidatePages(nil, []string{srv.URL + "/"}, ValidateOptions{Checks: checks})
+	got := ValidatePages(t.Context(), nil, []string{srv.URL + "/"}, ValidateOptions{Checks: checks})
 	require.Len(t, got, 2)
 	assert.Equal(t, []string{"for-pages", "for-both", "mixed"}, got[0].Ran)
 	assert.Equal(t, []string{"for-probes", "for-both"}, got[1].Ran, "a probe has no html to check")

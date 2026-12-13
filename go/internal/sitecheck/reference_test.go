@@ -180,7 +180,7 @@ func TestLintReferenceAllowFile(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "exclusive")
 	_, err = Load([]byte("rules:\n  - {id: a, type: reference, allow-file: l.txt, sources: [{select: a, attr: href}]}\n"))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	_, err = Load([]byte("rules:\n  - {id: a, type: reference, allow-file: l.txt, require-url: '^https://', sources: [{select: a, attr: href}]}\n"))
 	assert.NoError(t, err)
 }

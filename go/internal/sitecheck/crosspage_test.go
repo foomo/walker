@@ -39,7 +39,7 @@ func TestLintCrossPage(t *testing.T) {
 		})
 	}
 	_, err := Load([]byte(crossRules))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	_, err = Load([]byte("rules:\n  - {id: a, type: cross-page, group-by: '(x)', select: img, attr: src}\n"))
 	assert.NoError(t, err, "expect defaults to same")
 }

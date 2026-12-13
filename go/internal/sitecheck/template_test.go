@@ -35,7 +35,7 @@ func templateFindings(t *testing.T, rules, html string) ([]string, bool) {
 	t.Helper()
 	r := mustLoad(t, rules)
 	findings, ran := r.List[0].checkTemplate(parseDoc(t, html), mustURL(t, "https://www.example.com/de/"))
-	var msgs []string
+	msgs := make([]string, 0, len(findings))
 	for _, f := range findings {
 		msgs = append(msgs, f.Message)
 	}

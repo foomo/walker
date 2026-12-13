@@ -1,6 +1,7 @@
 package sitecheck
 
 import (
+	"context"
 	"net/http"
 	"net/url"
 	"testing"
@@ -22,7 +23,7 @@ func probeAll(t *testing.T, r *Rules, body string, hops ...vo.Hop) []vo.CheckFin
 }
 
 func rulesOf(findings []vo.CheckFinding) []string {
-	var ids []string
+	ids := make([]string, 0, len(findings))
 	for _, f := range findings {
 		ids = append(ids, f.Rule)
 	}
@@ -81,13 +82,13 @@ func TestRobotsExample_NoIndexablePageDisallowed(t *testing.T) {
 	require.NoError(t, err)
 
 	const file = "User-agent: *\nDisallow: /private\n"
-	provider := func(*url.URL) (*Robots, error) { return ParseRobots(200, []byte(file)) }
+	provider := func(context.Context, *url.URL) (*Robots, error) { return ParseRobots(200, []byte(file)) }
 	indexable := `<html><head><title>x</title></head><body><h1>x</h1></body></html>`
 	noindex := `<html><head><meta name="robots" content="noindex"></head><body><h1>x</h1></body></html>`
 	check := func(path, html string) Outcome {
 		u, err := url.Parse("https://www.example.com" + path)
 		require.NoError(t, err)
-		return r.CheckPage(parseDoc(t, html), u, PageContext{Robots: provider})
+		return r.CheckPage(t.Context(), parseDoc(t, html), u, PageContext{Robots: provider})
 	}
 
 	out := check("/private/a", indexable)

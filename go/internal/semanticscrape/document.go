@@ -2,9 +2,11 @@ package semanticscrape
 
 import (
 	"bytes"
+	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/foomo/walker/go/internal/htmlnode"
 	"golang.org/x/net/html"
 )
 
@@ -156,20 +158,20 @@ var mediaTags = map[string]bool{"img": true, "picture": true, "video": true, "au
 // Headings carry their accessible name as Text, containers the name their
 // author gave them as Label, navs their links. With Options.Content the
 // containers also hold their content, see addContent.
-func ExtractDocument(htmlBytes []byte, options Options) (doc *Document, err error) {
+func ExtractDocument(htmlBytes []byte, options Options) (*Document, error) {
 	root, err := html.Parse(bytes.NewReader(htmlBytes))
 	if err != nil {
 		return nil, err
 	}
 	x := &extractor{ids: map[string]*html.Node{}, main: findMain(root)}
 	x.collectIDs(root)
-	doc = &Document{Body: []DocumentElement{}}
+	doc := &Document{Body: []DocumentElement{}}
 	if htmlNode := findElement(root, "html"); htmlNode != nil {
-		doc.Lang = strings.TrimSpace(attr(htmlNode, "lang"))
+		doc.Lang = strings.TrimSpace(htmlnode.Attr(htmlNode, "lang"))
 	}
 	if head := findElement(root, "head"); head != nil {
 		if title := findElement(head, "title"); title != nil {
-			doc.Title = normalize(textContent(title))
+			doc.Title = htmlnode.NormalizeSpace(textContent(title))
 		}
 		doc.Description = description(head)
 	}
@@ -209,7 +211,7 @@ type extractor struct {
 
 func (x *extractor) collectIDs(n *html.Node) {
 	if n.Type == html.ElementNode {
-		if id := attr(n, "id"); id != "" {
+		if id := htmlnode.Attr(n, "id"); id != "" {
 			if _, ok := x.ids[id]; !ok {
 				x.ids[id] = n
 			}
@@ -252,7 +254,7 @@ func (x *extractor) extractChildren(n *html.Node) []DocumentElement {
 			elements = append(elements, DocumentElement{
 				ElementType: ElementTypeMain,
 				node:        c,
-				Selector:    locator(c),
+				Selector:    htmlnode.Locator(c),
 				Label:       x.label(c),
 				Children:    x.containerChildren(c),
 			})
@@ -261,12 +263,12 @@ func (x *extractor) extractChildren(n *html.Node) []DocumentElement {
 		elementType, ok := elementTypeOf(c)
 		switch {
 		case ok && isHeading(elementType):
-			elements = append(elements, DocumentElement{ElementType: elementType, node: c, Selector: locator(c), Text: x.headingName(c)})
+			elements = append(elements, DocumentElement{ElementType: elementType, node: c, Selector: htmlnode.Locator(c), Text: x.headingName(c)})
 		case ok:
 			element := DocumentElement{
 				ElementType: elementType,
 				node:        c,
-				Selector:    locator(c),
+				Selector:    htmlnode.Locator(c),
 				Label:       x.label(c),
 				Children:    x.containerChildren(c),
 			}
@@ -278,7 +280,7 @@ func (x *extractor) extractChildren(n *html.Node) []DocumentElement {
 			children := x.containerChildren(c)
 			if isDivContainer(c, children) {
 				box := tightest(c)
-				elements = append(elements, DocumentElement{ElementType: ElementTypeDiv, node: box, Selector: locator(box), Label: x.label(box), Children: children})
+				elements = append(elements, DocumentElement{ElementType: ElementTypeDiv, node: box, Selector: htmlnode.Locator(box), Label: x.label(box), Children: children})
 			} else {
 				elements = append(elements, children...)
 			}
@@ -297,7 +299,7 @@ func (x *extractor) containerChildren(n *html.Node) []DocumentElement {
 		children = children[0].Children
 	}
 	if isHeaderBlock(children) {
-		children = append(append([]DocumentElement{}, children[0].Children...), children[1:]...)
+		children = slices.Concat(children[0].Children, children[1:])
 	}
 	return children
 }
@@ -305,7 +307,7 @@ func (x *extractor) containerChildren(n *html.Node) []DocumentElement {
 // elementTypeOf is the outline type of n, from its role or its tag - the main
 // is no type, there is only one, see extractor.main
 func elementTypeOf(n *html.Node) (ElementType, bool) {
-	for _, role := range strings.Fields(attr(n, "role")) {
+	for role := range strings.FieldsSeq(htmlnode.Attr(n, "role")) {
 		switch role {
 		case "none", "presentation":
 			return "", false
@@ -318,7 +320,7 @@ func elementTypeOf(n *html.Node) (ElementType, bool) {
 	}
 	t, ok := elementTypes[n.Data]
 	if ok && isHeading(t) {
-		return headingType(n, int(t[1]-'0')), true
+		return headingType(n, t.headingLevel()), true
 	}
 	if (t == ElementTypeHeader || t == ElementTypeFooter) && isScoped(n) {
 		return "", false
@@ -335,7 +337,7 @@ func isScoped(n *html.Node) bool {
 		if landmarkScopes[p.Data] {
 			return true
 		}
-		for _, role := range strings.Fields(attr(p, "role")) {
+		for role := range strings.FieldsSeq(htmlnode.Attr(p, "role")) {
 			if landmarkScopes["role:"+role] {
 				return true
 			}
@@ -350,12 +352,12 @@ func isMain(n *html.Node) bool {
 
 // isHidden reports a subtree that is no part of the page for a reader
 func isHidden(n *html.Node) bool {
-	return hasAttr(n, "hidden") || attr(n, "aria-hidden") == "true"
+	return htmlnode.HasAttr(n, "hidden") || htmlnode.Attr(n, "aria-hidden") == "true"
 }
 
 // headingType is the heading of level aria-level, or of the given level
 func headingType(n *html.Node, level int) ElementType {
-	if l, err := strconv.Atoi(strings.TrimSpace(attr(n, "aria-level"))); err == nil && l > 0 {
+	if l, err := strconv.Atoi(strings.TrimSpace(htmlnode.Attr(n, "aria-level"))); err == nil && l > 0 {
 		level = min(l, 6)
 	}
 	return ElementType("h" + strconv.Itoa(level))
@@ -368,13 +370,7 @@ func isPresentational(n *html.Node) bool {
 // isDivContainer: the div has a heading of its own and groups it with other
 // items or content - a div around nothing but a heading is just a wrapper
 func isDivContainer(n *html.Node, children []DocumentElement) bool {
-	hasHeading := false
-	for _, c := range children {
-		if isHeading(c.ElementType) {
-			hasHeading = true
-			break
-		}
-	}
+	hasHeading := slices.ContainsFunc(children, func(c DocumentElement) bool { return isHeading(c.ElementType) })
 	return hasHeading && (len(children) > 1 || hasContent(n))
 }
 
@@ -385,9 +381,9 @@ func isHeaderBlock(children []DocumentElement) bool {
 	if len(children) < 2 || !isHeadingsOnly(children[0]) {
 		return false
 	}
-	rank := children[0].Children[0].ElementType
+	rank := children[0].Children[0].ElementType.headingLevel()
 	for _, c := range children[1:] {
-		if !isHeadingsOnly(c) || c.Children[0].ElementType > rank {
+		if !isHeadingsOnly(c) || c.Children[0].ElementType.headingLevel() > rank {
 			return true
 		}
 	}
@@ -480,26 +476,45 @@ func hasContent(n *html.Node) bool {
 }
 
 func isHeading(t ElementType) bool {
-	return len(t) == 2 && t[0] == 'h'
+	return t.headingLevel() > 0
+}
+
+// headingLevel is 1 to 6 for h1 to h6 and 0 for every other type
+func (t ElementType) headingLevel() int {
+	switch t {
+	case ElementTypeH1:
+		return 1
+	case ElementTypeH2:
+		return 2
+	case ElementTypeH3:
+		return 3
+	case ElementTypeH4:
+		return 4
+	case ElementTypeH5:
+		return 5
+	case ElementTypeH6:
+		return 6
+	}
+	return 0
 }
 
 // label is the accessible name the author gave n: the names of the elements
 // referenced by aria-labelledby, or aria-label
 func (x *extractor) label(n *html.Node) string {
 	var names []string
-	for _, id := range strings.Fields(attr(n, "aria-labelledby")) {
+	for id := range strings.FieldsSeq(htmlnode.Attr(n, "aria-labelledby")) {
 		if ref, ok := x.ids[id]; ok {
-			name := normalize(attr(ref, "aria-label"))
+			name := htmlnode.NormalizeSpace(htmlnode.Attr(ref, "aria-label"))
 			if name == "" {
 				name = contentName(ref)
 			}
 			names = append(names, name)
 		}
 	}
-	if name := normalize(strings.Join(names, " ")); name != "" {
+	if name := htmlnode.NormalizeSpace(strings.Join(names, " ")); name != "" {
 		return name
 	}
-	return normalize(attr(n, "aria-label"))
+	return htmlnode.NormalizeSpace(htmlnode.Attr(n, "aria-label"))
 }
 
 // headingName is the accessible name of a heading: its label, its content or
@@ -511,44 +526,40 @@ func (x *extractor) headingName(n *html.Node) string {
 	if name := contentName(n); name != "" {
 		return name
 	}
-	return normalize(attr(n, "title"))
+	return htmlnode.NormalizeSpace(htmlnode.Attr(n, "title"))
 }
 
 // contentName is the accessible name n gets from its content: text, alt texts
 // and the aria-label or title of descendants, without hidden subtrees
 func contentName(n *html.Node) string {
-	sb := &strings.Builder{}
-	var walk func(n *html.Node)
-	walk = func(n *html.Node) {
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			switch c.Type {
-			case html.TextNode:
-				sb.WriteString(c.Data)
-				sb.WriteByte(' ')
-			case html.ElementNode:
-				if skipTags[c.Data] || hasAttr(c, "hidden") || attr(c, "aria-hidden") == "true" {
-					continue
-				}
-				name := normalize(attr(c, "aria-label"))
-				isImage := c.Data == "img" || c.Data == "area" || (c.Data == "input" && attr(c, "type") == "image")
-				if name == "" && isImage && hasAttr(c, "alt") {
-					// alt="" marks a decorative image, it has no name at all
-					sb.WriteString(normalize(attr(c, "alt")) + " ")
-					continue
-				}
-				if name == "" {
-					name = contentName(c)
-				}
-				if name == "" {
-					name = normalize(attr(c, "title"))
-				}
-				sb.WriteString(name)
-				sb.WriteByte(' ')
+	var sb strings.Builder
+	for c := n.FirstChild; c != nil; c = c.NextSibling {
+		switch c.Type {
+		case html.TextNode:
+			sb.WriteString(c.Data)
+			sb.WriteByte(' ')
+		case html.ElementNode:
+			if skipTags[c.Data] || isHidden(c) {
+				continue
 			}
+			name := htmlnode.NormalizeSpace(htmlnode.Attr(c, "aria-label"))
+			isImage := c.Data == "img" || c.Data == "area" || (c.Data == "input" && htmlnode.Attr(c, "type") == "image")
+			if name == "" && isImage && htmlnode.HasAttr(c, "alt") {
+				// alt="" marks a decorative image, it has no name at all
+				sb.WriteString(htmlnode.NormalizeSpace(htmlnode.Attr(c, "alt")) + " ")
+				continue
+			}
+			if name == "" {
+				name = contentName(c)
+			}
+			if name == "" {
+				name = htmlnode.NormalizeSpace(htmlnode.Attr(c, "title"))
+			}
+			sb.WriteString(name)
+			sb.WriteByte(' ')
 		}
 	}
-	walk(n)
-	return normalize(sb.String())
+	return htmlnode.NormalizeSpace(sb.String())
 }
 
 // links are the links below n, with their accessible names
@@ -560,15 +571,8 @@ func (x *extractor) links(n *html.Node) []Link {
 			if c.Type != html.ElementNode || skipTags[c.Data] || isHidden(c) {
 				continue
 			}
-			if c.Data == "a" && hasAttr(c, "href") {
-				name := x.label(c)
-				if name == "" {
-					name = contentName(c)
-				}
-				if name == "" {
-					name = normalize(attr(c, "title"))
-				}
-				links = append(links, Link{Text: name, Href: strings.TrimSpace(attr(c, "href")), Selector: locator(c)})
+			if c.Data == "a" && htmlnode.HasAttr(c, "href") {
+				links = append(links, x.link(c))
 				continue
 			}
 			walk(c)
@@ -581,8 +585,8 @@ func (x *extractor) links(n *html.Node) []Link {
 // description is the content of the description meta tag
 func description(head *html.Node) string {
 	for c := head.FirstChild; c != nil; c = c.NextSibling {
-		if c.Type == html.ElementNode && c.Data == "meta" && strings.EqualFold(attr(c, "name"), "description") {
-			return normalize(attr(c, "content"))
+		if c.Type == html.ElementNode && c.Data == "meta" && strings.EqualFold(htmlnode.Attr(c, "name"), "description") {
+			return htmlnode.NormalizeSpace(htmlnode.Attr(c, "content"))
 		}
 	}
 	return ""
@@ -605,7 +609,7 @@ func findElement(n *html.Node, tag string) *html.Node {
 }
 
 func textContent(n *html.Node) string {
-	sb := &strings.Builder{}
+	var sb strings.Builder
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
 		if c.Type == html.TextNode {
 			sb.WriteString(c.Data)
@@ -614,56 +618,6 @@ func textContent(n *html.Node) string {
 	return sb.String()
 }
 
-func normalize(s string) string {
-	return strings.Join(strings.Fields(s), " ")
-}
-
-// locator is a CSS path to n, usable with document.querySelector, the same
-// scheme as semanticshape's locators
-func locator(n *html.Node) string {
-	var parts []string
-	for ; n != nil && n.Type == html.ElementNode; n = n.Parent {
-		part := n.Data
-		index, count := 0, 0
-		for s := n.Parent.FirstChild; s != nil; s = s.NextSibling {
-			if s.Type == html.ElementNode && s.Data == n.Data {
-				count++
-				if s == n {
-					index = count
-				}
-			}
-		}
-		if count > 1 {
-			part += ":nth-of-type(" + strconv.Itoa(index) + ")"
-		}
-		parts = append([]string{part}, parts...)
-	}
-	return strings.Join(parts, " > ")
-}
-
-func attr(n *html.Node, key string) string {
-	for _, a := range n.Attr {
-		if a.Key == key {
-			return a.Val
-		}
-	}
-	return ""
-}
-
-func hasAttr(n *html.Node, key string) bool {
-	for _, a := range n.Attr {
-		if a.Key == key {
-			return true
-		}
-	}
-	return false
-}
-
 func hasRole(n *html.Node, role string) bool {
-	for _, r := range strings.Fields(attr(n, "role")) {
-		if r == role {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(strings.Fields(htmlnode.Attr(n, "role")), role)
 }

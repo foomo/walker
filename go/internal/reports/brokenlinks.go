@@ -1,57 +1,39 @@
 package reports
 
 import (
-	"io"
+	"maps"
 	"net/http"
-	"sort"
-
-	"github.com/foomo/walker/go/internal/vo"
+	"slices"
 )
 
-func reportBrokenLinks(status vo.Status, w io.Writer, filter scrapeResultFilter) {
-	printh, println, _ := printers(w)
-	printh("broken links")
+func reportBrokenLinks(p printer, s selection) {
+	p.header("broken links")
 	broken := map[string][]string{}
 	// collect 404s
-	for _, res := range status.Results {
-		if filter != nil && filter(res) == false {
-			continue
-		}
+	for _, res := range s.results {
 		if res.Code == http.StatusNotFound {
-			//println(res.TargetURL)
 			broken[res.TargetURL] = []string{}
 		}
 	}
 	// see where they link from
-	for _, res := range status.Results {
-		if filter != nil && filter(res) == false {
-			continue
-		}
+	for _, res := range s.results {
 		for l := range res.NormalizedLinks {
-			for link := range broken {
-				if link == l {
-					broken[l] = append(broken[l], res.TargetURL)
-				}
+			if _, ok := broken[l]; ok {
+				broken[l] = append(broken[l], res.TargetURL)
 			}
 		}
 	}
 	// spit it out
-	brokenKeys := make([]string, len(broken))
-	i := 0
-	for k, links := range broken {
-		sort.Strings(links)
-		brokenKeys[i] = k
-		i++
-	}
-	sort.Strings(brokenKeys)
-	for _, brokenKey := range brokenKeys {
-		println(brokenKey, " (", len(broken[brokenKey]), "):")
-		for i, from := range broken[brokenKey] {
+	for _, brokenURL := range slices.Sorted(maps.Keys(broken)) {
+		linkedFrom := broken[brokenURL]
+		slices.Sort(linkedFrom)
+		p.line(brokenURL, " (", len(linkedFrom), "):")
+		for i, from := range linkedFrom {
 			if i > 19 {
-				println("	...")
+				p.line("\t...")
 				break
 			}
-			println("	", from)
+			p.line("\t", from)
 		}
 	}
 }

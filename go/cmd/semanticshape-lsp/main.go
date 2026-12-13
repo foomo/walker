@@ -5,6 +5,7 @@ package main
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -17,7 +18,7 @@ func main() {
 		return
 	}
 	s := newServer(&conn{in: bufio.NewReader(os.Stdin), out: os.Stdout})
-	if err := s.run(); err != nil && err != io.EOF {
+	if err := s.run(); err != nil && !errors.Is(err, io.EOF) {
 		// stdout is the protocol - slog writes to stderr, the log of the editor
 		slog.Error("semanticshape-lsp stopped", "error", err)
 		os.Exit(1)

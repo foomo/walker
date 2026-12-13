@@ -3,6 +3,7 @@ package sitecheck
 import (
 	"fmt"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/foomo/walker/go/internal/vo"
@@ -77,7 +78,7 @@ func TestHreflangExampleAcrossPages(t *testing.T) {
 
 	sitemaps := func(frLocs ...string) []vo.SitemapSet {
 		sets := []vo.SitemapSet{{URL: site + "/sitemap-de-product.xml", Probe: site + "/sitemap_index.xml", Entries: []vo.SitemapEntry{{Loc: de}}}}
-		var entries []vo.SitemapEntry
+		entries := make([]vo.SitemapEntry, 0, len(frLocs))
 		for _, l := range frLocs {
 			entries = append(entries, vo.SitemapEntry{Loc: l})
 		}
@@ -96,21 +97,23 @@ func TestHreflangExampleSitemaps(t *testing.T) {
 	index, _ := url.Parse("https://www.example.com/sitemap_index.xml")
 	listing := func(names ...string) []byte {
 		body := "<sitemapindex>"
+		var bodySb99 strings.Builder
 		for _, n := range names {
-			body += "<sitemap><loc>https://www.example.com/" + n + "</loc></sitemap>"
+			bodySb99.WriteString("<sitemap><loc>https://www.example.com/" + n + "</loc></sitemap>")
 		}
+		body += bodySb99.String()
 		return []byte(body + "</sitemapindex>")
 	}
 	exact := listing("sitemap-de-category.xml", "sitemap-de-product.xml", "sitemap-fr-category.xml", "sitemap-fr-product.xml", "sitemap-it-category.xml", "sitemap-it-product.xml")
-	assert.Empty(t, r.CheckSitemap(exact, index, nil).Findings)
+	assert.Empty(t, r.CheckSitemap(t.Context(), exact, index, nil).Findings)
 
-	out := r.CheckSitemap(listing("sitemap-de-category.xml", "sitemap-de-extra.xml"), index, nil)
+	out := r.CheckSitemap(t.Context(), listing("sitemap-de-category.xml", "sitemap-de-extra.xml"), index, nil)
 	got := messages(out.Findings)
 	assert.Contains(t, got, "loc=https://www.example.com/sitemap-de-extra.xml is not in hreflang.sitemaps.txt")
 	assert.Contains(t, got, "https://www.example.com/sitemap-de-product.xml from hreflang.sitemaps.txt is not listed")
 
 	fr, _ := url.Parse("https://www.example.com/sitemap-fr-product.xml")
-	out = r.CheckSitemap([]byte(`<urlset><url><loc>https://www.example.com/de/a</loc></url><url><loc>/fr/b</loc></url></urlset>`), fr, nil)
+	out = r.CheckSitemap(t.Context(), []byte(`<urlset><url><loc>https://www.example.com/de/a</loc></url><url><loc>/fr/b</loc></url></urlset>`), fr, nil)
 	got = messages(out.Findings)
 	assert.Contains(t, got, "loc=https://www.example.com/de/a does not match the required pattern")
 	assert.Contains(t, got, "loc=/fr/b is not an absolute url")

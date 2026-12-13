@@ -1,6 +1,10 @@
 package vo
 
-import "sort"
+import (
+	"cmp"
+	"slices"
+	"strings"
+)
 
 // IsBroken reports, if a status code means the page is broken - a failed
 // request has code 0
@@ -57,14 +61,18 @@ func BrokenLinks(results map[string]ScrapeResult) []BrokenLink {
 	}
 	brokenLinks := make([]BrokenLink, 0, len(broken))
 	for _, b := range broken {
-		sort.Slice(b.LinkedFrom, func(i, j int) bool { return b.LinkedFrom[i].TargetURL < b.LinkedFrom[j].TargetURL })
+		slices.SortFunc(b.LinkedFrom, compareLinkSources)
 		brokenLinks = append(brokenLinks, *b)
 	}
-	sort.Slice(brokenLinks, func(i, j int) bool {
-		if len(brokenLinks[i].LinkedFrom) != len(brokenLinks[j].LinkedFrom) {
-			return len(brokenLinks[i].LinkedFrom) > len(brokenLinks[j].LinkedFrom)
-		}
-		return brokenLinks[i].TargetURL < brokenLinks[j].TargetURL
+	slices.SortFunc(brokenLinks, func(a, b BrokenLink) int {
+		return cmp.Or(
+			cmp.Compare(len(b.LinkedFrom), len(a.LinkedFrom)),
+			strings.Compare(a.TargetURL, b.TargetURL),
+		)
 	})
 	return brokenLinks
+}
+
+func compareLinkSources(a, b LinkSource) int {
+	return strings.Compare(a.TargetURL, b.TargetURL)
 }

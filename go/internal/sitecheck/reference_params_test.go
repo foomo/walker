@@ -24,7 +24,7 @@ func TestReferenceAllowParams(t *testing.T) {
 	pageURL := mustURL(t, "https://www.example.com/de/")
 	check := func(rules *Rules, href string) []string {
 		out := rules.CheckDocument(parseDoc(t, `<a href="`+href+`">x</a>`), pageURL)
-		var messages []string
+		messages := make([]string, 0, len(out.Findings))
 		for _, f := range out.Findings {
 			messages = append(messages, f.Message)
 		}

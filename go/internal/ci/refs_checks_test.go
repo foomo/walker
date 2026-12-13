@@ -3,6 +3,7 @@ package ci
 import (
 	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -14,10 +15,12 @@ func TestReciprocalAndSitemapCoverageAcrossPages(t *testing.T) {
 	mux := http.NewServeMux()
 	page := func(path string, alternates ...string) {
 		html := "<html><head>"
+		var htmlSb17 strings.Builder
 		for _, a := range alternates {
-			html += fmt.Sprintf(`<link rel="alternate" hreflang="%s" href="%s">`, a, "/"+map[string]string{"de-CH": "de", "fr-CH": "fr"}[a]+"/a")
+			fmt.Fprintf(&htmlSb17, `<link rel="alternate" hreflang="%s" href="%s">`, a, "/"+map[string]string{"de-CH": "de", "fr-CH": "fr"}[a]+"/a")
 		}
-		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+		html += htmlSb17.String()
+		mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/html")
 			fmt.Fprint(w, html+"</head></html>")
 		})
@@ -25,7 +28,7 @@ func TestReciprocalAndSitemapCoverageAcrossPages(t *testing.T) {
 	page("/de/a", "de-CH", "fr-CH")
 	page("/fr/a", "fr-CH")
 	sitemap := func(path string, locs ...string) {
-		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
 			fmt.Fprint(w, "<urlset>")
 			for _, l := range locs {
 				fmt.Fprintf(w, "<url><loc>%s%s</loc></url>", base, l)
@@ -33,7 +36,7 @@ func TestReciprocalAndSitemapCoverageAcrossPages(t *testing.T) {
 			fmt.Fprint(w, "</urlset>")
 		})
 	}
-	mux.HandleFunc("/sitemap_index.xml", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/sitemap_index.xml", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprintf(w, `<sitemapindex><sitemap><loc>%[1]s/sitemap-de.xml</loc></sitemap><sitemap><loc>%[1]s/sitemap-fr.xml</loc></sitemap></sitemapindex>`, base)
 	})
 	sitemap("/sitemap-de.xml", "/de/a")
@@ -55,7 +58,7 @@ rules:
     sitemaps: '/sitemap-{key}\.xml$'
     sources: [{select: 'link[rel=alternate][hreflang]', attr: href}]
 `)
-	results := ValidatePages(nil, []string{srv.URL + "/de/a", srv.URL + "/fr/a"}, ValidateOptions{Checks: rules, BaseURL: srv.URL})
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/de/a", srv.URL + "/fr/a"}, ValidateOptions{Checks: rules, BaseURL: srv.URL})
 	got := byURL(results)
 
 	assert.Empty(t, messagesOf(got[srv.URL+"/de/a"], "back"))

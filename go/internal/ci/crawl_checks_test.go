@@ -2,7 +2,6 @@ package ci
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -65,7 +64,7 @@ func TestCrawlStopsWhenTheContextIsDone(t *testing.T) {
 	start := time.Now()
 	_, _, err := Crawl(ctx, demoConf(url), CrawlOptions{PollEvery: 10 * time.Millisecond})
 	require.Error(t, err)
-	assert.True(t, errors.Is(err, context.DeadlineExceeded), err)
+	assert.ErrorIs(t, err, context.DeadlineExceeded, err)
 	assert.Less(t, time.Since(start), 2*time.Second)
 }
 

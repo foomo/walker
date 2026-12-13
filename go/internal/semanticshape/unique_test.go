@@ -11,7 +11,7 @@ import (
 func uniqueFindings(t *testing.T, rule, alts string) []*Finding {
 	t.Helper()
 	var imgs strings.Builder
-	for _, alt := range strings.Split(alts, ",") {
+	for alt := range strings.SplitSeq(alts, ",") {
 		imgs.WriteString(`<img src="/i" alt="` + alt + `">`)
 	}
 	report := validateInline(t, map[string]string{"default.semanticshape.html": body(`<val:selector for="main img" attr-alt="` + rule + `"/>`)},

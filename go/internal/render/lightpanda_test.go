@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"strings"
 	"testing"
 	"time"
 
@@ -37,10 +36,10 @@ func TestLightpanda_DisablesTelemetry(t *testing.T) {
 func TestLightpanda_Failures(t *testing.T) {
 	ok := &Lightpanda{Path: fakeChrome(t, "echo '<html></html>'")}
 	_, err := ok.Render(context.Background(), "https://x/", http.Header{"User-Agent": {"Mozilla/5.0 (compatible; Googlebot/2.1)"}})
-	assert.ErrorContains(t, err, "Mozilla")
+	require.ErrorContains(t, err, "Mozilla")
 
 	_, err = (&Lightpanda{Path: fakeChrome(t, "echo boom >&2; exit 2")}).Render(context.Background(), "https://x/", nil)
-	assert.ErrorContains(t, err, "boom")
+	require.ErrorContains(t, err, "boom")
 
 	_, err = (&Lightpanda{Path: fakeChrome(t, "exit 0")}).Render(context.Background(), "https://x/", nil)
 	assert.ErrorContains(t, err, "no html")
@@ -66,7 +65,7 @@ func TestLightpanda_Real(t *testing.T) {
 	if os.Getenv("WALKER_TEST_LIGHTPANDA") == "" {
 		t.Skip("set WALKER_TEST_LIGHTPANDA=1 to run a real Lightpanda")
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte(`<html><body><h1>raw</h1><script>document.querySelector("h1").textContent = "hydrated"</script></body></html>`))
 	}))
@@ -75,5 +74,5 @@ func TestLightpanda_Real(t *testing.T) {
 	require.NoError(t, err)
 	got, err := l.Render(context.Background(), srv.URL, http.Header{"User-Agent": {"WalkerTest/1"}})
 	require.NoError(t, err)
-	assert.True(t, strings.Contains(string(got), "hydrated"), string(got))
+	assert.Contains(t, string(got), "hydrated", string(got))
 }

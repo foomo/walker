@@ -2,7 +2,12 @@
 package service
 
 import (
-	"sort"
+	"cmp"
+	"crypto/tls"
+	"maps"
+	"math"
+	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -15,6 +20,16 @@ type service struct {
 	walker *crawler.Walker
 	// conf of the walker - the shape developer api uses its agent and group header
 	conf *config.Config
+}
+
+// as in ci: a page larger than this is an error, not a truncated document
+const maxBodyBytes = 32 << 20
+
+// fetchClient loads the pages of the shape developer and semantic scrape
+// calls - like the crawler it does not verify certificates
+var fetchClient = &http.Client{
+	Timeout:   30 * time.Second,
+	Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
 }
 
 // New is the service of a walker that walks conf - the shape developer and
@@ -103,22 +118,12 @@ func getFilterChain(filters Filters, prefixIsFolder bool) filterChain {
 	}
 	if len(filters.Status) > 0 {
 		chain = append(chain, func(result vo.ScrapeResult) bool {
-			for _, status := range filters.Status {
-				if result.Code == status {
-					return true
-				}
-			}
-			return false
+			return slices.Contains(filters.Status, result.Code)
 		})
 	}
 	if len(filters.Groups) > 0 {
 		chain = append(chain, func(result vo.ScrapeResult) bool {
-			for _, group := range filters.Groups {
-				if result.Group == group {
-					return true
-				}
-			}
-			return false
+			return slices.Contains(filters.Groups, result.Group)
 		})
 	}
 	if filters.MaxDur > 0 {
@@ -142,7 +147,7 @@ func getFilterOptions(resultMap map[string]vo.ScrapeResult) FilterOptions {
 	for i, bucket := range bucketList {
 		buckets[i] = vo.PerformanceBucket{Name: bucket.Name, From: bucket.From, To: bucket.To}
 	}
-	minDur := time.Duration(1000000000000000000)
+	minDur := time.Duration(math.MaxInt64)
 	maxDur := time.Duration(0)
 	for _, result := range resultMap {
 		statusMap[result.Code]++
@@ -155,21 +160,21 @@ func getFilterOptions(resultMap map[string]vo.ScrapeResult) FilterOptions {
 			minDur = result.Duration
 		}
 	}
-	statusStats := []StatusStats{}
+	statusStats := make([]StatusStats, 0, len(statusMap))
 	for code, count := range statusMap {
 		statusStats = append(statusStats, StatusStats{
 			Code:  code,
 			Count: count,
 		})
 	}
-	groupStats := []GroupStats{}
+	groupStats := make([]GroupStats, 0, len(groupMap))
 	for group, count := range groupMap {
 		groupStats = append(groupStats, GroupStats{
 			Group: group,
 			Count: count,
 		})
 	}
-	sort.Slice(groupStats, func(i, j int) bool { return groupStats[i].Group < groupStats[j].Group })
+	slices.SortFunc(groupStats, func(a, b GroupStats) int { return cmp.Compare(a.Group, b.Group) })
 	return FilterOptions{
 		Status:  statusStats,
 		Groups:  groupStats,
@@ -201,7 +206,7 @@ func (s *service) GetResults(
 		urls[i] = url
 		i++
 	}
-	sort.Strings(urls)
+	slices.Sort(urls)
 	for index, url := range urls {
 		results[index] = resultMap[url]
 	}
@@ -212,17 +217,15 @@ func (s *service) GetResults(
 // scrapeResults returns a copy of the results of ScrapeCurrent (default) or ScrapeComplete
 func (s *service) scrapeResults(scrape string) map[string]vo.ScrapeResult {
 	if scrape != ScrapeComplete {
-		return s.walker.GetStatus().Results
+		return s.walker.Status().Results
 	}
-	complete, _ := s.walker.GetStatuses()
+	complete, _ := s.walker.Statuses()
 	if complete == nil {
 		return map[string]vo.ScrapeResult{}
 	}
 	// the complete status is shared - callers may modify the copy
 	results := make(map[string]vo.ScrapeResult, len(complete.Results))
-	for targetURL, result := range complete.Results {
-		results[targetURL] = result
-	}
+	maps.Copy(results, complete.Results)
 	return results
 }
 
@@ -348,7 +351,7 @@ func paginate(results []vo.ScrapeResult, page, pageSize int) (pageResults []vo.S
 // GetScrapes returns summaries of the last completed scrape and the one in
 // progress - either one is nil if there is none
 func (s *service) GetScrapes() (complete, current *vo.ScrapeSummary) {
-	completeStatus, runningStatus := s.walker.GetStatuses()
+	completeStatus, runningStatus := s.walker.Statuses()
 	if completeStatus != nil {
 		summary := completeStatus.Summary()
 		complete = &summary
@@ -367,7 +370,7 @@ func (s *service) RestartScrape() bool {
 }
 
 func (s *service) GetStatus() vo.ServiceStatus {
-	walkerStatus := s.walker.GetStatus()
+	walkerStatus := s.walker.Status()
 	open := 0
 	pending := 0
 	for _, active := range walkerStatus.Jobs {

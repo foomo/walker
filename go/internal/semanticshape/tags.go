@@ -1,6 +1,9 @@
 package semanticshape
 
-import "slices"
+import (
+	"maps"
+	"slices"
+)
 
 // tagFilter selects the elements whose findings are reported. With include,
 // only elements that carry one of the tags report; their ancestors are kept for
@@ -12,10 +15,7 @@ type tagFilter struct {
 
 // Tags lists the tags of all shape elements once, sorted.
 func (r *Root) Tags() []string {
-	tags := make([]string, 0, len(r.tags))
-	for tag := range r.tags {
-		tags = append(tags, tag)
-	}
+	tags := slices.AppendSeq(make([]string, 0, len(r.tags)), maps.Keys(r.tags))
 	slices.Sort(tags)
 	return tags
 }

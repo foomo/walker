@@ -15,11 +15,11 @@ func lines(ls ...string) string { return strings.Join(ls, "\n") + "\n" }
 
 // body is the report without the summary
 func body(out string) string {
-	i := strings.Index(out, "Pages:")
-	if i < 0 {
+	before, _, ok := strings.Cut(out, "Pages:")
+	if !ok {
 		return out
 	}
-	return strings.ReplaceAll(out[:i], "no page was validated\n\n", "")
+	return strings.ReplaceAll(before, "no page was validated\n\n", "")
 }
 
 func summaryOf(out string) string {
@@ -53,7 +53,7 @@ func repeatFinding(n int, f *semanticshape.Finding) []*semanticshape.Finding {
 
 func targetRun() Run {
 	const base = "https://shop.example/p/1"
-	min := textShape(semanticshape.SeverityError, "attr:min-length", "got 0, expected at least 10", "default.semanticshape.html:5", "req-10", "Req-62.2")
+	tooShort := textShape(semanticshape.SeverityError, "attr:min-length", "got 0, expected at least 10", "default.semanticshape.html:5", "req-10", "Req-62.2")
 	return Run{
 		Policy: Policy{FailOn: "error"},
 		Rules: []sitecheck.RuleInfo{
@@ -67,7 +67,7 @@ func targetRun() Run {
 		Results: []PageResult{
 			{
 				URL: base, State: StateValidated,
-				Report: &semanticshape.Report{Score: &semanticshape.ScoreNode{Points: 8, Max: 10}, Findings: repeatFinding(7, min)},
+				Report: &semanticshape.Report{Score: &semanticshape.ScoreNode{Points: 8, Max: 10}, Findings: repeatFinding(7, tooShort)},
 				Ran:    []string{"hashed-assets-public", "html-revalidates", "image-status"},
 				Checks: []vo.CheckFinding{
 					textCheck("html-revalidates", vo.ValidationLevelError, base, "", `Cache-Control: "private, no-store" does not match …`, "req-4", "Req-04.7"),

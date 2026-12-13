@@ -29,26 +29,26 @@ func TestHeaderSource(t *testing.T) {
 	}
 
 	t.Run("equal passes", func(t *testing.T) {
-		out := r.CheckPage(html, pageURL, ctx(`Link: <https://www.example.com/de/damen>; rel="canonical"`))
+		out := r.CheckPage(t.Context(), html, pageURL, ctx(`Link: <https://www.example.com/de/damen>; rel="canonical"`))
 		assert.Empty(t, out.Findings)
 		assert.Equal(t, []string{"link-header-agrees-with-html"}, out.Ran)
 	})
 	t.Run("other rels and several entries", func(t *testing.T) {
-		out := r.CheckPage(html, pageURL, ctx(`Link: <https://www.example.com/de/damen?page=2>; rel=next, <https://www.example.com/de/damen>; rel=canonical`))
+		out := r.CheckPage(t.Context(), html, pageURL, ctx(`Link: <https://www.example.com/de/damen?page=2>; rel=next, <https://www.example.com/de/damen>; rel=canonical`))
 		assert.Empty(t, out.Findings)
 	})
 	t.Run("several lines", func(t *testing.T) {
-		out := r.CheckPage(html, pageURL, ctx(`Link: </p>; rel=preload`, `Link: <https://www.example.com/de/damen>; rel="canonical"`))
+		out := r.CheckPage(t.Context(), html, pageURL, ctx(`Link: </p>; rel=preload`, `Link: <https://www.example.com/de/damen>; rel="canonical"`))
 		assert.Empty(t, out.Findings)
 	})
 	t.Run("different fails", func(t *testing.T) {
-		out := r.CheckPage(html, pageURL, ctx(`Link: <https://www.example.com/de/herren>; rel="canonical"`))
+		out := r.CheckPage(t.Context(), html, pageURL, ctx(`Link: <https://www.example.com/de/herren>; rel="canonical"`))
 		require.Len(t, out.Findings, 1)
 		assert.Contains(t, out.Findings[0].Message, "header Link")
 		assert.Contains(t, out.Findings[0].Message, "https://www.example.com/de/herren")
 	})
 	t.Run("absent passes when optional", func(t *testing.T) {
-		out := r.CheckPage(html, pageURL, ctx())
+		out := r.CheckPage(t.Context(), html, pageURL, ctx())
 		assert.Empty(t, out.Findings)
 		assert.Empty(t, out.Ran)
 	})
@@ -61,7 +61,7 @@ rules:
       - {header: Link, regex: '<([^>]+)>;\s*rel="?canonical'}
       - {select: 'link[rel=canonical]', attr: href}
 `)
-		out := required.CheckPage(html, pageURL, ctx())
+		out := required.CheckPage(t.Context(), html, pageURL, ctx())
 		require.Len(t, out.Findings, 1)
 		assert.Contains(t, out.Findings[0].Message, "no value found")
 	})
@@ -79,8 +79,8 @@ rules:
     sources: [{header: Content-Language}]
     equals: [de]
 `)
-		assert.Empty(t, text.CheckPage(html, pageURL, ctx("Content-Language: de")).Findings)
-		assert.Len(t, text.CheckPage(html, pageURL, ctx("Content-Language: fr")).Findings, 1)
+		assert.Empty(t, text.CheckPage(t.Context(), html, pageURL, ctx("Content-Language: de")).Findings)
+		assert.Len(t, text.CheckPage(t.Context(), html, pageURL, ctx("Content-Language: fr")).Findings, 1)
 		assert.Contains(t, text.HeaderNames(), "Content-Language")
 	})
 	t.Run("lint", func(t *testing.T) {

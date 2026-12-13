@@ -36,7 +36,7 @@ func TestLighthouseFlagsResolve(t *testing.T) {
 	fs := flag.NewFlagSet("t", flag.ContinueOnError)
 	lf.register(fs)
 	require.NoError(t, fs.Parse([]string{"--lighthouse", bin, "--lighthouse-arg", "--a", "--lighthouse-arg=--b", "--lighthouse-timeout", "90s"}))
-	auditor, err := lf.resolve(browserFlags{chrome: chrome, args: []string{"--no-sandbox"}}, true)
+	auditor, err := lf.resolve(&browserFlags{chrome: chrome, args: []string{"--no-sandbox"}}, true)
 	require.NoError(t, err)
 	l, ok := auditor.(*lighthouse.Lighthouse)
 	require.True(t, ok)
@@ -47,17 +47,17 @@ func TestLighthouseFlagsResolve(t *testing.T) {
 	assert.Equal(t, 90*time.Second, l.Timeout)
 	assert.True(t, l.Insecure)
 
-	none, err := lighthouseFlags{}.resolve(browserFlags{}, false)
+	none, err := (&lighthouseFlags{}).resolve(&browserFlags{}, false)
 	require.NoError(t, err)
 	assert.Nil(t, none, "without --lighthouse there is no auditor")
 
-	_, err = lighthouseFlags{path: filepath.Join(t.TempDir(), "missing")}.resolve(browserFlags{}, false)
+	_, err = (&lighthouseFlags{path: filepath.Join(t.TempDir(), "missing")}).resolve(&browserFlags{}, false)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "--lighthouse")
 }
 
 func TestValidateRunsTheWebVitalsRule(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte("<html><body>ok</body></html>"))
 	}))

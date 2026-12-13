@@ -64,7 +64,7 @@ rules:
       - {name: googlebot, agent: "Googlebot/2.1"}
       - {name: gptbot, agent: "GPTBot/1.0"}
 `)
-	results := ValidatePages(nil, []string{srv.URL + "/p/1", srv.URL + "/p/2"}, ValidateOptions{Checks: rules})
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/p/1", srv.URL + "/p/2"}, ValidateOptions{Checks: rules})
 	require.Len(t, results, 2)
 	assert.Empty(t, messagesOf(results[0], "crawler-parity"), "nonces are stripped")
 	assert.Contains(t, results[0].Ran, "crawler-parity")
@@ -77,7 +77,7 @@ rules:
 func TestParityIdenticalResponses(t *testing.T) {
 	srv := serve(t, serveHTML(map[string]func(*http.Request) string{"/p": static("<html></html>")}))
 	rules := loadChecks(t, "rules:\n  - {id: parity, type: parity, variants: [{name: bot, agent: B}]}\n")
-	results := ValidatePages(nil, []string{srv.URL + "/p"}, ValidateOptions{Checks: rules})
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/p"}, ValidateOptions{Checks: rules})
 	assert.Empty(t, messagesOf(results[0], "parity"))
 }
 
@@ -94,7 +94,7 @@ rules:
     match: '^(.*/c/[^/]+)/f/[^/]+$'
     from: '${1}'
 `)
-	results := ValidatePages(nil, []string{srv.URL + "/c/shoes", srv.URL + "/c/shoes/f/red", srv.URL + "/c/shoes/f/blue"}, ValidateOptions{Checks: rules})
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/c/shoes", srv.URL + "/c/shoes/f/red", srv.URL + "/c/shoes/f/blue"}, ValidateOptions{Checks: rules})
 	assert.Empty(t, messagesOf(results[0], "facet-linked"))
 	assert.Empty(t, messagesOf(results[1], "facet-linked"))
 	assert.Contains(t, results[1].Ran, "facet-linked")
@@ -144,7 +144,7 @@ func TestRenderedComparesRawAndRendered(t *testing.T) {
 		"/c/csr": `<html><body><h1>Shoes</h1><a class="tile" href="/p/1">1</a><a class="tile" href="/p/2">2</a></body></html>`,
 	}}
 	rules := loadChecks(t, renderedRules)
-	results := ValidatePages(nil, []string{srv.URL + "/c/ok", srv.URL + "/c/csr"}, ValidateOptions{Checks: rules, Renderer: renderer, Agent: "walker-test"})
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/c/ok", srv.URL + "/c/csr"}, ValidateOptions{Checks: rules, Renderer: renderer, Agent: "walker-test"})
 	assert.Empty(t, messagesOf(results[0], "hydration"))
 	assert.Contains(t, results[0].Ran, "hydration")
 	assert.Equal(t, []string{`a.tile href: only exists after rendering: "/p/2"`}, messagesOf(results[1], "hydration"))
@@ -157,7 +157,7 @@ func TestRenderedWithoutBrowserFailsInsteadOfPassing(t *testing.T) {
 		"/a": static(`<html><h1>A</h1></html>`), "/b": static(`<html><h1>B</h1></html>`),
 	}))
 	rules := loadChecks(t, renderedRules)
-	results := ValidatePages(nil, []string{srv.URL + "/a", srv.URL + "/b"}, ValidateOptions{Checks: rules})
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/a", srv.URL + "/b"}, ValidateOptions{Checks: rules})
 	got := messagesOf(results[0], "hydration")
 	require.Len(t, got, 1)
 	assert.Contains(t, got[0], "cannot run")
@@ -168,7 +168,7 @@ func TestRenderedWithoutBrowserFailsInsteadOfPassing(t *testing.T) {
 func TestRenderedBrowserFailure(t *testing.T) {
 	srv := serve(t, serveHTML(map[string]func(*http.Request) string{"/a": static(`<html><h1>A</h1></html>`)}))
 	rules := loadChecks(t, renderedRules)
-	results := ValidatePages(nil, []string{srv.URL + "/a"}, ValidateOptions{Checks: rules, Renderer: &fakeRenderer{err: errors.New("chrome crashed")}})
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/a"}, ValidateOptions{Checks: rules, Renderer: &fakeRenderer{err: errors.New("chrome crashed")}})
 	assert.Equal(t, []string{"rendered page: request failed: chrome crashed"}, messagesOf(results[0], "hydration"))
 }
 
@@ -187,7 +187,7 @@ rules:
     type: noscript
     sources: [{select: 'a[href]', attr: href}]
 `)
-	results := ValidatePages(nil, []string{srv.URL + "/p/1"}, ValidateOptions{Checks: rules})
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/p/1"}, ValidateOptions{Checks: rules})
 	assert.Equal(t, []string{`jsonld price of Product is "19.9" but .price text is "20"`}, messagesOf(results[0], "price-matches"))
 	assert.Equal(t, []string{`a[href] href "/x" exists only inside <noscript>`}, messagesOf(results[0], "no-noscript-only"))
 }

@@ -1,9 +1,9 @@
 package reports
 
 import (
-	"fmt"
 	"io"
-	"sort"
+	"slices"
+	"strings"
 
 	"github.com/foomo/walker/go/internal/vo"
 )
@@ -11,81 +11,63 @@ import (
 // PrintStatus writes the plain text status page of a walker: speed, cycle,
 // summary, the pages being scraped, errors and dead links
 func PrintStatus(writer io.Writer, status vo.Status) {
+	p := printer{w: writer, rule: strings.Repeat("-", 72)}
 
-	headline(writer,
+	p.header(
 		"Status: ",
 		" jobs: ", len(status.Jobs),
 		", results: ", len(status.Results),
 		", current scapespeed: ", status.ScrapeSpeed, "requests/s",
 		",average scrape speed:", status.ScrapeSpeedAverage, "requests/s",
 	)
-	headline(writer,
+	p.header(
 		" scrape window: ", status.ScrapeWindowRequests, status.ScrapeWindowSeconds,
 		", scapespeed: ", status.ScrapeSpeed, "requests/s",
 	)
-	headline(writer,
+	p.header(
 		" scrape average: ", status.ScrapeTotalRequests, status.ScrapeTotalSeconds,
 		", scapespeed: ", status.ScrapeSpeedAverage, "requests/s",
 	)
 
 	switch {
 	case status.Running && !status.CycleDeadline.IsZero():
-		headline(writer, " cycle: running since", status.Started, ", deadline", status.CycleDeadline)
+		p.header(" cycle: running since", status.Started, ", deadline", status.CycleDeadline)
 	case status.Running:
-		headline(writer, " cycle: running since", status.Started)
+		p.header(" cycle: running since", status.Started)
 	case !status.Completed.IsZero() && !status.NextCycle.IsZero():
-		headline(writer, " cycle: completed at", status.Completed, "in", status.Completed.Sub(status.Started), ", waiting for next cycle at", status.NextCycle)
+		p.header(" cycle: completed at", status.Completed, "in", status.Completed.Sub(status.Started), ", waiting for next cycle at", status.NextCycle)
 	case !status.Completed.IsZero():
-		headline(writer, " cycle: completed at", status.Completed, "in", status.Completed.Sub(status.Started))
+		p.header(" cycle: completed at", status.Completed, "in", status.Completed.Sub(status.Started))
 	}
 
-	ReportSummaryBody(status, writer, nil)
+	summaryBody(newPrinter(writer), selectResults(status, nil))
 
-	headline(writer, "currently scanning")
+	p.header("currently scanning")
 	for targetURL, active := range status.Jobs {
 		if active {
-			fmt.Fprintln(writer, targetURL)
+			p.line(targetURL)
 		}
 	}
 
-	notFoundKeys := []string{}
-	notFoundMap := map[string]vo.ScrapeResult{}
-	errorKeys := []string{}
-	errorMap := map[string]vo.ScrapeResult{}
+	var notFound, failed []string
 	for targetURL, result := range status.Results {
-		switch true {
+		switch {
 		case result.Code == 404:
-			notFoundKeys = append(notFoundKeys, targetURL)
-			notFoundMap[targetURL] = result
-		case result.Code >= 500:
-			errorKeys = append(errorKeys, targetURL)
-			errorMap[targetURL] = result
-		case result.Code == 0:
-			errorKeys = append(errorKeys, targetURL)
-			errorMap[targetURL] = result
+			notFound = append(notFound, targetURL)
+		case result.Code >= 500, result.Code == 0:
+			failed = append(failed, targetURL)
 		}
 	}
-	sort.Strings(errorKeys)
-	sort.Strings(notFoundKeys)
+	slices.Sort(failed)
+	slices.Sort(notFound)
 
-	headline(writer, "bad errors")
-
-	for _, targetURL := range errorKeys {
+	p.header("bad errors")
+	for _, targetURL := range failed {
 		result := status.Results[targetURL]
-		fmt.Fprintln(writer, result.Code, result.Status, result.TargetURL, result.Error)
+		p.line(result.Code, result.Status, result.TargetURL, result.Error)
 	}
-	headline(writer, "dead links")
-	for _, targetURL := range notFoundKeys {
-		fmt.Fprintln(writer, targetURL)
+	p.header("dead links")
+	for _, targetURL := range notFound {
+		p.line(targetURL)
 	}
-}
-
-func line(w io.Writer) {
-	fmt.Fprintln(w, "------------------------------------------------------------------------")
-}
-
-func headline(w io.Writer, v ...interface{}) {
-	fmt.Fprintln(w)
-	fmt.Fprintln(w, v...)
-	line(w)
 }

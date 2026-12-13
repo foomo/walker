@@ -1,14 +1,15 @@
 package semanticshape
 
 import (
+	"github.com/foomo/walker/go/internal/htmlnode"
 	"golang.org/x/net/html"
 )
 
-// reachable visits the element children of ctx and, through nodes matching
-// skip, their descendants. Excluded nodes are ignored. Component instances are
-// visited, but never searched through.
-func (p *page) reachable(ctx *html.Node, skip *wildcard, visit func(n *html.Node)) {
-	for c := ctx.FirstChild; c != nil; c = c.NextSibling {
+// reachable visits the element children of container and, through nodes
+// matching skip, their descendants. Excluded nodes are ignored. Component
+// instances are visited, but never searched through.
+func (p *page) reachable(container *html.Node, skip *wildcard, visit func(n *html.Node)) {
+	for c := container.FirstChild; c != nil; c = c.NextSibling {
 		if c.Type != html.ElementNode || p.excluded[c] {
 			continue
 		}
@@ -22,23 +23,24 @@ func (p *page) reachable(ctx *html.Node, skip *wildcard, visit func(n *html.Node
 	}
 }
 
-// candidates are the page nodes e matches in ctx, in document order
-func (p *page) candidates(ctx *html.Node, e *element) (nodes []*html.Node) {
+// candidates are the page nodes e matches in container, in document order
+func (p *page) candidates(container *html.Node, e *element) []*html.Node {
+	var nodes []*html.Node
 	switch e.kind {
 	case kindSelector:
-		for _, n := range e.selector.MatchAll(ctx) {
-			if n != ctx && !p.isExcluded(n) {
+		for _, n := range e.selector.MatchAll(container) {
+			if n != container && !p.isExcluded(n) {
 				nodes = append(nodes, n)
 			}
 		}
 	case kindComp:
-		p.reachable(ctx, e.skip, func(n *html.Node) {
+		p.reachable(container, e.skip, func(n *html.Node) {
 			if inst := p.instances[n]; inst != nil && inst.comp == e.comp {
 				nodes = append(nodes, n)
 			}
 		})
 	default:
-		p.reachable(ctx, e.skip, func(n *html.Node) {
+		p.reachable(container, e.skip, func(n *html.Node) {
 			if p.instances[n] == nil && matchesElement(n, e) {
 				nodes = append(nodes, n)
 			}
@@ -47,9 +49,10 @@ func (p *page) candidates(ctx *html.Node, e *element) (nodes []*html.Node) {
 	return nodes
 }
 
-// instancesIn are all instances reachable in ctx
-func (p *page) instancesIn(ctx *html.Node, skip *wildcard) (instances []*instance) {
-	p.reachable(ctx, skip, func(n *html.Node) {
+// instancesIn are all instances reachable in container
+func (p *page) instancesIn(container *html.Node, skip *wildcard) []*instance {
+	var instances []*instance
+	p.reachable(container, skip, func(n *html.Node) {
 		if inst := p.instances[n]; inst != nil {
 			instances = append(instances, inst)
 		}
@@ -71,7 +74,7 @@ func matchesElement(n *html.Node, e *element) bool {
 		return false
 	}
 	for _, l := range e.literals {
-		val, ok := attr(n, l.key)
+		val, ok := htmlnode.LookupAttr(n, l.key)
 		if l.val == "*" {
 			if !ok || val == "" {
 				return false

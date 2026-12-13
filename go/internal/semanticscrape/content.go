@@ -3,6 +3,7 @@ package semanticscrape
 import (
 	"strings"
 
+	"github.com/foomo/walker/go/internal/htmlnode"
 	"golang.org/x/net/html"
 )
 
@@ -115,7 +116,7 @@ func (w *contentWalker) element(c *html.Node) {
 	case c.Data == "table" && !isPresentational(c):
 		w.flush()
 		w.out = append(w.out, w.x.table(c))
-	case c.Data == "a" && hasAttr(c, "href"):
+	case c.Data == "a" && htmlnode.HasAttr(c, "href"):
 		link := w.x.link(c)
 		if !hasText(c) {
 			// an image link: the link belongs to its images
@@ -158,10 +159,10 @@ func (w *contentWalker) addText(text string, n *html.Node) {
 
 // flush ends the text being collected
 func (w *contentWalker) flush() {
-	if text := normalize(w.text.String()); text != "" {
+	if text := htmlnode.NormalizeSpace(w.text.String()); text != "" {
 		w.out = append(w.out, DocumentElement{
 			ElementType: ElementTypeText,
-			Selector:    locator(w.block(w.first)),
+			Selector:    htmlnode.Locator(w.block(w.first)),
 			Text:        text,
 			Links:       w.links,
 		})
@@ -185,7 +186,7 @@ func (w *contentWalker) block(n *html.Node) *html.Node {
 
 // figure is a figure with its caption as text and its content
 func (x *extractor) figure(n *html.Node) DocumentElement {
-	figure := DocumentElement{ElementType: ElementTypeFigure, Selector: locator(n), Label: x.label(n)}
+	figure := DocumentElement{ElementType: ElementTypeFigure, Selector: htmlnode.Locator(n), Label: x.label(n)}
 	var caption *html.Node
 	for c := n.FirstChild; c != nil; c = c.NextSibling {
 		if c.Type == html.ElementNode && c.Data == "figcaption" && !isHidden(c) {
@@ -209,7 +210,7 @@ func isList(n *html.Node) bool {
 // list is a list with its items: li of ul, ol and role="list" (items with
 // role="listitem"), dt and dd of dl - empty items are left out
 func (x *extractor) list(n *html.Node) DocumentElement {
-	list := DocumentElement{ElementType: ElementTypeUnorderedList, Selector: locator(n), Label: x.label(n)}
+	list := DocumentElement{ElementType: ElementTypeUnorderedList, Selector: htmlnode.Locator(n), Label: x.label(n)}
 	switch {
 	case hasRole(n, "list"):
 	case n.Data == "ol":
@@ -248,7 +249,7 @@ func (x *extractor) list(n *html.Node) DocumentElement {
 // listItem is an item with its leading text as its text, the rest of its
 // content are its children
 func (x *extractor) listItem(n *html.Node, elementType ElementType) DocumentElement {
-	item := DocumentElement{ElementType: elementType, Selector: locator(n)}
+	item := DocumentElement{ElementType: elementType, Selector: htmlnode.Locator(n)}
 	content := x.contentOf(n, nil, nil)
 	if len(content) > 0 && content[0].ElementType == ElementTypeText {
 		item.Text = content[0].Text
@@ -264,7 +265,7 @@ func (x *extractor) listItem(n *html.Node, elementType ElementType) DocumentElem
 // table is a table with its caption as text, its rows and their cells - the
 // text and the links of each cell
 func (x *extractor) table(n *html.Node) DocumentElement {
-	table := DocumentElement{ElementType: ElementTypeTable, Selector: locator(n), Label: x.label(n)}
+	table := DocumentElement{ElementType: ElementTypeTable, Selector: htmlnode.Locator(n), Label: x.label(n)}
 	var rows func(n *html.Node)
 	rows = func(n *html.Node) {
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
@@ -277,14 +278,14 @@ func (x *extractor) table(n *html.Node) DocumentElement {
 			case "thead", "tbody", "tfoot":
 				rows(c)
 			case "tr":
-				row := DocumentElement{ElementType: ElementTypeRow, Selector: locator(c)}
+				row := DocumentElement{ElementType: ElementTypeRow, Selector: htmlnode.Locator(c)}
 				for cell := c.FirstChild; cell != nil; cell = cell.NextSibling {
 					if cell.Type != html.ElementNode || isHidden(cell) || (cell.Data != "th" && cell.Data != "td") {
 						continue
 					}
 					row.Children = append(row.Children, DocumentElement{
 						ElementType: ElementType(cell.Data),
-						Selector:    locator(cell),
+						Selector:    htmlnode.Locator(cell),
 						Text:        contentName(cell),
 						Links:       x.links(cell),
 					})
@@ -304,7 +305,7 @@ func (x *extractor) headingLinks(n *html.Node) []Link {
 		return links
 	}
 	for p := n.Parent; p != nil; p = p.Parent {
-		if p.Type == html.ElementNode && p.Data == "a" && hasAttr(p, "href") {
+		if p.Type == html.ElementNode && p.Data == "a" && htmlnode.HasAttr(p, "href") {
 			return []Link{x.link(p)}
 		}
 	}
@@ -318,17 +319,17 @@ func (x *extractor) link(a *html.Node) Link {
 		name = contentName(a)
 	}
 	if name == "" {
-		name = normalize(attr(a, "title"))
+		name = htmlnode.NormalizeSpace(htmlnode.Attr(a, "title"))
 	}
-	return Link{Text: name, Href: strings.TrimSpace(attr(a, "href")), Selector: locator(a)}
+	return Link{Text: name, Href: strings.TrimSpace(htmlnode.Attr(a, "href")), Selector: htmlnode.Locator(a)}
 }
 
 // image is an img with its accessible name - alt="" marks a decorative one -
 // and its source: src, or for a lazy loading placeholder data-src or the
 // first candidate of the srcset
 func image(n *html.Node) (DocumentElement, bool) {
-	src := strings.TrimSpace(attr(n, "src"))
-	for _, candidate := range []string{attr(n, "data-src"), firstCandidate(attr(n, "srcset")), firstCandidate(attr(n, "data-srcset"))} {
+	src := strings.TrimSpace(htmlnode.Attr(n, "src"))
+	for _, candidate := range []string{htmlnode.Attr(n, "data-src"), firstCandidate(htmlnode.Attr(n, "srcset")), firstCandidate(htmlnode.Attr(n, "data-srcset"))} {
 		if src != "" && !strings.HasPrefix(src, "data:") {
 			break
 		}
@@ -339,11 +340,11 @@ func image(n *html.Node) (DocumentElement, bool) {
 	if src == "" {
 		return DocumentElement{}, false
 	}
-	name := normalize(attr(n, "aria-label"))
+	name := htmlnode.NormalizeSpace(htmlnode.Attr(n, "aria-label"))
 	if name == "" {
-		name = normalize(attr(n, "alt"))
+		name = htmlnode.NormalizeSpace(htmlnode.Attr(n, "alt"))
 	}
-	return DocumentElement{ElementType: ElementTypeImage, Selector: locator(n), Text: name, Src: src}, true
+	return DocumentElement{ElementType: ElementTypeImage, Selector: htmlnode.Locator(n), Text: name, Src: src}, true
 }
 
 // images are the visible images below n
@@ -366,8 +367,8 @@ func images(n *html.Node) []DocumentElement {
 
 func firstCandidate(srcset string) string {
 	first, _, _ := strings.Cut(strings.TrimSpace(srcset), ",")
-	url, _, _ := strings.Cut(strings.TrimSpace(first), " ")
-	return url
+	candidate, _, _ := strings.Cut(strings.TrimSpace(first), " ")
+	return candidate
 }
 
 // hasText reports visible text below n

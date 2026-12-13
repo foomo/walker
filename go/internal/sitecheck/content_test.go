@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -183,9 +184,11 @@ rules:
 `)
 	html := func(n int, declared string) string {
 		s := `<p class="total">` + declared + `</p><ul>`
-		for i := 0; i < n; i++ {
-			s += `<li class="tile"><a href="/p/1">x</a></li>`
+		var sSb186 strings.Builder
+		for range n {
+			sSb186.WriteString(`<li class="tile"><a href="/p/1">x</a></li>`)
 		}
+		s += sSb186.String()
 		return s + `</ul>`
 	}
 	assert.Empty(t, messages(evaluateDocument(t, r, "https://x/c", html(3, "3 results"))))
@@ -306,7 +309,7 @@ rules:
     variants: [{name: bot, agent: GPTBot}]
 `)
 	got := r.SelectPages("parity", []string{"https://x/de/p/2", "https://x/fr/p/1", "https://x/de/c/1", "https://x/it/p/9", "https://x/de/other"})
-	var urls []string
+	urls := make([]string, 0, len(got))
 	for _, g := range got {
 		urls = append(urls, g.URL)
 	}

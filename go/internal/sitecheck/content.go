@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/andybalholm/cascadia"
 	"github.com/foomo/walker/go/internal/vo"
 	"golang.org/x/net/html"
 )
@@ -21,27 +20,27 @@ import (
 func (r *Rules) checkContent(rule *Rule, doc *goquery.Document, pageURL *url.URL, headers http.Header) (findings []vo.CheckFinding, ran, handled bool) {
 	handled = true
 	switch rule.Type {
-	case "equal":
+	case RuleTypeEqual:
 		findings, ran = rule.checkEqual(doc, pageURL, headers)
-	case "oracle":
+	case RuleTypeOracle:
 		findings, ran = rule.checkOracle(doc, pageURL, r.oracleFor(pageURL))
-	case "count":
+	case RuleTypeCount:
 		findings, ran = rule.checkCount(doc, pageURL)
-	case "noscript":
+	case RuleTypeNoscript:
 		findings, ran = rule.checkNoscript(doc, pageURL), true
-	case "jsonld":
+	case RuleTypeJSONLD:
 		findings, ran = rule.checkJSONLD(doc, pageURL), true
-	case "text":
+	case RuleTypeText:
 		findings, ran = rule.checkText(doc, pageURL, headers)
-	case "template":
+	case RuleTypeTemplate:
 		findings, ran = rule.checkTemplate(doc, pageURL)
-	case "unique":
+	case RuleTypeUnique:
 		// judged by CheckCrossPage once all pages are collected
-	case "size":
+	case RuleTypeSize:
 		findings, ran = rule.checkSize(doc, pageURL)
-	case "nesting":
+	case RuleTypeNesting:
 		findings, ran = rule.checkNesting(doc, pageURL)
-	case "canonical-of":
+	case RuleTypeCanonicalOf:
 		findings, ran = rule.checkCanonicalOf(doc, pageURL), true
 	default:
 		handled = false
@@ -197,11 +196,7 @@ func (r *Rules) oracleFor(pageURL *url.URL) map[string]any {
 
 func (rule *Rule) checkCount(doc *goquery.Document, pageURL *url.URL) ([]vo.CheckFinding, bool) {
 	page := pageURL.String()
-	seen := map[*html.Node]bool{}
-	for _, selector := range rule.Select {
-		doc.Find(selector).Each(func(_ int, s *goquery.Selection) { seen[s.Get(0)] = true })
-	}
-	n := len(seen)
+	n := len(rule.selected(doc))
 	what := strings.Join(rule.Select, ", ")
 	var out []vo.CheckFinding
 	if rule.Count != nil && n != *rule.Count {
@@ -226,6 +221,14 @@ func (rule *Rule) checkCount(doc *goquery.Document, pageURL *url.URL) ([]vo.Chec
 		}
 	}
 	return out, true
+}
+
+func (rule *Rule) selected(doc *goquery.Document) map[*html.Node]bool {
+	nodes := map[*html.Node]bool{}
+	for _, sel := range rule.selectors {
+		doc.FindMatcher(sel).Each(func(_ int, s *goquery.Selection) { nodes[s.Get(0)] = true })
+	}
+	return nodes
 }
 
 func (rule *Rule) atMost() bool { return len(rule.Expect) == 1 && rule.Expect[0] == "at-most" }
@@ -272,132 +275,126 @@ func (rule *Rule) checkNoscript(doc *goquery.Document, pageURL *url.URL) []vo.Ch
 	return out
 }
 
-var selectorOK = func(sel string) bool {
-	_, err := cascadia.Compile(sel)
-	return err == nil && strings.TrimSpace(sel) != ""
-}
+var pageFetchingRules = []RuleType{RuleTypeParity, RuleTypeRendered}
 
-var pageFetchingRules = []string{"parity", "rendered"}
-
-func lintContent(rule *Rule, add func(string, string, ...any)) {
-	lintNormalize(rule.Normalize, add)
+func lintContent(rule *Rule, l *linter) {
+	lintNormalize(rule.Normalize, l)
 	for i := range rule.Sources {
-		lintValueSource(&rule.Sources[i], add)
-		if rule.Sources[i].Header != "" && rule.Type != "equal" && rule.Type != "text" {
-			add("sources", "a header source is for equal and text rules, not %s", rule.Type)
+		lintValueSource(&rule.Sources[i], l)
+		if rule.Sources[i].Header != "" && rule.Type != RuleTypeEqual && rule.Type != RuleTypeText {
+			l.addf("sources", "a header source is for equal and text rules, not %s", rule.Type)
 		}
 	}
-	for _, sel := range rule.Select {
-		if !selectorOK(sel) {
-			add("select", "invalid selector %q", sel)
-		}
-	}
-	sources := func(min, max int) {
+	rule.selectors = l.selectors("select", rule.Select)
+	sources := func(atLeast, atMost int) {
 		switch n := len(rule.Sources); {
-		case n < min:
-			add("sources", "%s needs at least %d sources", rule.Type, min)
-		case max > 0 && n > max:
-			add("sources", "%s takes at most %d sources", rule.Type, max)
+		case n < atLeast:
+			l.addf("sources", "%s needs at least %d sources", rule.Type, atLeast)
+		case atMost > 0 && n > atMost:
+			l.addf("sources", "%s takes at most %d sources", rule.Type, atMost)
 		}
 	}
 	switch rule.Type {
-	case "equal":
+	case RuleTypeEqual:
 		sources(2, 0)
-	case "oracle":
+	case RuleTypeOracle:
 		sources(1, 1)
 		if rule.Field == "" {
-			add("field", "field is required")
+			l.addf("field", "field is required")
 		}
 		switch {
 		case len(rule.Expect) == 0, len(rule.Expect) == 1 && (rule.Expect[0] == "equal" || rule.Expect[0] == "contains"):
 		default:
-			add("expect", "expect is equal or contains")
+			l.addf("expect", "expect is equal or contains")
 		}
-	case "count":
+	case RuleTypeCount:
 		if len(rule.Select) == 0 {
-			add("select", "select is required")
+			l.addf("select", "select is required")
 		}
 		if rule.Count == nil && rule.Min == nil && rule.Max == nil && rule.Declared == nil {
-			add("", "count rule needs one of count, min, max, declared")
+			l.addf("", "count rule needs one of count, min, max, declared")
 		}
 		if rule.Min != nil && rule.Max != nil && *rule.Min > *rule.Max {
-			add("min", "min is above max")
+			l.addf("min", "min is above max")
 		}
 		if rule.Declared != nil {
-			lintValueSource(rule.Declared, add)
+			lintValueSource(rule.Declared, l)
 		}
 		switch {
 		case len(rule.Expect) == 0, len(rule.Expect) == 1 && (rule.Expect[0] == "equal" || rule.Expect[0] == "at-most"):
 		default:
-			add("expect", "expect is equal or at-most")
+			l.addf("expect", "expect is equal or at-most")
 		}
-	case "text":
-		lintText(rule, add)
-	case "template":
-		lintTemplate(rule, add)
-	case "unique":
-		lintGroupBy(rule, add)
+	case RuleTypeText:
+		lintText(rule, l)
+	case RuleTypeTemplate:
+		lintTemplate(rule, l)
+	case RuleTypeUnique:
+		lintGroupBy(rule, l)
 		if len(rule.Sources) != 1 {
-			add("sources", "unique takes exactly one source")
+			l.addf("sources", "unique takes exactly one source")
 		}
-	case "size":
-		lintSize(rule, add)
-	case "nesting":
-		lintNesting(rule, add)
-	case "click-depth":
-		lintClickDepth(rule, add)
-	case "noscript":
+	case RuleTypeSize:
+		lintSize(rule, l)
+	case RuleTypeNesting:
+		lintNesting(rule, l)
+	case RuleTypeClickDepth:
+		lintClickDepth(rule, l)
+	case RuleTypeNoscript:
 		sources(1, 0)
-	case "jsonld":
-		lintJSONLD(rule, add)
-	case "linked-from":
-		lintLinkedFrom(rule, add)
-	case "parity":
-		lintParity(rule, add)
-	case "rendered":
+	case RuleTypeJSONLD:
+		lintJSONLD(rule, l)
+	case RuleTypeLinkedFrom:
+		lintLinkedFrom(rule, l)
+	case RuleTypeParity:
+		lintParity(rule, l)
+	case RuleTypeRendered:
 		sources(1, 0)
 		switch {
 		case len(rule.Expect) == 0, len(rule.Expect) == 1 && (rule.Expect[0] == "same" || rule.Expect[0] == "count"):
 		default:
-			add("expect", "expect is same or count")
+			l.addf("expect", "expect is same or count")
 		}
 	}
 	if slices.Contains(pageFetchingRules, rule.Type) {
-		lintPageSample(rule, add)
+		lintPageSample(rule, l)
 	}
 }
 
 // lintPageSample checks group-by and sample of the rules that fetch pages again
-func lintPageSample(rule *Rule, add func(string, string, ...any)) {
+func lintPageSample(rule *Rule, l *linter) {
 	if rule.GroupBy != "" {
 		if re, err := regexp.Compile(rule.GroupBy); err != nil {
-			add("group-by", "regex: %v", err)
+			l.addf("group-by", "regex: %v", err)
 		} else {
 			rule.groupRe = re
 		}
 	}
 	if rule.Sample < 0 {
-		add("sample", "sample must not be negative")
+		l.addf("sample", "sample must not be negative")
 	}
 }
 
-func lintNormalize(modes StringList, add func(string, string, ...any)) {
+func lintNormalize(modes StringList, l *linter) {
 	for _, mode := range modes {
 		if !slices.Contains(normalizers, mode) {
-			add("normalize", "unknown normalize %q, want %s", mode, strings.Join(normalizers, ", "))
+			l.addf("normalize", "unknown normalize %q, want %s", mode, strings.Join(normalizers, ", "))
 		}
 	}
 }
 
-func lintValueSource(s *Source, add func(string, string, ...any)) {
-	lintNormalize(s.Normalize, add)
+func lintValueSource(s *Source, l *linter) {
+	lintNormalize(s.Normalize, l)
 	selector := s.selector()
-	if s.Header != "" {
+	switch compiled, ok := compileSelector(selector); {
+	case s.Header != "":
 		if s.Select != "" {
-			add("sources", "header takes no select")
+			l.addf("sources", "header takes no select")
 		}
-	} else if !selectorOK(selector) {
-		add("sources", "invalid or missing selector %q", selector)
+	case !ok:
+		l.addf("sources", "invalid or missing selector %q", selector)
+	default:
+		s.sel = compiled
 	}
 	modes := 0
 	for _, set := range []bool{s.Attr != "", s.Text, len(s.JSONLD) > 0, s.Header != ""} {
@@ -406,21 +403,21 @@ func lintValueSource(s *Source, add func(string, string, ...any)) {
 		}
 	}
 	if modes != 1 {
-		add("sources", "%q takes exactly one of attr, text, jsonld, header", selector)
+		l.addf("sources", "%q takes exactly one of attr, text, jsonld, header", selector)
 	}
 	if s.Header != "" && (s.Raw || len(s.InType) > 0) {
-		add("sources", "header takes neither raw nor in-type")
+		l.addf("sources", "header takes neither raw nor in-type")
 	}
 	if s.Raw && !s.Text {
-		add("sources", "raw is only for text sources")
+		l.addf("sources", "raw is only for text sources")
 	}
 	if len(s.InType) > 0 && len(s.JSONLD) == 0 {
-		add("sources", "in-type is only for jsonld sources")
+		l.addf("sources", "in-type is only for jsonld sources")
 	}
 	if s.Regex != "" {
 		re, err := regexp.Compile(s.Regex)
 		if err != nil {
-			add("sources", "regex: %v", err)
+			l.addf("sources", "regex: %v", err)
 		}
 		s.re = re
 	}

@@ -33,9 +33,11 @@ func TestColorEnabled(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := colorEnabled(tt.mode, &bytes.Buffer{}, tt.output, env(tt.env), tt.terminal)
+			mode, err := parseColorMode(tt.mode)
 			assert.Equal(t, tt.wantErr, err != nil)
-			assert.Equal(t, tt.want, got)
+			if err == nil {
+				assert.Equal(t, tt.want, mode.enabled(&bytes.Buffer{}, tt.output, env(tt.env), tt.terminal))
+			}
 		})
 	}
 }

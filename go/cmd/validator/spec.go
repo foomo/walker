@@ -27,7 +27,7 @@ func (s *specFlags) register(fs *flag.FlagSet, shapeRootUsage string) {
 
 // resolve returns the shape root directory and the rule file, empty for none.
 // --shape-root and --checks win over what --spec finds.
-func (s specFlags) resolve() (shapeRoot, checksFile string, err error) {
+func (s *specFlags) resolve() (shapeRoot, checksFile string, err error) {
 	shapeRoot, checksFile = s.shapeRoot, s.checks
 	if s.spec == "" {
 		return shapeRoot, checksFile, nil
@@ -53,7 +53,7 @@ func (s specFlags) resolve() (shapeRoot, checksFile string, err error) {
 		}
 	}
 	if !found {
-		return "", "", errors.New("--spec " + s.spec + " has neither a shapes directory nor a checks.yaml")
+		return "", "", fmt.Errorf("--spec %s has neither a shapes directory nor a checks.yaml", s.spec)
 	}
 	return shapeRoot, checksFile, nil
 }
@@ -68,29 +68,32 @@ func isFile(path string) bool {
 	return err == nil && info.Mode().IsRegular()
 }
 
-// loadSpec loads what resolve found, nil for the parts that are not set. Problems
-// go to stderr, false means exit 1.
-func (c *cli) loadSpec(command, shapeRoot, checksFile string) (*semanticshape.Root, *sitecheck.Rules, bool) {
+func loadShapeRoot(shapeRoot string) (*semanticshape.Root, error) {
+	root, err := semanticshape.LoadRoot(shapeRoot)
+	if err != nil {
+		return nil, &exitError{code: exitUsage, err: err, msg: "could not load the shape root", attrs: []any{"root", shapeRoot}, detail: true}
+	}
+	return root, nil
+}
+
+// loadSpec loads what resolve found, nil for the parts that are not set.
+func loadSpec(shapeRoot, checksFile string) (*semanticshape.Root, *sitecheck.Rules, error) {
 	var (
 		root  *semanticshape.Root
 		rules *sitecheck.Rules
 		err   error
 	)
 	if shapeRoot != "" {
-		if root, err = semanticshape.LoadRoot(shapeRoot); err != nil {
-			c.log.Error("could not load the shape root", "root", shapeRoot)
-			fmt.Fprintln(c.stderr, err)
-			return nil, nil, false
+		if root, err = loadShapeRoot(shapeRoot); err != nil {
+			return nil, nil, err
 		}
 	}
 	if checksFile != "" {
 		if rules, err = sitecheck.LoadFile(checksFile); err != nil {
-			c.log.Error("could not load the checks", "file", checksFile)
-			fmt.Fprintln(c.stderr, err)
-			return nil, nil, false
+			return nil, nil, &exitError{code: exitUsage, err: err, msg: "could not load the checks", attrs: []any{"file", checksFile}, detail: true}
 		}
 	}
-	return root, rules, true
+	return root, rules, nil
 }
 
 // tagFlags select the site checks to run by their tags
@@ -109,24 +112,21 @@ func (t *tagFlags) register(fs *flag.FlagSet) {
 	})
 }
 
-// selectTags narrows what loadSpec found to the tags asked for. Problems go to
-// stderr, false means exit 1.
-func (c *cli) selectTags(command string, t tagFlags, root *semanticshape.Root, rules *sitecheck.Rules) (*semanticshape.Root, *sitecheck.Rules, bool) {
+// selectTags narrows what loadSpec found to the tags asked for.
+func (c *cli) selectTags(t *tagFlags, root *semanticshape.Root, rules *sitecheck.Rules) (*semanticshape.Root, *sitecheck.Rules, error) {
 	if len(t.tags) == 0 && len(t.skip) == 0 {
-		return root, rules, true
+		return root, rules, nil
 	}
 	known := ci.Tags(root, rules)
 	if len(known) == 0 {
 		if len(t.tags) > 0 {
-			fmt.Fprintf(c.stderr, "%s: --tag selects checks and shape elements by their tags and there are none, pass --spec or --checks with tagged rules\n", command)
-			return nil, nil, false
+			return nil, nil, errors.New("--tag selects checks and shape elements by their tags and there are none, pass --spec or --checks with tagged rules")
 		}
-		return root, rules, true
+		return root, rules, nil
 	}
 	selectedRoot, selected, err := ci.SelectTags(root, rules, t.tags, t.skip)
 	if err != nil {
-		fmt.Fprintf(c.stderr, "%s: %v\n", command, err)
-		return nil, nil, false
+		return nil, nil, err
 	}
 	for _, tag := range t.skip {
 		if !slices.Contains(known, tag) {
@@ -134,5 +134,5 @@ func (c *cli) selectTags(command string, t tagFlags, root *semanticshape.Root, r
 		}
 	}
 	c.log.Info("selected checks", "tags", t.tags, "skip", t.skip)
-	return selectedRoot, selected, true
+	return selectedRoot, selected, nil
 }

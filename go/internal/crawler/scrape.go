@@ -3,7 +3,8 @@ package crawler
 import (
 	"bytes"
 	"context"
-	"io/ioutil"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
@@ -17,177 +18,145 @@ import (
 	"github.com/foomo/walker/go/internal/vo"
 )
 
-var ErrorNoBody = "no body"
+// as in ci: a page larger than this is an error, not a truncated document
+const maxBodyBytes = 32 << 20
 
-type scrapeResultAndClient struct {
-	result     vo.ScrapeResult
-	poolClient *poolClient
-	doc        *goquery.Document
-	docURL     *url.URL
+// scraper is what the requests of a walk share
+type scraper struct {
+	baseURL        *url.URL
+	groupHeader    string
+	scrapeFunc     ScrapeFunc
+	validationFunc ValidationFunc
+	shapeRoot      *semanticshape.Root
+	checks         *sitecheck.Rules
+	robots         *sitecheck.RobotsCache
 }
 
-func newScrapeResultandClient(r vo.ScrapeResult, pc *poolClient) scrapeResultAndClient {
-	return scrapeResultAndClient{
-		result:     r,
-		poolClient: pc,
-	}
+type scrapeResult struct {
+	result vo.ScrapeResult
+	client *poolClient
+	// doc and docURL are set for an html page without an error
+	doc    *goquery.Document
+	docURL *url.URL
 }
 
-func scrape(
-	pc *poolClient,
-	targetURL string,
-	baseURL *url.URL,
-	groupHeader string,
-	scrapeFunc ScrapeFunc,
-	validationFunc ValidationFunc,
-	shapeRoot *semanticshape.Root,
-	checks *sitecheck.Rules,
-	robots *sitecheck.RobotsCache,
-	chanResult chan scrapeResultAndClient,
-) {
-	result := vo.ScrapeResult{
-		Code:      0,
-		TargetURL: targetURL,
-		Group:     "default",
+// scrape requests targetURL - what went wrong is the Error of the result, next
+// to everything that was found until then.
+func (s *scraper) scrape(ctx context.Context, pc *poolClient, targetURL string) scrapeResult {
+	r := scrapeResult{
+		result: vo.ScrapeResult{TargetURL: targetURL, Group: "default"},
+		client: pc,
 	}
-	var doc *goquery.Document
+	doc, docURL, err := s.load(ctx, pc, targetURL, &r.result)
+	if err != nil {
+		r.result.Error = err.Error()
+		return r
+	}
+	r.doc, r.docURL = doc, docURL
+	return r
+}
+
+func (s *scraper) load(ctx context.Context, pc *poolClient, targetURL string, result *vo.ScrapeResult) (*goquery.Document, *url.URL, error) {
 	start := time.Now()
-
-	req, errRequest := http.NewRequest("GET", targetURL, nil)
-	if errRequest != nil {
-		result.Error = errRequest.Error()
-		chanResult <- newScrapeResultandClient(result, pc)
-		return
+	redirects := []vo.Redirect{}
+	ttfb := &ttfbTrace{}
+	reqCtx := httptrace.WithClientTrace(context.WithValue(ctx, redirectsKey{}, &redirects), ttfb.clientTrace())
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return nil, nil, err
 	}
-	if baseURL.User != nil {
-		req.URL.User = baseURL.User
+	if s.baseURL.User != nil {
+		req.URL.User = s.baseURL.User
 	}
 	req.Header.Set("User-Agent", pc.agent)
-	ttfb := &ttfbTrace{}
-	req = req.WithContext(httptrace.WithClientTrace(context.TODO(), ttfb.clientTrace()))
-	resp, errGet := pc.client.Do(req)
-	if errGet != nil {
-		result.Error = errGet.Error()
-		chanResult <- newScrapeResultandClient(result, pc)
-		return
+	resp, err := pc.client.Do(req)
+	if err != nil {
+		return nil, nil, err
 	}
+	defer func() { _ = resp.Body.Close() }()
 	result.Duration = time.Since(start)
 	result.TTFB = ttfb.get()
 	result.Code = resp.StatusCode
 	result.Status = resp.Status
-	result.Redirects = getRedirectsFromRequest(resp.Request)
-	if checks != nil {
-		result.Evidence = sitecheck.BuildEvidence(resp, checks.HeaderNames())
-		outcome := checks.CheckResponse(*result.Evidence, sitecheck.KindPage)
+	result.Redirects = redirects
+	if s.checks != nil {
+		result.Evidence = sitecheck.BuildEvidence(resp, s.checks.HeaderNames())
+		outcome := s.checks.CheckResponse(*result.Evidence, sitecheck.KindPage)
 		result.Checks, result.RulesRun = outcome.Findings, outcome.Ran
-		result.Hosts = checks.HostsOf(result.Evidence, nil, nil)
+		result.Hosts = s.checks.HostsOf(result.Evidence, nil, nil)
 	}
-	if resp.Body == nil {
-		result.Error = ErrorNoBody
-		chanResult <- newScrapeResultandClient(result, pc)
-		return
-	}
-
 	result.ContentType = resp.Header.Get("Content-type")
-
-	if groupHeader != "" {
-		group := resp.Header.Get(groupHeader)
-		if group != "" {
+	if s.groupHeader != "" {
+		if group := resp.Header.Get(s.groupHeader); group != "" {
 			result.Group = group
 		}
 		if strings.HasSuffix(result.Group, "/") {
 			result.Group += "index"
 		}
 	}
-	if strings.Contains(result.ContentType, "html") {
-		bodyBytes, errReadAll := ioutil.ReadAll(resp.Body)
-		if errReadAll != nil {
-			result.Error = errReadAll.Error()
-			chanResult <- newScrapeResultandClient(result, pc)
-			return
-		}
-		resp.Body.Close()
-
-		bodyReadCloser := ioutil.NopCloser(bytes.NewBuffer(bodyBytes))
-
-		resp.Body = bodyReadCloser
-
-		if shapeRoot != nil {
-			report, errValidate := shapeRoot.Validate(result.Group, bodyBytes)
-			result.ValidationReport = report
-			if errValidate != nil {
-				result.ValidationError = errValidate.Error()
-			}
-		}
-
-		nextDoc, errNewDoc := goquery.NewDocumentFromReader(bytes.NewBuffer(bodyBytes))
-		if errNewDoc != nil {
-			result.Error = errNewDoc.Error()
-			chanResult <- newScrapeResultandClient(result, pc)
-			return
-		}
-		doc = nextDoc
-
-		if checks != nil {
-			pageURL := *resp.Request.URL
-			pageURL.User = nil
-			pc := sitecheck.PageContext{Status: resp.StatusCode, Evidence: result.Evidence}
-			if robots != nil {
-				pc.Robots = robots.For
-			}
-			outcome := checks.CheckPage(nextDoc, &pageURL, pc)
-			result.Checks = append(result.Checks, outcome.Findings...)
-			result.RulesRun = append(result.RulesRun, outcome.Ran...)
-			result.Hosts = checks.HostsOf(result.Evidence, nextDoc, &pageURL)
-			result.Subresources = checks.CollectSubresources(nextDoc, &pageURL)
-			result.LinkSets = checks.CollectLinkSets(nextDoc, &pageURL)
-			result.RefSets = checks.CollectRefs(nextDoc, &pageURL)
-			if requested, errParse := url.Parse(targetURL); errParse == nil {
-				result.CrossPage = checks.CollectCrossPage(nextDoc, requested)
-			}
-		}
-
-		linkList, normalizedLinkList, errExtract := extractLinks(doc, baseURL)
-		if errExtract != nil {
-			result.Error = errExtract.Error()
-			chanResult <- newScrapeResultandClient(result, pc)
-			return
-		}
-		result.Links = linkList
-		result.NormalizedLinks = normalizedLinkList
-
-		structure, errExtractStructure := ExtractStructure(doc)
-		if errExtractStructure != nil {
-			result.Error = errExtractStructure.Error()
-			return
-		}
-		result.Structure = structure
-
-		if scrapeFunc != nil {
-			customScrapeData, errScrape := scrapeFunc(resp)
-			if errScrape != nil {
-				result.Error = errScrape.Error()
-				chanResult <- newScrapeResultandClient(result, pc)
-				return
-			}
-			result.Data = customScrapeData
-		}
-
-		if validationFunc != nil {
-			validations, errValidate := validationFunc(result.Structure, result.Data)
-			if errValidate != nil {
-				result.Error = errValidate.Error()
-				return
-			}
-			result.Validations = validations
-		}
-
+	if !strings.Contains(result.ContentType, "html") {
+		return nil, req.URL, nil
 	}
 
-	r := newScrapeResultandClient(result, pc)
-	r.doc = doc
-	r.docURL = req.URL
-	chanResult <- r
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
+	if err != nil {
+		return nil, nil, err
+	}
+	if len(body) > maxBodyBytes {
+		return nil, nil, fmt.Errorf("the page is larger than %d MiB", maxBodyBytes>>20)
+	}
+	if s.shapeRoot != nil {
+		report, errValidate := s.shapeRoot.Validate(result.Group, body)
+		result.ValidationReport = report
+		if errValidate != nil {
+			result.ValidationError = errValidate.Error()
+		}
+	}
+	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
+	if err != nil {
+		return nil, nil, err
+	}
+	if s.checks != nil {
+		s.check(ctx, doc, resp, targetURL, result)
+	}
+	result.Links, result.NormalizedLinks = extractLinks(doc, s.baseURL)
+	result.Structure = ExtractStructure(doc)
+
+	if s.scrapeFunc != nil {
+		resp.Body = io.NopCloser(bytes.NewReader(body))
+		data, err := s.scrapeFunc(resp)
+		if err != nil {
+			return nil, nil, err
+		}
+		result.Data = data
+	}
+	if s.validationFunc != nil {
+		validations, err := s.validationFunc(result.Structure, result.Data)
+		if err != nil {
+			return nil, nil, err
+		}
+		result.Validations = validations
+	}
+	return doc, req.URL, nil
+}
+
+func (s *scraper) check(ctx context.Context, doc *goquery.Document, resp *http.Response, targetURL string, result *vo.ScrapeResult) {
+	pageURL := *resp.Request.URL
+	pageURL.User = nil
+	page := sitecheck.PageContext{Status: resp.StatusCode, Evidence: result.Evidence}
+	if s.robots != nil {
+		page.Robots = s.robots.For
+	}
+	outcome := s.checks.CheckPage(ctx, doc, &pageURL, page)
+	result.Checks = append(result.Checks, outcome.Findings...)
+	result.RulesRun = append(result.RulesRun, outcome.Ran...)
+	result.Hosts = s.checks.HostsOf(result.Evidence, doc, &pageURL)
+	result.Subresources = s.checks.CollectSubresources(doc, &pageURL)
+	result.LinkSets = s.checks.CollectLinkSets(doc, &pageURL)
+	result.RefSets = s.checks.CollectRefs(doc, &pageURL)
+	if requested, err := url.Parse(targetURL); err == nil {
+		result.CrossPage = s.checks.CollectCrossPage(doc, requested)
+	}
 }
 
 // ttfbTrace measures the time to first byte of the last request of a redirect
@@ -220,35 +189,28 @@ func (t *ttfbTrace) get() time.Duration {
 	return t.firstByte
 }
 
-func extractLinks(doc *goquery.Document, baseURL *url.URL) (linkList, normalizedLinkList vo.LinkList, err error) {
+func extractLinks(doc *goquery.Document, baseURL *url.URL) (linkList, normalizedLinkList vo.LinkList) {
 	linkList = vo.LinkList{}
-	firstCanonical := doc.Find("link[rel=canonical]").First()
-	if firstCanonical != nil {
-		canonicalHref, existsCanonicalHref := firstCanonical.Attr("href")
-		if existsCanonicalHref {
-			linkList[canonicalHref]++
-		}
+	if canonical, ok := doc.Find("link[rel=canonical]").First().Attr("href"); ok {
+		linkList[canonical]++
 	}
-	handleA := func(i int, s *goquery.Selection) {
-		href, exists := s.Attr("href")
-		if exists && href != "" {
+	countLink := func(_ int, s *goquery.Selection) {
+		if href, ok := s.Attr("href"); ok && href != "" {
 			linkList[href]++
 		}
 	}
-	doc.Find("a").Each(handleA)
-	doc.Find("noscript").Each(func(i int, s *goquery.Selection) {
-		doc, errNewDoc := goquery.NewDocumentFromReader(bytes.NewBuffer([]byte(s.Text())))
-		if errNewDoc == nil {
-			doc.Find("a").Each(handleA)
+	doc.Find("a").Each(countLink)
+	doc.Find("noscript").Each(func(_ int, s *goquery.Selection) {
+		if hidden, err := goquery.NewDocumentFromReader(strings.NewReader(s.Text())); err == nil {
+			hidden.Find("a").Each(countLink)
 		}
 	})
 
 	normalizedLinkList = vo.LinkList{}
-	for l, c := range linkList {
-		nl, errNormalize := NormalizeLink(baseURL, l)
-		if errNormalize == nil {
-			normalizedLinkList[nl.String()] = c
+	for link, count := range linkList {
+		if normalized, err := NormalizeLink(baseURL, link); err == nil {
+			normalizedLinkList[normalized.String()] = count
 		}
 	}
-	return
+	return linkList, normalizedLinkList
 }

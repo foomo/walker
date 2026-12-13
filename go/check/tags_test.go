@@ -24,7 +24,7 @@ const imagePage = `<html><head></head><body><h1>x</h1><img src="/a.jpg"><img src
 
 func pageServer(t *testing.T, body string) *httptest.Server {
 	t.Helper()
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte(body))
 	}))
@@ -45,27 +45,13 @@ func shapeSpec(t *testing.T, shape, checks string) *check.Spec {
 	return spec
 }
 
-func shapeTags(res *check.Result) map[string][]string {
-	out := map[string][]string{}
-	for _, p := range res.Pages {
-		for _, f := range p.Findings {
-			if f.Kind == "shape" {
-				out[f.Rule+" "+f.Message] = f.Tags
-			}
-		}
-	}
-	return out
-}
-
 func TestShapeFindingsCarryTags(t *testing.T) {
 	srv := pageServer(t, imagePage)
 	spec := shapeSpec(t, taggedShape, "")
 	res, err := check.Pages(context.Background(), spec, []string{srv.URL + "/"}, check.Options{})
 	require.NoError(t, err)
-	var found []check.Finding
-	for _, f := range res.Pages[0].Findings {
-		found = append(found, f)
-	}
+	found := make([]check.Finding, 0, len(res.Pages[0].Findings))
+	found = append(found, res.Pages[0].Findings...)
 	require.Len(t, found, 2)
 	assert.Equal(t, []string{"Req-62.1"}, found[0].Tags)
 	assert.Equal(t, []string{"Req-65.1", "req-10"}, found[1].Tags)
@@ -151,12 +137,12 @@ rules:
 
 func TestSubresourceRulesThroughThePublicAPI(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/p/1", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/p/1", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte(`<html><body><img src="/image/ok"><img src="/image/gone"></body></html>`))
 	})
 	mux.HandleFunc("/image/gone", func(w http.ResponseWriter, r *http.Request) { http.NotFound(w, r) })
-	mux.HandleFunc("/image/ok", func(w http.ResponseWriter, r *http.Request) { w.Header().Set("Content-Type", "image/jpeg") })
+	mux.HandleFunc("/image/ok", func(w http.ResponseWriter, _ *http.Request) { w.Header().Set("Content-Type", "image/jpeg") })
 	srv := httptest.NewServer(mux)
 	t.Cleanup(srv.Close)
 
@@ -167,7 +153,7 @@ func TestSubresourceRulesThroughThePublicAPI(t *testing.T) {
 	require.NoError(t, err)
 
 	page := res.Pages[0]
-	var rules []string
+	rules := make([]string, 0, len(page.Findings))
 	for _, f := range page.Findings {
 		rules = append(rules, f.Rule)
 		assert.Equal(t, srv.URL+"/p/1", f.Source)
@@ -193,7 +179,7 @@ func TestCrawlFetchesSubresourcesOnce(t *testing.T) {
 	var hits atomic.Int32
 	mux := http.NewServeMux()
 	page := func(body string) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
+		return func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = w.Write([]byte("<html><body>" + body + "</body></html>"))
 		}
@@ -286,7 +272,7 @@ rules:
 func TestCrawlComparesPagesAcrossLanguages(t *testing.T) {
 	mux := http.NewServeMux()
 	page := func(body string) http.HandlerFunc {
-		return func(w http.ResponseWriter, r *http.Request) {
+		return func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = w.Write([]byte("<html><body>" + body + "</body></html>"))
 		}

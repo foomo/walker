@@ -1,15 +1,17 @@
 package semanticshape
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -72,18 +74,9 @@ func LoadRootOverlay(dir string, overlay map[string][]byte) (*Root, error) {
 		return nil
 	}
 	seen := map[string]bool{}
-	errWalk := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	errWalk := walk(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
-		}
-		if strings.HasPrefix(d.Name(), ".") && p != dir {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if d.IsDir() {
-			return nil
 		}
 		if !strings.HasSuffix(d.Name(), FileSuffix) {
 			if strings.HasSuffix(d.Name(), ".html") {
@@ -117,7 +110,7 @@ func LoadRootOverlay(dir string, overlay map[string][]byte) (*Root, error) {
 		}
 	}
 	if len(r.files) == 0 && len(legacy) > 0 {
-		sort.Strings(legacy)
+		slices.Sort(legacy)
 		return nil, LintErrors{{File: legacy[0], Line: 1, Message: fmt.Sprintf(
 			"no shape files, but %d .html files - shape files are named *%s now, rename e.g. %s to %s",
 			len(legacy), FileSuffix, legacy[0], strings.TrimSuffix(legacy[0], ".html")+FileSuffix,
@@ -134,7 +127,7 @@ func LoadRootOverlay(dir string, overlay map[string][]byte) (*Root, error) {
 			labels[comp.label]++
 		}
 	}
-	sort.Slice(r.componentList, func(i, j int) bool { return r.componentList[i].path < r.componentList[j].path })
+	slices.SortFunc(r.componentList, func(a, b *component) int { return cmp.Compare(a.path, b.path) })
 	for _, comp := range r.componentList {
 		if labels[comp.label] > 1 {
 			comp.label = comp.path
@@ -154,21 +147,49 @@ func LoadRootOverlay(dir string, overlay map[string][]byte) (*Root, error) {
 	for _, comp := range r.componentList {
 		c.componentMax(comp)
 	}
-	keys := make([]string, 0, len(r.files))
-	for key := range r.files {
-		keys = append(keys, key)
-	}
-	sort.Strings(keys)
-	for _, key := range keys {
+	for _, key := range slices.Sorted(maps.Keys(r.files)) {
 		if key == "/default" || strings.HasPrefix(key, "/groups/") {
 			r.shapes[key] = c.compileShape(key)
 		}
 	}
 	errs = append(errs, c.errs...)
-	if len(errs) > 0 {
-		return nil, uniqueErrors(errs)
+	if err := uniqueErrors(errs).Err(); err != nil {
+		return nil, err
 	}
 	return r, nil
+}
+
+// walk calls fn for every file below dir, in lexical order. Files and
+// directories whose name starts with a dot are left out. An error of the walk
+// goes to fn, which decides like a fs.WalkDirFunc whether the walk goes on.
+func walk(dir string, fn fs.WalkDirFunc) error {
+	return filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return fn(p, d, err)
+		}
+		if strings.HasPrefix(d.Name(), ".") && p != dir {
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if d.IsDir() {
+			return nil
+		}
+		return fn(p, d, nil)
+	})
+}
+
+// WalkFiles calls fn for every shape file below dir, in lexical order - the
+// files LoadRoot reads. An error of the walk goes to fn, which decides like a
+// fs.WalkDirFunc whether the walk goes on.
+func WalkFiles(dir string, fn fs.WalkDirFunc) error {
+	return walk(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || strings.HasSuffix(d.Name(), FileSuffix) {
+			return fn(p, d, err)
+		}
+		return nil
+	})
 }
 
 func (c *compiler) compileShape(key string) *shape {
@@ -178,8 +199,7 @@ func (c *compiler) compileShape(key string) *shape {
 	c.stack = []string{key}
 	s.elements = c.compileNodes(c.root.files[key].children, nil, nil, false)
 	for _, e := range s.elements {
-		m, _ := c.computeMax(e)
-		s.max += m
+		s.max += c.computeMax(e)
 	}
 	return s
 }
@@ -205,19 +225,6 @@ func resolvePath(fromKey string, p string) string {
 	return path.Join(path.Dir(fromKey), p)
 }
 
-func sourceFile(source string) string {
-	i := strings.LastIndex(source, ":")
-	if i < 0 {
-		return source
-	}
-	return source[:i]
-}
-
-func sourceLine(source string) int {
-	line, _ := strconv.Atoi(source[strings.LastIndex(source, ":")+1:])
-	return line
-}
-
 func uniqueErrors(errs LintErrors) LintErrors {
 	seen := map[LintError]bool{}
 	unique := LintErrors{}
@@ -227,11 +234,8 @@ func uniqueErrors(errs LintErrors) LintErrors {
 			unique = append(unique, e)
 		}
 	}
-	sort.SliceStable(unique, func(i, j int) bool {
-		if unique[i].File != unique[j].File {
-			return unique[i].File < unique[j].File
-		}
-		return unique[i].Line < unique[j].Line
+	slices.SortStableFunc(unique, func(a, b LintError) int {
+		return cmp.Or(cmp.Compare(a.File, b.File), cmp.Compare(a.Line, b.Line))
 	})
 	return unique
 }
@@ -244,7 +248,7 @@ func (r *Root) Groups() []string {
 			groups = append(groups, group)
 		}
 	}
-	sort.Strings(groups)
+	slices.Sort(groups)
 	return groups
 }
 
@@ -259,18 +263,9 @@ func (r *Root) HasDefault() bool {
 // so tools can reload without parsing anything.
 func RootVersion(dir string) (string, error) {
 	hash := sha256.New()
-	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+	err := WalkFiles(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
-		}
-		if strings.HasPrefix(d.Name(), ".") && p != dir {
-			if d.IsDir() {
-				return filepath.SkipDir
-			}
-			return nil
-		}
-		if d.IsDir() || !strings.HasSuffix(d.Name(), FileSuffix) {
-			return nil
 		}
 		info, err := d.Info()
 		if err != nil {

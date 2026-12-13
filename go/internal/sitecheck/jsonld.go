@@ -3,9 +3,9 @@ package sitecheck
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
@@ -86,7 +86,7 @@ func (rule *Rule) checkJSONLD(doc *goquery.Document, pageURL *url.URL) []vo.Chec
 			out = append(out, rule.finding(page, "no %s in the JSON-LD", t))
 		}
 	}
-	for _, t := range sortedKeys(rule.require()) {
+	for _, t := range slices.Sorted(maps.Keys(rule.require())) {
 		for _, e := range entities {
 			if !slices.Contains(e.types, t) {
 				continue
@@ -116,7 +116,7 @@ func (rule *Rule) ldConflicts(page string, entities []ldEntity) []vo.CheckFindin
 				if !slices.Contains(b.types, t) {
 					continue
 				}
-				for _, key := range sortedKeys(a.data) {
+				for _, key := range slices.Sorted(maps.Keys(a.data)) {
 					bv, ok := b.data[key]
 					if !ok || strings.HasPrefix(key, "@") || reported[t+" "+key] || canonicalJSON(a.data[key]) == canonicalJSON(bv) {
 						continue
@@ -177,25 +177,16 @@ func (rule *Rule) require() map[string]StringList {
 	return out
 }
 
-func sortedKeys[V any](m map[string]V) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
-}
-
-func lintJSONLD(rule *Rule, add func(string, string, ...any)) {
+func lintJSONLD(rule *Rule, l *linter) {
 	if rule.Profile != "" {
 		if _, ok := ldProfiles[rule.Profile]; !ok {
-			add("profile", "unknown profile %q, want %s", rule.Profile, strings.Join(sortedKeys(ldProfiles), ", "))
+			l.addf("profile", "unknown profile %q, want %s", rule.Profile, strings.Join(slices.Sorted(maps.Keys(ldProfiles)), ", "))
 		}
 	}
 	for t, paths := range rule.Require {
 		for _, p := range paths {
 			if strings.TrimSpace(p) == "" {
-				add("require", "%s: property paths must not be empty", t)
+				l.addf("require", "%s: property paths must not be empty", t)
 			}
 		}
 	}

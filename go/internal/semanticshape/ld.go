@@ -5,12 +5,13 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/foomo/walker/go/internal/htmlnode"
 	"golang.org/x/net/html"
 )
 
 // validateLD validates the JSON-LD objects of a type, page wide or inside the
 // current component instance
-func (v *validator) validateLD(ctx *html.Node, e *element, path string, sc scope) (int, *ScoreNode) {
+func (v *validator) validateLD(container *html.Node, e *element, path string, sc scope) (int, *ScoreNode) {
 	defer v.push(e)()
 	var (
 		objects []ldObject
@@ -24,9 +25,9 @@ func (v *validator) validateLD(ctx *html.Node, e *element, path string, sc scope
 	}
 	tn := v.enterElement(e, path)
 	defer v.leave(tn)
-	counted := v.checkOccurrence(ctx, e, scripts, path, sc, "ld-occurrence")
+	counted := v.checkOccurrence(container, e, scripts, path, sc, "ld-occurrence")
 	tn.match(scripts...)
-	tn.context(ctx)
+	tn.context(container)
 	score := &ScoreNode{Path: joinPath(path, e.label), Max: e.max}
 	total := 0
 	for i := range counted {
@@ -34,7 +35,7 @@ func (v *validator) validateLD(ctx *html.Node, e *element, path string, sc scope
 		objectPath := joinPath(path, indexed(e.label, i, len(objects)))
 		mt := tn
 		if len(objects) > 1 {
-			mt = v.enter("match", indexed(e.label, i, len(objects)), objectPath, e.source, "", e.nodeMax)
+			mt = v.enter(TraceNode{Kind: traceKindMatch, Label: indexed(e.label, i, len(objects)), Path: objectPath, Source: e.source(), Max: e.nodeMax})
 			mt.match(o.script)
 		}
 		ok := true
@@ -42,10 +43,10 @@ func (v *validator) validateLD(ctx *html.Node, e *element, path string, sc scope
 		for _, prop := range e.children {
 			propPath := objectPath + "/" + prop.label
 			values := ldValues(o.data, prop.propPath)
-			pt := v.enter("prop", prop.label, propPath, prop.source, prop.rules, prop.score)
+			pt := v.enter(TraceNode{Kind: traceKindProp, Label: prop.label, Path: propPath, Source: prop.source(), Rules: prop.rules, Max: prop.score})
 			if len(values) == 0 {
 				if prop.occ.min > 0 {
-					v.add(sc, prop.severity, v.penaltyFor(prop.severity, prop.penalty), "ld-prop:required", propPath, o.script, prop.source, "missing")
+					v.add(sc, o.script, v.missing(prop, propPath))
 					ok = false
 				}
 				v.leave(pt)
@@ -82,7 +83,7 @@ func (v *validator) validateLD(ctx *html.Node, e *element, path string, sc scope
 				continue
 			}
 			for _, f := range first {
-				v.add(sc, f.severity, v.penaltyFor(f.severity, f.penalty), "ld-prop:"+f.rule, propPath, o.script, prop.source, f.message)
+				v.add(sc, o.script, v.failed(prop, propPath, f))
 			}
 			if prop.occ.min > 0 {
 				ok = false
@@ -120,17 +121,41 @@ func (v *validator) checkEvery(sc scope, prop *element, o ldObject, propPath str
 		}
 		if !val.found {
 			if prop.occ.min > 0 {
-				v.add(sc, prop.severity, v.penaltyFor(prop.severity, prop.penalty), "ld-prop:required", elementPath, o.script, prop.source, "missing")
+				v.add(sc, o.script, v.missing(prop, elementPath))
 				passed = false
 			}
 			continue
 		}
 		for _, f := range propFailures(prop, val.value) {
-			v.add(sc, f.severity, v.penaltyFor(f.severity, f.penalty), "ld-prop:"+f.rule, elementPath, o.script, prop.source, f.message)
+			v.add(sc, o.script, v.failed(prop, elementPath, f))
 			passed = false
 		}
 	}
 	return passed
+}
+
+// missing is the finding of a required property that an object does not have
+func (v *validator) missing(prop *element, path string) Finding {
+	return Finding{
+		Severity: prop.severity,
+		Penalty:  v.penaltyFor(prop.severity, prop.penalty),
+		Rule:     "ld-prop:required",
+		Path:     path,
+		Source:   prop.source(),
+		Message:  "missing",
+	}
+}
+
+// failed is the finding of a property value that does not pass a rule
+func (v *validator) failed(prop *element, path string, f propFailure) Finding {
+	return Finding{
+		Severity: f.severity,
+		Penalty:  v.penaltyFor(f.severity, f.penalty),
+		Rule:     "ld-prop:" + f.rule,
+		Path:     path,
+		Source:   prop.source(),
+		Message:  f.message,
+	}
 }
 
 // ldValue is a value of a property path, or the place where it is missing
@@ -141,9 +166,10 @@ type ldValue struct {
 
 // ldEach follows a dot path like ldValues, but keeps a missing value for every
 // array element that does not have the property
-func ldEach(v any, steps []string) (values []ldValue) {
+func ldEach(v any, steps []string) []ldValue {
 	switch t := v.(type) {
 	case []any:
+		values := make([]ldValue, 0, len(t))
 		for _, item := range t {
 			values = append(values, ldEach(item, steps)...)
 		}
@@ -166,9 +192,10 @@ func ldEach(v any, steps []string) (values []ldValue) {
 	return toLDValues(ldValues(v, nil))
 }
 
-func toLDValues(strings []string) (values []ldValue) {
-	for _, s := range strings {
-		values = append(values, ldValue{value: s, found: true})
+func toLDValues(found []string) []ldValue {
+	values := make([]ldValue, len(found))
+	for i, s := range found {
+		values[i] = ldValue{value: s, found: true}
 	}
 	return values
 }
@@ -180,16 +207,21 @@ type propFailure struct {
 	penalty  int
 }
 
-func propFailures(prop *element, val string) (failures []propFailure) {
-	for _, f := range prop.text.check(normalizeText(val)) {
+func propFailures(prop *element, val string) []propFailure {
+	textFailures := prop.text.check(htmlnode.NormalizeSpace(val))
+	failed, messages := prop.value.failures(val)
+	if len(textFailures)+len(failed) == 0 {
+		return nil
+	}
+	failures := make([]propFailure, 0, len(textFailures)+len(failed))
+	for _, f := range textFailures {
 		failures = append(failures, propFailure{f.rule, f.message, prop.severity, prop.penalty})
 	}
-	failed, messages := prop.value.failures(val)
 	sev, penalty := prop.severity, prop.penalty
 	if prop.value.severity != "" {
 		sev = prop.value.severity
 	}
-	if prop.value.penalty >= 0 {
+	if prop.value.penalty != unset {
 		penalty = prop.value.penalty
 	}
 	for i, check := range failed {
@@ -199,11 +231,12 @@ func propFailures(prop *element, val string) (failures []propFailure) {
 }
 
 // ldValues follows a dot path into a JSON-LD value, arrays fan out
-func ldValues(v any, steps []string) (values []string) {
+func ldValues(v any, steps []string) []string {
 	switch t := v.(type) {
 	case nil:
 		return nil
 	case []any:
+		values := make([]string, 0, len(t))
 		for _, item := range t {
 			values = append(values, ldValues(item, steps)...)
 		}

@@ -12,7 +12,7 @@ import (
 )
 
 func respond(status int, headers map[string]string, body string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+	return func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		for k, v := range headers {
 			w.Header().Set(k, v)
@@ -23,7 +23,7 @@ func respond(status int, headers map[string]string, body string) http.HandlerFun
 }
 
 func findingRules(r PageResult) []string {
-	var out []string
+	out := make([]string, 0, len(r.Checks))
 	for _, f := range r.Checks {
 		out = append(out, f.Rule)
 	}
@@ -45,7 +45,7 @@ func TestErrorPagesAreJudgedByOnStatus(t *testing.T) {
     sources:
       - {select: 'link[rel=canonical]', attr: href}
 `)
-	results := ValidatePages(nil, []string{srv.URL + "/gone", srv.URL + "/clean-gone", srv.URL + "/boom", srv.URL + "/ok"}, ValidateOptions{Checks: rules})
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/gone", srv.URL + "/clean-gone", srv.URL + "/boom", srv.URL + "/ok"}, ValidateOptions{Checks: rules})
 	require.Len(t, results, 4)
 
 	assert.Equal(t, []string{"error-pages-have-no-foreign-canonical"}, findingRules(results[0]))
@@ -64,10 +64,10 @@ func TestErrorPagesAreJudgedByOnStatus(t *testing.T) {
 
 func TestRedirectBodiesAreJudgedByOnStatus(t *testing.T) {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/old", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/old", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		w.Header().Set("Location", "/new")
-		w.WriteHeader(301)
+		w.WriteHeader(http.StatusMovedPermanently)
 		fmt.Fprint(w, `<html><head><link rel="canonical" href="/elsewhere"></head></html>`)
 	})
 	mux.HandleFunc("/new", respond(200, nil, `<html><head></head></html>`))
@@ -80,7 +80,7 @@ func TestRedirectBodiesAreJudgedByOnStatus(t *testing.T) {
     sources:
       - {select: 'link[rel=canonical]', attr: href}
 `)
-	results := ValidatePages(nil, []string{srv.URL + "/old", srv.URL + "/new"}, ValidateOptions{Checks: rules})
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/old", srv.URL + "/new"}, ValidateOptions{Checks: rules})
 	assert.Equal(t, []string{"redirect-has-no-canonical"}, findingRules(results[0]))
 	assert.Equal(t, srv.URL+"/old", results[0].Checks[0].URL)
 	assert.Equal(t, StateChecked, results[0].State)
@@ -91,7 +91,7 @@ func TestWhenRobotsAndIndexableOnPages(t *testing.T) {
 	var mu sync.Mutex
 	robotsHits := 0
 	mux := http.NewServeMux()
-	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/robots.txt", func(w http.ResponseWriter, _ *http.Request) {
 		mu.Lock()
 		robotsHits++
 		mu.Unlock()
@@ -116,7 +116,7 @@ func TestWhenRobotsAndIndexableOnPages(t *testing.T) {
     when: {indexable: false}
     sources: [{select: 'link[rel=canonical]', attr: href}]
 `)
-	results := ValidatePages(nil, []string{srv.URL + "/private/a", srv.URL + "/private/b", srv.URL + "/public/a", srv.URL + "/hidden"}, ValidateOptions{Checks: rules})
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/private/a", srv.URL + "/private/b", srv.URL + "/public/a", srv.URL + "/hidden"}, ValidateOptions{Checks: rules})
 	assert.Equal(t, []string{"blocked-pages-have-no-foreign-canonical"}, findingRules(results[0]))
 	assert.Equal(t, []string{"blocked-pages-have-no-foreign-canonical"}, findingRules(results[1]))
 	assert.Empty(t, results[2].Checks)
@@ -140,7 +140,7 @@ func TestHeaderSourceOnPages(t *testing.T) {
       - {header: Link, regex: '<([^>]+)>;\s*rel="?canonical'}
       - {select: 'link[rel=canonical]', attr: href}
 `)
-	results := ValidatePages(nil, []string{srv.URL + "/a", srv.URL + "/b"}, ValidateOptions{Checks: rules})
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/a", srv.URL + "/b"}, ValidateOptions{Checks: rules})
 	assert.Empty(t, results[0].Checks, strings.Join(findingRules(results[0]), ","))
 	assert.Equal(t, []string{"link-header-agrees"}, findingRules(results[1]))
 }

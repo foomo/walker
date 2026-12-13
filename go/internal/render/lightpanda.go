@@ -1,7 +1,6 @@
 package render
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -94,20 +93,14 @@ func (l *Lightpanda) Render(ctx context.Context, target string, header http.Head
 	}
 	args = append(append(args, l.Args...), target)
 
-	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, l.Path, args...)
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	cmd.Env = withoutTelemetry(os.Environ())
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return nil, fmt.Errorf("render %s: %w", target, ctx.Err())
-		}
-		return nil, fmt.Errorf("render %s: %w: %s", target, err, lastLine(stderr.String()))
+	out, err := execute(ctx, target, l.Path, args, withoutTelemetry(os.Environ()))
+	if err != nil {
+		return nil, err
 	}
-	if stdout.Len() == 0 {
+	if len(out.html) == 0 {
 		return nil, fmt.Errorf("render %s: lightpanda returned no html", target)
 	}
-	return stdout.Bytes(), nil
+	return out.html, nil
 }
 
 // withoutTelemetry sets the variable that turns Lightpanda's telemetry off, unless

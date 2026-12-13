@@ -13,13 +13,13 @@ func targetOf(t *testing.T, ruleType, body string) PageTarget {
 	t.Helper()
 	r, err := loadOneRule("    type: " + ruleType + "\n    sample: 1\n" + body)
 	require.NoError(t, err)
-	targets := r.SelectPages(ruleType, []string{"https://x/"})
+	targets := r.SelectPages(RuleType(ruleType), []string{"https://x/"})
 	require.Len(t, targets, 1)
 	return targets[0]
 }
 
 func lcpRuns(values ...float64) []Metrics {
-	var out []Metrics
+	out := make([]Metrics, 0, len(values))
 	for _, v := range values {
 		out = append(out, Metrics{LCP: time.Duration(v * float64(time.Second))})
 	}

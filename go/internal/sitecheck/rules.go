@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -28,13 +29,13 @@ type Rules struct {
 	OracleFile string                    `yaml:"oracle-file"`
 	List       []Rule                    `yaml:"rules"`
 
-	dir string
+	keyLines map[string]int
 }
 
 type Rule struct {
 	ID          string                `yaml:"id"`
 	Tags        StringList            `yaml:"tags"`
-	Type        string                `yaml:"type"`
+	Type        RuleType              `yaml:"type"`
 	Severity    string                `yaml:"severity"`
 	Scope       string                `yaml:"scope"`
 	When        When                  `yaml:"when"`
@@ -62,7 +63,7 @@ type Rule struct {
 	Select      StringList            `yaml:"select"`
 	Sample      int                   `yaml:"sample"`
 	Request     *Request              `yaml:"request"`
-	Check       string                `yaml:"check"`
+	Check       CheckType             `yaml:"check"`
 	GroupBy     string                `yaml:"group-by"`
 	Attr        string                `yaml:"attr"`
 	Sources     []Source              `yaml:"sources"`
@@ -180,6 +181,9 @@ type Rule struct {
 	nodes               []templateNode
 	lcpForbidRe         []*regexp.Regexp
 	shiftForbidRe       []*regexp.Regexp
+	selectors           []cascadia.Selector
+	linkSelector        cascadia.Selector
+	separators          []separator
 }
 
 // Target is the url a redirect rule expects a request to end on, derived from the
@@ -207,7 +211,7 @@ type When struct {
 	Status      string            `yaml:"status"`
 	Host        string            `yaml:"host"`
 	ContentType string            `yaml:"content-type"`
-	Kind        string            `yaml:"kind"`
+	Kind        Kind              `yaml:"kind"`
 	URL         string            `yaml:"url"`
 	NotURL      string            `yaml:"not-url"`
 	Header      []HeaderCondition `yaml:"header"`
@@ -272,23 +276,18 @@ type LintError struct {
 	Message string
 }
 
+func (e LintError) Error() string {
+	return "line " + strconv.Itoa(e.Line) + ": " + e.Message
+}
+
 type LintErrors []LintError
 
 func (e LintErrors) Error() string {
 	lines := make([]string, len(e))
 	for i, le := range e {
-		lines[i] = "line " + strconv.Itoa(le.Line) + ": " + le.Message
+		lines[i] = le.Error()
 	}
 	return strings.Join(lines, "\n")
-}
-
-var ruleTypes = map[string]bool{
-	"header": true, "proto": true, "status": true, "redirect": true,
-	"subresource-scheme": true, "link-scheme": true, "tls": true, "certificate": true,
-	"subresource": true, "cross-page": true, "reference": true, "sitemap": true, "robots": true, "robots-file": true,
-	"equal": true, "oracle": true, "count": true, "noscript": true, "jsonld": true,
-	"linked-from": true, "parity": true, "rendered": true, "size": true, "nesting": true, "click-depth": true,
-	"text": true, "template": true, "unique": true, "reciprocal": true, "sitemap-coverage": true, "sitemap-agree": true, "canonical-of": true, "web-vitals": true, "ttfb": true, "console": true,
 }
 
 var yamlLine = regexp.MustCompile(`line (\d+): (.*)`)
@@ -299,7 +298,7 @@ func Load(data []byte) (*Rules, error) {
 	r := &Rules{}
 	dec := yaml.NewDecoder(bytes.NewReader(data))
 	dec.KnownFields(true)
-	if err := dec.Decode(r); err != nil && err.Error() != "EOF" {
+	if err := dec.Decode(r); err != nil && !errors.Is(err, io.EOF) {
 		return nil, yamlLintErrors(err)
 	}
 	var doc yaml.Node
@@ -314,7 +313,6 @@ func Load(data []byte) (*Rules, error) {
 }
 
 func (r *Rules) loadOracleFile(dir string) error {
-	r.dir = dir
 	if r.OracleFile == "" {
 		return nil
 	}
@@ -361,12 +359,11 @@ func LoadFile(file string) (*Rules, error) {
 }
 
 func yamlLintErrors(err error) LintErrors {
-	var typeErr *yaml.TypeError
 	messages := []string{err.Error()}
-	if errors.As(err, &typeErr) {
+	if typeErr, ok := errors.AsType[*yaml.TypeError](err); ok {
 		messages = typeErr.Errors
 	}
-	var out LintErrors
+	out := make(LintErrors, 0, len(messages))
 	for _, m := range messages {
 		le := LintError{Message: m}
 		if match := yamlLine.FindStringSubmatch(m); match != nil {
@@ -386,7 +383,9 @@ func attachLines(r *Rules, doc *yaml.Node) {
 		return
 	}
 	top := doc.Content[0]
+	r.keyLines = map[string]int{}
 	for i := 0; i+1 < len(top.Content); i += 2 {
+		r.keyLines[top.Content[i].Value] = top.Content[i].Line
 		if top.Content[i].Value != "rules" || top.Content[i+1].Kind != yaml.SequenceNode {
 			continue
 		}
@@ -404,205 +403,192 @@ func attachLines(r *Rules, doc *yaml.Node) {
 }
 
 func (r *Rules) lint() LintErrors {
-	var out LintErrors
+	l := &linter{}
+	for _, pattern := range r.OwnHosts {
+		if !globOK(pattern) {
+			l.errorf(r.keyLines["ownhosts"], "ownhosts: invalid glob %q", pattern)
+		}
+	}
 	seen := map[string]bool{}
 	for i := range r.List {
 		rule := &r.List[i]
-		add := func(key, format string, args ...any) {
-			line := rule.keyLines[key]
-			if line == 0 {
-				line = rule.line
-			}
-			out = append(out, LintError{Line: line, Message: fmt.Sprintf(format, args...)})
-		}
+		l.rule = rule
 		if rule.ID == "" {
-			add("id", "id is required")
+			l.addf("id", "id is required")
 		} else if seen[rule.ID] {
-			add("id", "duplicate id %q", rule.ID)
+			l.addf("id", "duplicate id %q", rule.ID)
 		}
 		seen[rule.ID] = true
-		if !ruleTypes[rule.Type] {
-			add("type", "unknown type %q", rule.Type)
+		if !slices.Contains(ruleTypes, rule.Type) {
+			l.addf("type", "unknown type %q", rule.Type)
 			continue
 		}
 		switch rule.Severity {
 		case "", "error", "warning", "info":
 		default:
-			add("severity", "unknown severity %q", rule.Severity)
+			l.addf("severity", "unknown severity %q", rule.Severity)
 		}
 		switch rule.Scope {
 		case "", "response", "host":
 		default:
-			add("scope", "unknown scope %q", rule.Scope)
+			l.addf("scope", "unknown scope %q", rule.Scope)
 		}
 		for _, tag := range rule.Tags {
 			if strings.TrimSpace(tag) == "" {
-				add("tags", "tags must not be empty")
+				l.addf("tags", "tags must not be empty")
 				break
 			}
 		}
 		rule.When.ownHosts = r.OwnHosts
 		rule.paramPolicy = len(rule.AllowParams) > 0 || rule.keyLines["allow-params"] != 0
 		if rule.When.Own && len(r.OwnHosts) == 0 {
-			add("when", "own needs ownhosts")
+			l.addf("when", "own needs ownhosts")
 		}
-		if rule.Own && rule.Type != "reference" {
-			add("own", "own is only for reference rules")
+		if rule.Own && rule.Type != RuleTypeReference {
+			l.addf("own", "own is only for reference rules")
 		} else if rule.Own && len(r.OwnHosts) == 0 {
-			add("own", "own needs ownhosts")
+			l.addf("own", "own needs ownhosts")
 		}
-		lintWhen(rule, add)
+		lintWhen(rule, l)
 		for _, key := range []string{rule.EnabledIf, rule.DisabledIf} {
 			if _, ok := r.Decisions[key]; key != "" && !ok {
-				add("enabled-if", "unknown decision %q", key)
+				l.addf("enabled-if", "unknown decision %q", key)
 			}
 		}
-		if rule.ForbidURL != "" && rule.Type != "reference" && rule.Type != "sitemap" && rule.Type != "robots-file" {
-			add("forbid-url", "forbid-url is only for reference, sitemap and robots-file rules")
+		if rule.ForbidURL != "" && rule.Type != RuleTypeReference && rule.Type != RuleTypeSitemap && rule.Type != RuleTypeRobotsFile {
+			l.addf("forbid-url", "forbid-url is only for reference, sitemap and robots-file rules")
 		}
-		if rule.RequireURL != "" && rule.Type != "reference" && rule.Type != "sitemap" {
-			add("require-url", "require-url is only for reference and sitemap rules")
+		if rule.RequireURL != "" && rule.Type != RuleTypeReference && rule.Type != RuleTypeSitemap {
+			l.addf("require-url", "require-url is only for reference and sitemap rules")
 		}
-		if (len(rule.RequireAgents) > 0 || rule.RequireSitemap != "" || rule.DenyAll != nil) && rule.Type != "robots-file" {
-			add("require-agents", "require-agents, require-sitemap and deny-all are only for robots-file rules")
+		if (len(rule.RequireAgents) > 0 || rule.RequireSitemap != "" || rule.DenyAll != nil) && rule.Type != RuleTypeRobotsFile {
+			l.addf("require-agents", "require-agents, require-sitemap and deny-all are only for robots-file rules")
 		}
-		for key, set := range map[string]bool{"max-bytes": rule.MaxBytes != nil, "max-share": rule.MaxShare != nil, "compress": rule.Compress != ""} {
-			if set && rule.Type != "size" {
-				add(key, "%s is only for size rules", key)
-			}
+		if rule.Type != RuleTypeSize {
+			l.onlyFor("size rules", keySet{"max-bytes", rule.MaxBytes != nil}, keySet{"max-share", rule.MaxShare != nil}, keySet{"compress", rule.Compress != ""})
 		}
-		if rule.Link != "" && rule.Type != "nesting" {
-			add("link", "link is only for nesting rules")
+		if rule.Link != "" && rule.Type != RuleTypeNesting {
+			l.addf("link", "link is only for nesting rules")
 		}
-		if rule.AllowFile != "" && rule.Type != "reference" && rule.Type != "sitemap" {
-			add("allow-file", "allow-file is only for reference and sitemap rules")
+		if rule.AllowFile != "" && rule.Type != RuleTypeReference && rule.Type != RuleTypeSitemap {
+			l.addf("allow-file", "allow-file is only for reference and sitemap rules")
 		}
-		if rule.RequireFile != "" && rule.Type != "sitemap" {
-			add("require-file", "require-file is only for sitemap rules")
+		if rule.RequireFile != "" && rule.Type != RuleTypeSitemap {
+			l.addf("require-file", "require-file is only for sitemap rules")
 		}
-		if rule.Absolute && rule.Type != "sitemap" && rule.Type != "robots-file" {
-			add("absolute", "absolute is only for sitemap and robots-file rules")
+		if rule.Absolute && rule.Type != RuleTypeSitemap && rule.Type != RuleTypeRobotsFile {
+			l.addf("absolute", "absolute is only for sitemap and robots-file rules")
 		}
-		if rule.URLsFile != "" && rule.Type != "linked-from" {
-			add("urls-file", "urls-file is only for linked-from rules")
+		if rule.URLsFile != "" && rule.Type != RuleTypeLinkedFrom {
+			l.addf("urls-file", "urls-file is only for linked-from rules")
 		}
-		if rule.Agent != "" && rule.Type != "robots" && rule.Type != "robots-file" && rule.Check != "indexable" {
-			add("agent", "agent is only for robots rules, robots-file rules and indexable checks")
+		if rule.Agent != "" && rule.Type != RuleTypeRobots && rule.Type != RuleTypeRobotsFile && rule.Check != CheckTypeIndexable {
+			l.addf("agent", "agent is only for robots rules, robots-file rules and indexable checks")
 		}
-		if rule.Check != "" && rule.Type != "subresource" {
-			add("check", "check is only for subresource rules")
+		if rule.Check != "" && rule.Type != RuleTypeSubresource {
+			l.addf("check", "check is only for subresource rules")
 		}
-		if (rule.ParamOrder != "" || rule.StripFragment) && rule.Type != "canonical-of" {
-			add("param-order", "param-order and strip-fragment are only for canonical-of rules")
+		if (rule.ParamOrder != "" || rule.StripFragment) && rule.Type != RuleTypeCanonicalOf {
+			l.addf("param-order", "param-order and strip-fragment are only for canonical-of rules")
 		}
-		if rule.paramPolicy && rule.Type != "canonical-of" && rule.Type != "reference" {
-			add("allow-params", "allow-params is only for canonical-of and reference rules")
+		if rule.paramPolicy && rule.Type != RuleTypeCanonicalOf && rule.Type != RuleTypeReference {
+			l.addf("allow-params", "allow-params is only for canonical-of and reference rules")
 		}
-		if (rule.Text || rule.Fingerprint != "") && rule.Type != "cross-page" {
-			add("text", "text is only for cross-page rules, fingerprint is only for cross-page rules")
+		if (rule.Text || rule.Fingerprint != "") && rule.Type != RuleTypeCrossPage {
+			l.addf("text", "text is only for cross-page rules, fingerprint is only for cross-page rules")
 		}
-		if rule.Self && rule.Type != "reference" && rule.Type != "reciprocal" {
-			add("self", "self is only for reference and reciprocal rules")
+		if rule.Self && rule.Type != RuleTypeReference && rule.Type != RuleTypeReciprocal {
+			l.addf("self", "self is only for reference and reciprocal rules")
 		}
-		lintOnStatus(rule, add)
-		lintVitalsKeys(rule, add)
+		lintOnStatus(rule, l)
+		lintVitalsKeys(rule, l)
 		if (rule.Key != "" || rule.KeyRegex != "") && !rule.readsRefs() {
-			add("key", "key and key-regex are only for reciprocal, sitemap-coverage and sitemap-agree rules")
+			l.addf("key", "key and key-regex are only for reciprocal, sitemap-coverage and sitemap-agree rules")
 		}
-		if rule.Sitemaps != "" && rule.Type != "sitemap-coverage" && rule.Type != "sitemap-agree" {
-			add("sitemaps", "sitemaps is only for sitemap-coverage and sitemap-agree rules")
+		if rule.Sitemaps != "" && rule.Type != RuleTypeSitemapCoverage && rule.Type != RuleTypeSitemapAgree {
+			l.addf("sitemaps", "sitemaps is only for sitemap-coverage and sitemap-agree rules")
 		}
-		if rule.Follow && rule.Type != "sitemap" {
-			add("follow", "follow is only for sitemap rules")
+		if rule.Follow && rule.Type != RuleTypeSitemap {
+			l.addf("follow", "follow is only for sitemap rules")
 		}
-		if rule.Target != nil && rule.Type != "redirect" || rule.MaxHops != nil && rule.Type != "redirect" {
-			add("target", "target and max-hops are only for redirect rules")
+		if rule.Target != nil && rule.Type != RuleTypeRedirect || rule.MaxHops != nil && rule.Type != RuleTypeRedirect {
+			l.addf("target", "target and max-hops are only for redirect rules")
 		}
-		if rule.Attr != "" && rule.Type != "subresource" && rule.Type != "cross-page" && rule.Type != "robots" {
-			add("attr", "attr is only for subresource, robots and cross-page rules")
+		if rule.Attr != "" && rule.Type != RuleTypeSubresource && rule.Type != RuleTypeCrossPage && rule.Type != RuleTypeRobots {
+			l.addf("attr", "attr is only for subresource, robots and cross-page rules")
 		}
-		lintTextKeys(rule, add)
-		lintTemplateKeys(rule, add)
-		if rule.Check != "image" && (rule.Width != nil || rule.Height != nil || rule.DeclaredWidth != nil || rule.DeclaredHeight != nil) {
-			add("width", "width, height, declared-width and declared-height are only for image checks")
+		lintTextKeys(rule, l)
+		lintTemplateKeys(rule, l)
+		if rule.Check != CheckTypeImage && (rule.Width != nil || rule.Height != nil || rule.DeclaredWidth != nil || rule.DeclaredHeight != nil) {
+			l.addf("width", "width, height, declared-width and declared-height are only for image checks")
 		}
-		lintFontDisplay(rule, add)
-		lintType(rule, add)
+		lintFontDisplay(rule, l)
+		lintType(rule, l)
 	}
 	if len(r.Oracle) == 0 && r.OracleFile == "" {
 		for i := range r.List {
-			if r.List[i].Type == "oracle" {
-				out = append(out, LintError{Line: r.List[i].line, Message: "oracle rules need an oracle or an oracle-file"})
+			if r.List[i].Type == RuleTypeOracle {
+				l.errorf(r.List[i].line, "oracle rules need an oracle or an oracle-file")
 			}
 		}
 	}
-	return out
+	return l.errs
 }
 
-func lintWhen(rule *Rule, add func(string, string, ...any)) {
+func lintWhen(rule *Rule, l *linter) {
 	var err error
 	for i := range rule.When.Header {
-		lintHeaderCondition(&rule.When.Header[i], add)
+		lintHeaderCondition(&rule.When.Header[i], l)
 	}
 	if rule.When.URL != "" {
 		if rule.When.urlRe, err = regexp.Compile(rule.When.URL); err != nil {
-			add("when", "url regex: %v", err)
+			l.addf("when", "url regex: %v", err)
 		}
 	}
 	if rule.When.NotURL != "" {
 		if rule.When.notURLRe, err = regexp.Compile(rule.When.NotURL); err != nil {
-			add("when", "not-url regex: %v", err)
+			l.addf("when", "not-url regex: %v", err)
 		}
 	}
 	if len(rule.When.Has)+len(rule.When.NotHas) > 0 && !rule.readsPage() {
-		add("when", "has and not-has are for rules that read a page")
+		l.addf("when", "has and not-has are for rules that read a page")
 	}
-	rule.When.hasSel = compileSelectors(rule.When.Has, add)
-	rule.When.notHasSel = compileSelectors(rule.When.NotHas, add)
+	rule.When.hasSel = l.selectors("when", rule.When.Has)
+	rule.When.notHasSel = l.selectors("when", rule.When.NotHas)
+	if rule.When.Host != "" && !globOK(rule.When.Host) {
+		l.addf("when", "host: invalid glob %q", rule.When.Host)
+	}
 	switch rule.When.Robots {
 	case "", "allowed", "disallowed":
 	default:
-		add("when", "unknown robots %q, want allowed or disallowed", rule.When.Robots)
+		l.addf("when", "unknown robots %q, want allowed or disallowed", rule.When.Robots)
 	}
 	if (rule.When.Robots != "" || rule.When.Indexable != nil) && !rule.judgesPage() {
-		add("when", "robots and indexable are for rules that judge a page: not %s", rule.Type)
+		l.addf("when", "robots and indexable are for rules that judge a page: not %s", rule.Type)
 	}
 	if rule.When.Agent != "" && rule.When.Robots == "" && rule.When.Indexable == nil {
-		add("when", "agent needs robots or indexable")
+		l.addf("when", "agent needs robots or indexable")
 	}
 	switch rule.When.Hop {
 	case "", "final", "redirect", "any":
 	default:
-		add("when", "unknown hop %q", rule.When.Hop)
+		l.addf("when", "unknown hop %q", rule.When.Hop)
 	}
 	switch rule.When.Scheme {
 	case "", "http", "https":
 	default:
-		add("when", "unknown scheme %q", rule.When.Scheme)
+		l.addf("when", "unknown scheme %q", rule.When.Scheme)
 	}
 	switch rule.When.Kind {
-	case "", "page", "probe":
+	case "", KindPage, KindProbe:
 	default:
-		add("when", "unknown kind %q", rule.When.Kind)
+		l.addf("when", "unknown kind %q", rule.When.Kind)
 	}
 }
 
-func compileSelectors(selectors StringList, add func(string, string, ...any)) []cascadia.Selector {
-	var out []cascadia.Selector
-	for _, sel := range selectors {
-		compiled, err := cascadia.Compile(sel)
-		if err != nil || strings.TrimSpace(sel) == "" {
-			add("when", "invalid selector %q", sel)
-			continue
-		}
-		out = append(out, compiled)
-	}
-	return out
-}
-
-func lintHeaderCondition(c *HeaderCondition, add func(string, string, ...any)) {
+func lintHeaderCondition(c *HeaderCondition, l *linter) {
 	if c.Name == "" {
-		add("when", "header condition: name is required")
+		l.addf("when", "header condition: name is required")
 	}
 	tests := 0
 	for _, set := range []bool{c.Regex != "", c.NotRegex != "", c.Absent} {
@@ -612,168 +598,174 @@ func lintHeaderCondition(c *HeaderCondition, add func(string, string, ...any)) {
 	}
 	switch {
 	case tests == 0:
-		add("when", "header condition needs one of regex, not-regex, absent")
+		l.addf("when", "header condition needs one of regex, not-regex, absent")
 	case tests > 1:
-		add("when", "header condition takes only one of regex, not-regex, absent")
+		l.addf("when", "header condition takes only one of regex, not-regex, absent")
 	}
 	var err error
 	if c.Regex != "" {
 		if c.re, err = regexp.Compile(c.Regex); err != nil {
-			add("when", "header condition regex: %v", err)
+			l.addf("when", "header condition regex: %v", err)
 		}
 	}
 	if c.NotRegex != "" {
 		if c.notRe, err = regexp.Compile(c.NotRegex); err != nil {
-			add("when", "header condition not-regex: %v", err)
+			l.addf("when", "header condition not-regex: %v", err)
 		}
 	}
 }
 
-func lintType(rule *Rule, add func(string, string, ...any)) {
+func lintHeader(rule *Rule, l *linter) {
+	if rule.Name == "" {
+		l.addf("name", "name is required")
+	}
+	if rule.Count == nil && rule.Value == nil && rule.Contains == "" && rule.AbsentText == "" {
+		l.addf("", "header rule needs one of count, value, contains, absent-text")
+	}
+	if rule.Value != nil {
+		re, err := regexp.Compile(rule.Value.Regex)
+		if err != nil {
+			l.addf("value", "regex: %v", err)
+		}
+		rule.Value.re = re
+		if rule.Value.Min != nil && rule.Value.Max != nil && *rule.Value.Min > *rule.Value.Max {
+			l.addf("value", "min is above max")
+		}
+		if err == nil && rule.Value.Regex != "" && re.NumSubexp() < 1 {
+			if rule.Value.Min != nil {
+				l.addf("value", "min needs a capture group in the regex")
+			}
+			if rule.Value.Max != nil {
+				l.addf("value", "max needs a capture group in the regex")
+			}
+		}
+	}
+	if rule.Value != nil && rule.Value.Regex == "" && rule.Value.Max != nil {
+		l.addf("value", "max needs a regex")
+	}
+}
+
+func lintExpect(rule *Rule, l *linter) {
+	if len(rule.Expect) == 0 {
+		l.addf("", "expect is required")
+	}
+}
+
+func lintType(rule *Rule, l *linter) {
 	switch rule.Type {
-	case "header":
-		if rule.Name == "" {
-			add("name", "name is required")
-		}
-		if rule.Count == nil && rule.Value == nil && rule.Contains == "" && rule.AbsentText == "" {
-			add("", "header rule needs one of count, value, contains, absent-text")
-		}
-		if rule.Value != nil {
-			re, err := regexp.Compile(rule.Value.Regex)
-			if err != nil {
-				add("value", "regex: %v", err)
-			}
-			rule.Value.re = re
-			if rule.Value.Min != nil && rule.Value.Max != nil && *rule.Value.Min > *rule.Value.Max {
-				add("value", "min is above max")
-			}
-			if err == nil && rule.Value.Regex != "" && re.NumSubexp() < 1 {
-				if rule.Value.Min != nil {
-					add("value", "min needs a capture group in the regex")
-				}
-				if rule.Value.Max != nil {
-					add("value", "max needs a capture group in the regex")
-				}
-			}
-		}
-		if rule.Value != nil && rule.Value.Regex == "" && rule.Value.Max != nil {
-			add("value", "max needs a regex")
-		}
-	case "proto", "status":
-		if len(rule.Expect) == 0 {
-			add("", "expect is required")
-		}
-	case "redirect":
-		lintRedirect(rule, add)
-	case "subresource-scheme", "link-scheme":
+	case RuleTypeHeader:
+		lintHeader(rule, l)
+	case RuleTypeProto, RuleTypeStatus:
+		lintExpect(rule, l)
+	case RuleTypeRedirect:
+		lintRedirect(rule, l)
+	case RuleTypeSubresourceScheme, RuleTypeLinkScheme:
 		if rule.Forbid == "" {
-			add("", "forbid is required")
+			l.addf("", "forbid is required")
 		}
-	case "reference":
-		lintReference(rule, add)
-	case "sitemap":
-		lintURLPatterns(rule, add)
+	case RuleTypeReference:
+		lintReference(rule, l)
+	case RuleTypeSitemap:
+		lintURLPatterns(rule, l)
 		if rule.Sample < 0 {
-			add("sample", "sample must not be negative")
+			l.addf("sample", "sample must not be negative")
 		}
-	case "subresource":
-		lintSubresource(rule, add)
-	case "robots":
-		lintRobots(rule, add)
-	case "robots-file":
-		lintRobotsFile(rule, add)
-	case "image":
-		lintImage(rule, add)
-	case "font-display", "indexable":
-	case "cross-page":
-		lintCrossPage(rule, add)
-	case "equal", "oracle", "count", "noscript", "jsonld", "linked-from", "parity", "rendered", "size", "nesting", "click-depth", "text", "template", "unique":
-		lintContent(rule, add)
-	case "reciprocal", "sitemap-coverage", "sitemap-agree":
-		lintRefRule(rule, add)
-		if rule.Type != "reciprocal" {
-			lintSitemapSetRule(rule, add)
+	case RuleTypeSubresource:
+		lintSubresource(rule, l)
+	case RuleTypeRobots:
+		lintRobots(rule, l)
+	case RuleTypeRobotsFile:
+		lintRobotsFile(rule, l)
+	case RuleTypeCrossPage:
+		lintCrossPage(rule, l)
+	case RuleTypeEqual, RuleTypeOracle, RuleTypeCount, RuleTypeNoscript, RuleTypeJSONLD, RuleTypeLinkedFrom, RuleTypeParity, RuleTypeRendered,
+		RuleTypeSize, RuleTypeNesting, RuleTypeClickDepth, RuleTypeText, RuleTypeTemplate, RuleTypeUnique:
+		lintContent(rule, l)
+	case RuleTypeReciprocal, RuleTypeSitemapCoverage, RuleTypeSitemapAgree:
+		lintRefRule(rule, l)
+		if rule.Type != RuleTypeReciprocal {
+			lintSitemapSetRule(rule, l)
 		}
-	case "canonical-of":
-		lintCanonicalOf(rule, add)
-	case "web-vitals":
-		lintWebVitals(rule, add)
-	case "ttfb":
-		lintTTFB(rule, add)
-	case "console":
-		lintConsole(rule, add)
-	case "tls":
+	case RuleTypeCanonicalOf:
+		lintCanonicalOf(rule, l)
+	case RuleTypeWebVitals:
+		lintWebVitals(rule, l)
+	case RuleTypeTTFB:
+		lintTTFB(rule, l)
+	case RuleTypeConsole:
+		lintConsole(rule, l)
+	case RuleTypeTLS:
 		if len(rule.Accept) == 0 && len(rule.Refuse) == 0 {
-			add("", "needs accept or refuse")
+			l.addf("", "needs accept or refuse")
 		}
 		for _, name := range append(slices.Clone(rule.Accept), rule.Refuse...) {
 			if _, ok := tlsVersions[name]; !ok {
-				add("", "unknown TLS version %q, want 1.0, 1.1, 1.2 or 1.3", name)
+				l.addf("", "unknown TLS version %q, want 1.0, 1.1, 1.2 or 1.3", name)
 			}
 		}
-	case "certificate":
+	case RuleTypeCertificate:
 		if !rule.Verify && len(rule.Names) == 0 && rule.MinDays <= 0 {
-			add("", "certificate rule needs one of verify, names, min-days")
+			l.addf("", "certificate rule needs one of verify, names, min-days")
 		}
 	}
 }
 
-// subresourceChecks are the response rule types a subresource rule can run
-var subresourceChecks = []string{"header", "status", "redirect", "canonical", "image", "font-display", "indexable"}
+func lintCheck(rule *Rule, l *linter) {
+	switch rule.Check {
+	case CheckTypeHeader:
+		lintHeader(rule, l)
+	case CheckTypeStatus:
+		lintExpect(rule, l)
+	case CheckTypeRedirect:
+		lintRedirect(rule, l)
+	case CheckTypeImage:
+		lintImage(rule, l)
+	}
+}
 
-func lintSubresource(rule *Rule, add func(string, string, ...any)) {
+func lintSubresource(rule *Rule, l *linter) {
 	if len(rule.Select) == 0 {
-		add("select", "select is required")
+		l.addf("select", "select is required")
 	}
-	for _, sel := range rule.Select {
-		if _, err := cascadia.Compile(sel); err != nil || strings.TrimSpace(sel) == "" {
-			add("select", "invalid selector %q", sel)
-		}
-	}
+	rule.selectors = l.selectors("select", rule.Select)
 	if rule.Sample < 0 {
-		add("sample", "sample must not be negative")
+		l.addf("sample", "sample must not be negative")
 	}
 	if rule.Request != nil {
 		for name := range rule.Request.Headers {
 			if strings.TrimSpace(name) == "" {
-				add("request", "header names must not be empty")
+				l.addf("request", "header names must not be empty")
 			}
 		}
 	}
 	switch {
 	case rule.Check == "":
-		add("check", "check is required, one of %s", strings.Join(subresourceChecks, ", "))
-	case !slices.Contains(subresourceChecks, rule.Check):
-		add("check", "unknown check %q, want %s", rule.Check, strings.Join(subresourceChecks, ", "))
+		l.addf("check", "check is required, one of %s", joined(checkTypes, ", "))
+	case !slices.Contains(checkTypes, rule.Check):
+		l.addf("check", "unknown check %q, want %s", rule.Check, joined(checkTypes, ", "))
 	default:
-		inner := *rule
-		inner.Type = rule.Check
-		lintType(&inner, add)
+		lintCheck(rule, l)
 	}
 }
 
-func lintGroupBy(rule *Rule, add func(string, string, ...any)) {
+func lintGroupBy(rule *Rule, l *linter) {
 	if rule.GroupBy == "" {
-		add("group-by", "group-by is required")
+		l.addf("group-by", "group-by is required")
 	} else if re, err := regexp.Compile(rule.GroupBy); err != nil {
-		add("group-by", "regex: %v", err)
+		l.addf("group-by", "regex: %v", err)
 	} else if re.NumSubexp() < 1 {
-		add("group-by", "group-by needs a capture group, it names the entity")
+		l.addf("group-by", "group-by needs a capture group, it names the entity")
 	} else {
 		rule.groupRe = re
 	}
 }
 
-func lintCrossPage(rule *Rule, add func(string, string, ...any)) {
-	lintGroupBy(rule, add)
+func lintCrossPage(rule *Rule, l *linter) {
+	lintGroupBy(rule, l)
 	if len(rule.Select) == 0 {
-		add("select", "select is required")
+		l.addf("select", "select is required")
 	}
-	for _, sel := range rule.Select {
-		if _, err := cascadia.Compile(sel); err != nil || strings.TrimSpace(sel) == "" {
-			add("select", "invalid selector %q", sel)
-		}
-	}
+	rule.selectors = l.selectors("select", rule.Select)
 	modes := 0
 	for _, set := range []bool{rule.Attr != "", rule.Text, rule.Fingerprint != ""} {
 		if set {
@@ -782,47 +774,47 @@ func lintCrossPage(rule *Rule, add func(string, string, ...any)) {
 	}
 	switch {
 	case modes == 0:
-		add("attr", "attr is required, or text or fingerprint")
+		l.addf("attr", "attr is required, or text or fingerprint")
 	case modes > 1:
-		add("attr", "attr, text and fingerprint: only one of them")
+		l.addf("attr", "attr, text and fingerprint: only one of them")
 	}
 	if rule.Fingerprint != "" && rule.Fingerprint != "main" {
-		add("fingerprint", "fingerprint is main, the only mode")
+		l.addf("fingerprint", "fingerprint is main, the only mode")
 	}
-	lintNormalize(rule.Normalize, add)
+	lintNormalize(rule.Normalize, l)
 	if len(rule.Expect) > 1 || (len(rule.Expect) == 1 && rule.Expect[0] != "same") {
-		add("expect", "expect is same, the only mode")
+		l.addf("expect", "expect is same, the only mode")
 	}
 	rule.stripRe = nil
 	for _, pattern := range rule.Strip {
 		re, err := regexp.Compile(pattern)
 		if err != nil {
-			add("strip", "strip regex: %v", err)
+			l.addf("strip", "strip regex: %v", err)
 			continue
 		}
 		rule.stripRe = append(rule.stripRe, re)
 	}
 	if rule.Compare != "" && rule.Compare != "values" && rule.Compare != "count" {
-		add("compare", "compare is values or count")
+		l.addf("compare", "compare is values or count")
 	}
 }
 
-func lintRedirect(rule *Rule, add func(string, string, ...any)) {
+func lintRedirect(rule *Rule, l *linter) {
 	switch rule.From {
 	case "http", "https", "any":
 	case "":
-		add("from", "from is required")
+		l.addf("from", "from is required")
 	default:
-		add("from", "unknown scheme %q, want http, https or any", rule.From)
+		l.addf("from", "unknown scheme %q, want http, https or any", rule.From)
 	}
 	if rule.To == "" && rule.Target == nil {
-		add("to", "to or target is required")
+		l.addf("to", "to or target is required")
 	}
 	if rule.MaxHops != nil && *rule.MaxHops < 0 {
-		add("max-hops", "max-hops must not be negative")
+		l.addf("max-hops", "max-hops must not be negative")
 	}
 	if rule.Hops != nil && rule.MaxHops != nil {
-		add("max-hops", "hops and max-hops exclude each other")
+		l.addf("max-hops", "hops and max-hops exclude each other")
 	}
 	t := rule.Target
 	if t == nil {
@@ -831,20 +823,20 @@ func lintRedirect(rule *Rule, add func(string, string, ...any)) {
 	switch t.Scheme {
 	case "", "http", "https":
 	default:
-		add("target", "unknown scheme %q, want http or https", t.Scheme)
+		l.addf("target", "unknown scheme %q, want http or https", t.Scheme)
 	}
 	if t.Scheme == "" && t.Host == "" && !t.LowercasePath && !t.StripTrailingSlash {
-		add("target", "target needs one of scheme, host, lowercase-path, strip-trailing-slash")
+		l.addf("target", "target needs one of scheme, host, lowercase-path, strip-trailing-slash")
 	}
 }
 
-func lintFontDisplay(rule *Rule, add func(string, string, ...any)) {
-	if len(rule.FontDisplay) > 0 && rule.Check != "font-display" {
-		add("font-display", "font-display is only for font-display checks")
+func lintFontDisplay(rule *Rule, l *linter) {
+	if len(rule.FontDisplay) > 0 && rule.Check != CheckTypeFontDisplay {
+		l.addf("font-display", "font-display is only for font-display checks")
 	}
 	for _, v := range rule.FontDisplay {
 		if !slices.Contains(fontDisplayValues, v) {
-			add("font-display", "unknown font-display %q, want %s", v, strings.Join(fontDisplayValues, ", "))
+			l.addf("font-display", "unknown font-display %q, want %s", v, strings.Join(fontDisplayValues, ", "))
 		}
 	}
 }

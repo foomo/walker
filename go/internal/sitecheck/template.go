@@ -2,9 +2,9 @@ package sitecheck
 
 import (
 	"fmt"
+	"maps"
 	"net/url"
 	"slices"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -118,7 +118,7 @@ func (n templateNode) slots() []string {
 func (rule *Rule) slotValues(doc *goquery.Document) map[string]string {
 	raw := map[string]string{}
 	for name, slot := range rule.Slots {
-		if values := slot.Source.values(doc, true); len(values) > 0 {
+		if values := slot.values(doc, true); len(values) > 0 {
 			raw[name] = normalize(values[0].raw, rule.modes(slot.Source))
 		}
 	}
@@ -218,20 +218,20 @@ func (rule *Rule) checkTemplate(doc *goquery.Document, pageURL *url.URL) ([]vo.C
 // acceptable judges a value for a composition that is over max-length: it has
 // to be the composition shortened the way the rule says, and no more than that.
 func (rule *Rule) acceptable(items []templateItem, composed, actual string) (bool, string) {
-	max := *rule.MaxLength
+	limit := *rule.MaxLength
 	if rule.Shorten == "segments" {
-		return rule.acceptableSegments(composed, actual, max)
+		return rule.acceptableSegments(composed, actual, limit)
 	}
-	if utf8.RuneCountInString(actual) > max {
-		return false, fmt.Sprintf("%d characters, at most %d", utf8.RuneCountInString(actual), max)
+	if utf8.RuneCountInString(actual) > limit {
+		return false, fmt.Sprintf("%d characters, at most %d", utf8.RuneCountInString(actual), limit)
 	}
-	if rule.matchesShortened(items, actual, max) {
+	if rule.matchesShortened(items, actual, limit) {
 		return true, ""
 	}
-	return false, fmt.Sprintf("not the template %q with its slots shortened at word boundaries to fit %d characters, as tightly as possible", composed, max)
+	return false, fmt.Sprintf("not the template %q with its slots shortened at word boundaries to fit %d characters, as tightly as possible", composed, limit)
 }
 
-func (rule *Rule) acceptableSegments(composed, actual string, max int) (bool, string) {
+func (rule *Rule) acceptableSegments(composed, actual string, limit int) (bool, string) {
 	segments := strings.Split(composed, rule.Separator)
 	keep := 1
 	if rule.KeepSegments != nil {
@@ -239,19 +239,19 @@ func (rule *Rule) acceptableSegments(composed, actual string, max int) (bool, st
 	}
 	for k := len(segments); k >= keep; k-- {
 		expected := strings.TrimSpace(strings.Join(segments[:k], rule.Separator))
-		if utf8.RuneCountInString(expected) > max {
+		if utf8.RuneCountInString(expected) > limit {
 			continue
 		}
 		if actual == expected {
 			return true, ""
 		}
 		if k < len(segments) && strings.HasSuffix(composed, ".") && !strings.HasSuffix(expected, ".") &&
-			actual == expected+"." && utf8.RuneCountInString(actual) <= max {
+			actual == expected+"." && utf8.RuneCountInString(actual) <= limit {
 			return true, ""
 		}
 		return false, fmt.Sprintf("want the first %d segments, %q", k, expected)
 	}
-	return false, fmt.Sprintf("the first %d segments can not fit %d characters", keep, max)
+	return false, fmt.Sprintf("the first %d segments can not fit %d characters", keep, limit)
 }
 
 func (rule *Rule) shortenable(slot string) bool {
@@ -274,7 +274,7 @@ func wordPrefixes(value string) []string {
 // matchesShortened says whether actual is items with some slots cut to a word
 // prefix, at most max characters long, and tight: the next word of the last cut
 // slot would not have fit.
-func (rule *Rule) matchesShortened(items []templateItem, actual string, max int) bool {
+func (rule *Rule) matchesShortened(items []templateItem, actual string, limit int) bool {
 	type cut struct{ used, full string }
 	var walk func(i int, rest string, cuts []cut) bool
 	walk = func(i int, rest string, cuts []cut) bool {
@@ -285,14 +285,14 @@ func (rule *Rule) matchesShortened(items []templateItem, actual string, max int)
 			last := cuts[len(cuts)-1]
 			next := last.full
 			if prefixes := wordPrefixes(last.full); len(prefixes) > 0 {
-				for j := len(prefixes) - 1; j >= 0; j-- {
-					if utf8.RuneCountInString(prefixes[j]) > utf8.RuneCountInString(last.used) {
-						next = prefixes[j]
+				for _, prefixe := range slices.Backward(prefixes) {
+					if utf8.RuneCountInString(prefixe) > utf8.RuneCountInString(last.used) {
+						next = prefixe
 						break
 					}
 				}
 			}
-			return utf8.RuneCountInString(actual)+utf8.RuneCountInString(next)-utf8.RuneCountInString(last.used) > max
+			return utf8.RuneCountInString(actual)+utf8.RuneCountInString(next)-utf8.RuneCountInString(last.used) > limit
 		}
 		item := items[i]
 		if item.slot == "" {
@@ -305,7 +305,7 @@ func (rule *Rule) matchesShortened(items []templateItem, actual string, max int)
 			return false
 		}
 		for _, prefix := range wordPrefixes(item.value) {
-			if strings.HasPrefix(rest, prefix) && walk(i+1, rest[len(prefix):], append(cuts[:len(cuts):len(cuts)], cut{prefix, item.value})) {
+			if strings.HasPrefix(rest, prefix) && walk(i+1, rest[len(prefix):], append(slices.Clip(cuts), cut{prefix, item.value})) {
 				return true
 			}
 		}
@@ -314,67 +314,63 @@ func (rule *Rule) matchesShortened(items []templateItem, actual string, max int)
 	return walk(0, actual, nil)
 }
 
-func lintTemplate(rule *Rule, add func(string, string, ...any)) {
+func lintTemplate(rule *Rule, l *linter) {
 	if len(rule.Sources) > 0 {
-		add("sources", "template takes actual and slots, not sources")
+		l.addf("sources", "template takes actual and slots, not sources")
 	}
 	if rule.Actual == nil {
-		add("", "actual is required")
+		l.addf("", "actual is required")
 	} else {
-		lintValueSource(rule.Actual, add)
+		lintValueSource(rule.Actual, l)
 	}
-	names := make([]string, 0, len(rule.Slots))
-	for name := range rule.Slots {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(rule.Slots))
 	for _, name := range names {
 		slot := rule.Slots[name]
-		lintValueSource(&slot.Source, add)
+		lintValueSource(&slot.Source, l)
 		rule.Slots[name] = slot
 		if slot.OmitIfIn != "" {
 			if _, ok := rule.Slots[slot.OmitIfIn]; !ok {
-				add("slots", "omit-if-in names the unknown slot %q", slot.OmitIfIn)
+				l.addf("slots", "omit-if-in names the unknown slot %q", slot.OmitIfIn)
 			}
 		}
 	}
 	switch rule.Shorten {
 	case "":
 		if len(rule.ShortenSlots) > 0 || rule.Separator != "" || rule.KeepSegments != nil {
-			add("shorten", "shorten-slots, separator and keep-segments need shorten")
+			l.addf("shorten", "shorten-slots, separator and keep-segments need shorten")
 		}
 	case "words", "segments":
 		if rule.MaxLength == nil {
-			add("shorten", "shorten needs max-length")
+			l.addf("shorten", "shorten needs max-length")
 		}
 		if rule.Shorten == "segments" && rule.Separator == "" {
-			add("separator", "segments needs a separator")
+			l.addf("separator", "segments needs a separator")
 		}
 		if rule.KeepSegments != nil && *rule.KeepSegments < 1 {
-			add("keep-segments", "keep-segments is at least 1")
+			l.addf("keep-segments", "keep-segments is at least 1")
 		}
 	default:
-		add("shorten", "shorten is words or segments")
+		l.addf("shorten", "shorten is words or segments")
 	}
 	for _, name := range rule.ShortenSlots {
 		if _, ok := rule.Slots[name]; !ok {
-			add("shorten-slots", "shorten-slots names the unknown slot %q", name)
+			l.addf("shorten-slots", "shorten-slots names the unknown slot %q", name)
 		}
 	}
 	if strings.TrimSpace(rule.Template) == "" {
-		add("", "template is required")
+		l.addf("", "template is required")
 		return
 	}
 	nodes, err := parseTemplate(rule.Template)
 	if err != nil {
-		add("template", "%v", err)
+		l.addf("template", "%v", err)
 		return
 	}
 	rule.nodes = nodes
 	for _, n := range nodes {
 		for _, s := range n.slots() {
 			if _, ok := rule.Slots[s]; !ok {
-				add("template", "unknown slot %q", s)
+				l.addf("template", "unknown slot %q", s)
 			}
 		}
 	}

@@ -3,7 +3,6 @@
 package render
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/foomo/walker/go/internal/sitecheck"
@@ -78,8 +76,8 @@ func New(name string) (*Chrome, error) {
 // Render returns the html of the page after its scripts ran. Of the header only
 // the user agent is used, Chrome takes no other request header on its command line.
 func (c *Chrome) Render(ctx context.Context, target string, header http.Header) ([]byte, error) {
-	html, _, err := c.run(ctx, target, header, false)
-	return html, err
+	out, err := c.run(ctx, target, header, false)
+	return out.html, err
 }
 
 // Console loads the page like Render and returns what it wrote to the console,
@@ -87,14 +85,17 @@ func (c *Chrome) Render(ctx context.Context, target string, header http.Header) 
 // Chrome does not tell the level of a message of a web page on its command
 // line, so the messages are all there is, judged by their text.
 func (c *Chrome) Console(ctx context.Context, target string, header http.Header) ([]sitecheck.ConsoleMessage, error) {
-	_, stderr, err := c.run(ctx, target, header, true)
+	out, err := c.run(ctx, target, header, true)
 	if err != nil {
 		return nil, err
 	}
-	return parseConsole(stderr), nil
+	if out.logCut {
+		return nil, fmt.Errorf("render %s: the browser logged more than %d MiB", target, maxLog>>20)
+	}
+	return parseConsole(out.log), nil
 }
 
-func (c *Chrome) run(ctx context.Context, target string, header http.Header, logConsole bool) (html []byte, stderrOut string, err error) {
+func (c *Chrome) run(ctx context.Context, target string, header http.Header, logConsole bool) (output, error) {
 	timeout := c.Timeout
 	if timeout <= 0 {
 		timeout = time.Minute
@@ -108,9 +109,9 @@ func (c *Chrome) run(ctx context.Context, target string, header http.Header, log
 
 	profile, err := os.MkdirTemp("", "walker-chrome-")
 	if err != nil {
-		return nil, "", err
+		return output{}, err
 	}
-	defer os.RemoveAll(profile)
+	defer func() { _ = os.RemoveAll(profile) }()
 
 	args := []string{
 		"--headless=new", "--disable-gpu", "--hide-scrollbars", "--mute-audio",
@@ -133,22 +134,12 @@ func (c *Chrome) run(ctx context.Context, target string, header http.Header, log
 	}
 	args = append(append(args, c.Args...), target)
 
-	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, c.Path, args...)
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return nil, "", fmt.Errorf("render %s: %w", target, ctx.Err())
-		}
-		return nil, "", fmt.Errorf("render %s: %w: %s", target, err, lastLine(stderr.String()))
+	out, err := execute(ctx, target, c.Path, args, nil)
+	if err != nil {
+		return output{}, err
 	}
-	if stdout.Len() == 0 {
-		return nil, "", fmt.Errorf("render %s: the browser returned no html", target)
+	if len(out.html) == 0 {
+		return output{}, fmt.Errorf("render %s: the browser returned no html", target)
 	}
-	return stdout.Bytes(), stderr.String(), nil
-}
-
-func lastLine(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	return lines[len(lines)-1]
+	return out, nil
 }

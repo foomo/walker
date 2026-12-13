@@ -64,23 +64,41 @@ func (l *textLine) render(p painter) string {
 // identical in level, rule, message, url and source
 type section struct {
 	lines []*textLine
-	index map[string]*textLine
+	index map[findingKey]*textLine
 }
 
 func (s *section) add(code, icon, text string) {
 	s.lines = append(s.lines, &textLine{code: code, icon: icon, text: text, count: 1})
 }
 
-func (s *section) addFinding(level, rule, message, url, source, code, icon, text string) {
-	key := strings.Join([]string{level, rule, message, url, source}, "\x00")
+// textFinding is a finding as a section shows it. page is the url it is about,
+// where what the line says about its place.
+type textFinding struct {
+	level   Level
+	rule    string
+	tags    []string
+	message string
+	page    string
+	source  string
+	where   string
+}
+
+type findingKey struct {
+	level                       Level
+	rule, message, page, source string
+}
+
+func (s *section) addFinding(f textFinding) {
+	key := findingKey{f.level, f.rule, f.message, f.page, f.source}
 	if l, ok := s.index[key]; ok {
 		l.count++
 		return
 	}
 	if s.index == nil {
-		s.index = map[string]*textLine{}
+		s.index = map[findingKey]*textLine{}
 	}
-	s.add(code, icon, text)
+	code, icon := levelStyle(f.level)
+	s.add(code, icon, findingText(f.rule, f.tags, f.message, f.where))
 	s.index[key] = s.lines[len(s.lines)-1]
 }
 
@@ -122,7 +140,7 @@ func FormatText(w io.Writer, run Run) error {
 			shapeLines(&s, r.URL, r.Report)
 		}
 		if reasons := run.Policy.Breaks(r); len(reasons) > 0 {
-			s.add(ansiRed, iconError, "failed: "+strings.Join(reasons, ", "))
+			s.add(ansiRed, iconError, "failed: "+strings.Join(ReasonTexts(reasons), ", "))
 		}
 		flush(r.URL, &s)
 	}
@@ -133,7 +151,7 @@ func FormatText(w io.Writer, run Run) error {
 		}
 		checkLines(&s, h.Ran, h.Checks, tags)
 		if reasons := run.Policy.BreaksHost(h); len(reasons) > 0 {
-			s.add(ansiRed, iconError, "failed: "+strings.Join(reasons, ", "))
+			s.add(ansiRed, iconError, "failed: "+strings.Join(ReasonTexts(reasons), ", "))
 		}
 		flush("host "+h.Host, &s)
 	}
@@ -157,8 +175,7 @@ func checkLines(s *section, ran []string, findings []vo.CheckFinding, tags map[s
 		byRule[f.Rule] = append(byRule[f.Rule], f)
 	}
 	finding := func(f vo.CheckFinding) {
-		code, icon := levelStyle(string(f.Level))
-		s.addFinding(string(f.Level), f.Rule, f.Message, f.URL, f.Source, code, icon, findingText(f.Rule, f.Tags, f.Message, where(f)))
+		s.addFinding(textFinding{level: LevelOf(f.Level), rule: f.Rule, tags: f.Tags, message: f.Message, page: f.URL, source: f.Source, where: where(f)})
 	}
 	seen := map[string]bool{}
 	for _, id := range ran {
@@ -178,18 +195,17 @@ func checkLines(s *section, ran []string, findings []vo.CheckFinding, tags map[s
 	}
 }
 
-func shapeLines(s *section, url string, report *semanticshape.Report) {
+func shapeLines(s *section, page string, report *semanticshape.Report) {
 	for _, f := range report.Findings {
-		code, icon := levelStyle(string(f.Severity))
-		s.addFinding(string(f.Severity), f.Rule, f.Message, url, f.Source, code, icon, findingText(f.Rule, f.Tags, f.Message, f.Source))
+		s.addFinding(textFinding{level: LevelOf(f.Severity), rule: f.Rule, tags: f.Tags, message: f.Message, page: page, source: f.Source, where: f.Source})
 	}
 }
 
-func levelStyle(level string) (code, icon string) {
+func levelStyle(level Level) (code, icon string) {
 	switch level {
-	case "error":
+	case LevelError:
 		return ansiRed, iconError
-	case "warning", "warn":
+	case LevelWarn:
 		return ansiYellow, iconWarning
 	}
 	return ansiDim, iconInfo
@@ -241,17 +257,17 @@ func printSummary(out *errWriter, p painter, run Run) {
 	}
 	// parts of a row are in the order failed, skipped, passed, total; zero is left out
 	parts := func(failed, skipped, passed, total int) []string {
-		var out []string
+		var counts []string
 		if failed > 0 {
-			out = append(out, count(failed, "failed", ansiBoldRed))
+			counts = append(counts, count(failed, "failed", ansiBoldRed))
 		}
 		if skipped > 0 {
-			out = append(out, count(skipped, "skipped", ansiBoldYellow))
+			counts = append(counts, count(skipped, "skipped", ansiBoldYellow))
 		}
 		if passed > 0 {
-			out = append(out, count(passed, "passed", ansiBoldGreen))
+			counts = append(counts, count(passed, "passed", ansiBoldGreen))
 		}
-		return append(out, count(total, "total", ""))
+		return append(counts, count(total, "total", ""))
 	}
 
 	row("Pages:", parts(s.PagesFailed, s.PagesSkipped, s.PagesPassed, s.Pages)...)

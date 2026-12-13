@@ -21,8 +21,8 @@ type CrawlOptions struct {
 	ShapeRoot *semanticshape.Root
 	Checks    *sitecheck.Rules
 	// Probe are the options of the requests for the probes of Checks, which
-	// are fetched after the crawl unless the crawl visited them; Checks and
-	// Context are set by Crawl
+	// are fetched after the crawl unless the crawl visited them; Checks is
+	// set by Crawl
 	Probe ValidateOptions
 	// MaxPages stops the crawl once this many pages are done, 0 is no limit
 	MaxPages int
@@ -40,11 +40,11 @@ func Crawl(ctx context.Context, conf *config.Config, opts CrawlOptions) (results
 	c.Interval, c.Offset = idleSchedule(time.Now())
 
 	w := crawler.New(nil)
-	var chanStatus chan vo.Status
+	var chanStatus <-chan vo.Status
 	if opts.ShapeRoot != nil || opts.Checks != nil {
-		chanStatus, err = w.WalkLoaded(&c, opts.ShapeRoot, opts.Checks, nil, nil, nil, nil)
+		chanStatus, err = w.WalkLoaded(ctx, &c, opts.ShapeRoot, opts.Checks, crawler.Options{})
 	} else {
-		chanStatus, err = w.Walk(&c, nil, nil, nil, nil)
+		chanStatus, err = w.Walk(ctx, &c, crawler.Options{})
 	}
 	if err != nil {
 		w.Stop()
@@ -69,7 +69,7 @@ loop:
 			w.Stop()
 			break loop
 		case <-ticker.C:
-			st := w.GetStatus()
+			st := w.Status()
 			if time.Since(lastProgress) >= progressEvery {
 				slog.Info("crawling", "pages", len(st.Results))
 				lastProgress = time.Now()
@@ -87,19 +87,17 @@ loop:
 		startURLs = append(startURLs, strings.TrimRight(c.Target.BaseURL, "/")+p)
 	}
 	results = FromStatus(status, startURLs)
-	results = append(results, crawlProbes(ctx, results, c.Target.BaseURL, opts)...)
-	across := opts.Probe
-	across.Checks, across.Context = opts.Checks, ctx
-	checkAcrossPages(opts.Checks, results, across)
+	probe := opts.Probe
+	probe.Checks = opts.Checks
+	s := newSession(probe)
+	results = append(results, s.crawlProbes(ctx, results, c.Target.BaseURL)...)
+	s.checkAcrossPages(ctx, results)
 	return results, truncated, nil
 }
 
-// idleSchedule is a 24h interval whose first slot starts at now, so the walker
-// idles once the first cycle is complete and Stop never interrupts the requests
-// of a second one, whatever the time of day.
 // crawlProbes fetches the probes of the checks that the crawl did not visit
-func crawlProbes(ctx context.Context, crawled []PageResult, base string, opts CrawlOptions) []PageResult {
-	if opts.Checks == nil {
+func (s *session) crawlProbes(ctx context.Context, crawled []PageResult, base string) []PageResult {
+	if s.opts.Checks == nil {
 		return nil
 	}
 	seen := map[string]bool{}
@@ -107,7 +105,7 @@ func crawlProbes(ctx context.Context, crawled []PageResult, base string, opts Cr
 		seen[r.URL] = true
 	}
 	var urls []string
-	for _, probe := range opts.Checks.Probes {
+	for _, probe := range s.opts.Checks.Probes {
 		probe = ResolveProbe(base, probe)
 		if !seen[probe] {
 			seen[probe] = true
@@ -117,11 +115,12 @@ func crawlProbes(ctx context.Context, crawled []PageResult, base string, opts Cr
 	if len(urls) == 0 {
 		return nil
 	}
-	po := opts.Probe
-	po.Checks, po.Context = opts.Checks, ctx
-	return Probes(urls, po)
+	return s.fetchAll(ctx, nil, nil, urls)
 }
 
+// idleSchedule is a 24h interval whose first slot starts at now, so the walker
+// idles once the first cycle is complete and Stop never interrupts the requests
+// of a second one, whatever the time of day.
 func idleSchedule(now time.Time) (interval, offset time.Duration) {
 	y, m, d := now.Date()
 	return 24 * time.Hour, now.Sub(time.Date(y, m, d, 0, 0, 0, 0, now.Location()))
@@ -139,12 +138,12 @@ func FromStatus(st vo.Status, startURLs []string) []PageResult {
 	var results []PageResult
 	seen := map[string]bool{}
 	for key, r := range st.Results {
-		url := r.TargetURL
-		if url == "" {
-			url = key
+		target := r.TargetURL
+		if target == "" {
+			target = key
 		}
-		seen[url] = true
-		res := PageResult{URL: url, Status: r.Code, Group: r.Group, Checks: r.Checks, Ran: r.RulesRun, Hosts: r.Hosts, Subresources: r.Subresources, CrossPage: r.CrossPage, LinkSets: r.LinkSets, RefSets: r.RefSets, Start: starts[url]}
+		seen[target] = true
+		res := PageResult{URL: target, Status: r.Code, Group: r.Group, Checks: r.Checks, Ran: r.RulesRun, Hosts: r.Hosts, Subresources: r.Subresources, CrossPage: r.CrossPage, LinkSets: r.LinkSets, RefSets: r.RefSets, Start: starts[target]}
 		loadFailure := ""
 		switch {
 		case r.Error != "":
@@ -155,7 +154,7 @@ func FromStatus(st vo.Status, startURLs []string) []PageResult {
 		switch {
 		case loadFailure != "":
 			res.State, res.Reason = StateSkipped, loadFailure
-			if starts[url] {
+			if starts[target] {
 				res.State = StateError
 			}
 		case r.ValidationError != "":

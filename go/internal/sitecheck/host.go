@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"errors"
 	"fmt"
 	"net"
 	"slices"
@@ -44,10 +45,12 @@ type dialError struct{ err error }
 
 func (e dialError) Error() string { return e.err.Error() }
 
+func (e dialError) Unwrap() error { return e.err }
+
 func (r *Rules) hostRules() []*Rule {
 	var out []*Rule
-	for i := range r.List {
-		if rule := &r.List[i]; r.active(rule) && rule.hostScoped() {
+	for rule := range r.rules() {
+		if rule.hostScoped() {
 			out = append(out, rule)
 		}
 	}
@@ -72,19 +75,19 @@ func (p HostProber) Check(ctx context.Context, r *Rules, host string) Outcome {
 		return Outcome{}
 	}
 	addr, serverName := hostAddr(host)
-	conn := &probeConn{p: p, ctx: ctx, addr: addr, serverName: serverName, versions: map[uint16]handshake{}}
+	conn := &probeConn{p: p, addr: addr, serverName: serverName, versions: map[uint16]handshake{}}
 
 	var out Outcome
 	for _, rule := range rules {
 		out.Ran = append(out.Ran, rule.ID)
 		var findings []string
 		switch rule.Type {
-		case "tls":
-			findings = conn.checkTLS(rule)
-		case "certificate":
-			findings = conn.checkCertificate(rule)
-		case "proto":
-			findings = conn.checkALPN(rule)
+		case RuleTypeTLS:
+			findings = conn.checkTLS(ctx, rule)
+		case RuleTypeCertificate:
+			findings = conn.checkCertificate(ctx, rule)
+		case RuleTypeProto:
+			findings = conn.checkALPN(ctx, rule)
 		}
 		for _, f := range findings {
 			out.Findings = append(out.Findings, rule.finding(host, "%s", f))
@@ -102,19 +105,18 @@ func hostAddr(host string) (addr, serverName string) {
 
 type probeConn struct {
 	p          HostProber
-	ctx        context.Context
 	addr       string
 	serverName string
 	versions   map[uint16]handshake
 	main       *handshake
 }
 
-func (c *probeConn) handshake(minVersion, maxVersion uint16) handshake {
+func (c *probeConn) handshake(ctx context.Context, minVersion, maxVersion uint16) handshake {
 	timeout := c.p.Timeout
 	if timeout <= 0 {
 		timeout = 5 * time.Second
 	}
-	ctx, cancel := context.WithTimeout(c.ctx, timeout)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	dial := c.p.Dial
@@ -125,7 +127,7 @@ func (c *probeConn) handshake(minVersion, maxVersion uint16) handshake {
 	if err != nil {
 		return handshake{err: dialError{err}}
 	}
-	defer raw.Close()
+	defer func() { _ = raw.Close() }()
 	conn := tls.Client(raw, &tls.Config{
 		ServerName:         c.serverName,
 		MinVersion:         minVersion,
@@ -139,35 +141,35 @@ func (c *probeConn) handshake(minVersion, maxVersion uint16) handshake {
 	return handshake{state: conn.ConnectionState()}
 }
 
-func (c *probeConn) version(v uint16) handshake {
+func (c *probeConn) version(ctx context.Context, v uint16) handshake {
 	if h, ok := c.versions[v]; ok {
 		return h
 	}
-	h := c.handshake(v, v)
+	h := c.handshake(ctx, v, v)
 	c.versions[v] = h
 	return h
 }
 
 // best is the handshake that offers everything the client speaks, the one the
 // certificate and the ALPN are read from
-func (c *probeConn) best() handshake {
+func (c *probeConn) best(ctx context.Context) handshake {
 	if c.main == nil {
-		h := c.handshake(tls.VersionTLS12, tls.VersionTLS13)
+		h := c.handshake(ctx, tls.VersionTLS12, tls.VersionTLS13)
 		c.main = &h
 	}
 	return *c.main
 }
 
 func unreachable(h handshake, addr string) []string {
-	if de, ok := h.err.(dialError); ok {
+	if de, ok := errors.AsType[dialError](h.err); ok {
 		return []string{fmt.Sprintf("cannot connect to %s: %v", addr, de.err)}
 	}
 	return nil
 }
 
-func (c *probeConn) checkTLS(rule *Rule) (findings []string) {
+func (c *probeConn) checkTLS(ctx context.Context, rule *Rule) (findings []string) {
 	for _, name := range rule.Accept {
-		h := c.version(tlsVersions[name])
+		h := c.version(ctx, tlsVersions[name])
 		if msg := unreachable(h, c.addr); msg != nil {
 			return msg
 		}
@@ -176,7 +178,7 @@ func (c *probeConn) checkTLS(rule *Rule) (findings []string) {
 		}
 	}
 	for _, name := range rule.Refuse {
-		h := c.version(tlsVersions[name])
+		h := c.version(ctx, tlsVersions[name])
 		if msg := unreachable(h, c.addr); msg != nil {
 			return msg
 		}
@@ -194,8 +196,8 @@ func (c *probeConn) now() time.Time {
 	return time.Now()
 }
 
-func (c *probeConn) checkCertificate(rule *Rule) (findings []string) {
-	h := c.best()
+func (c *probeConn) checkCertificate(ctx context.Context, rule *Rule) (findings []string) {
+	h := c.best(ctx)
 	if msg := unreachable(h, c.addr); msg != nil {
 		return msg
 	}
@@ -230,8 +232,8 @@ func (c *probeConn) checkCertificate(rule *Rule) (findings []string) {
 	return findings
 }
 
-func (c *probeConn) checkALPN(rule *Rule) []string {
-	h := c.best()
+func (c *probeConn) checkALPN(ctx context.Context, rule *Rule) []string {
+	h := c.best(ctx)
 	if msg := unreachable(h, c.addr); msg != nil {
 		return msg
 	}

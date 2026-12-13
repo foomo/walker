@@ -16,7 +16,7 @@ func nestingFindings(t *testing.T, rule, nav string) ([]string, bool) {
 	pageURL, err := url.Parse("https://www.example.com/de")
 	require.NoError(t, err)
 	findings, ran := r.List[0].checkNesting(parseDoc(t, "<html><body><nav>"+nav+"</nav></body></html>"), pageURL)
-	var msgs []string
+	msgs := make([]string, 0, len(findings))
 	for _, f := range findings {
 		msgs = append(msgs, f.Message)
 	}
@@ -107,7 +107,7 @@ func TestLintNesting(t *testing.T) {
 		})
 	}
 	_, err := Load([]byte("rules:\n  - {id: a, type: nesting, select: [li], expect: path-descendant}\n"))
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	_, err = Load([]byte("rules:\n  - {id: a, type: nesting, select: [li]}\n"))
 	assert.NoError(t, err)
 }

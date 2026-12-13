@@ -134,7 +134,7 @@ func TestSelectSubresources(t *testing.T) {
 		{Page: "https://x/p/2", Refs: []vo.SubresourceRef{ref("image-format-avif", "https://x/i/c"), ref("image-format-avif", "https://x/i/a"), ref("image-status", "https://x/i/a")}},
 		{Page: "https://x/p/1", Refs: []vo.SubresourceRef{ref("image-format-avif", "https://x/i/a"), ref("image-format-avif", "https://x/i/b"), ref("image-status", "https://x/i/b")}},
 	})
-	var got []string
+	got := make([]string, 0, len(targets))
 	for _, tg := range targets {
 		got = append(got, tg.Rule+" "+tg.URL+" from "+tg.Source)
 	}

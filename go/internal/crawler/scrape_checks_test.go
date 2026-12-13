@@ -69,9 +69,8 @@ func scrapeShop(t *testing.T, rt http.RoundTripper, checks *sitecheck.Rules, bas
 	require.NoError(t, err)
 	pool := newClientPool(1, "test", false, checks != nil && checks.NeedsHTTP2())
 	pool.clients[0].client.Transport = rt
-	chanResult := make(chan scrapeResultAndClient, 1)
-	scrape(pool.clients[0], baseURL.String(), baseURL, "", nil, nil, nil, checks, nil, chanResult)
-	return (<-chanResult).result
+	s := scraper{baseURL: baseURL, checks: checks}
+	return s.scrape(t.Context(), pool.clients[0], baseURL.String()).result
 }
 
 func loadShopRules(t *testing.T) *sitecheck.Rules {
@@ -153,7 +152,7 @@ func TestClientPoolOffersHTTP2OnlyOnRequest(t *testing.T) {
 
 func TestScrapeRecordsTheHostsForTheHostRules(t *testing.T) {
 	rt := roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		resp := &http.Response{Request: req, StatusCode: 200, Header: http.Header{}, Proto: "HTTP/1.1"}
+		resp := &http.Response{Request: req, StatusCode: http.StatusOK, Header: http.Header{}, Proto: "HTTP/1.1"}
 		resp.Header.Set("Content-Type", "text/html")
 		resp.Body = io.NopCloser(strings.NewReader(`<html><body><img src="https://img.shop.test/a.jpg"><a href="https://nav.shop.test/">x</a></body></html>`))
 		return resp, nil

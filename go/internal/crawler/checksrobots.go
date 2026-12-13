@@ -1,9 +1,7 @@
 package crawler
 
 import (
-	"crypto/tls"
-	"io"
-	"net/http"
+	"context"
 	"time"
 
 	"github.com/foomo/walker/go/internal/sitecheck"
@@ -15,25 +13,12 @@ const checksRobotsTTL = 10 * time.Minute
 // about (when: robots). It is a cache of its own, apart from the one that
 // filters links, which reads the target's file once per walk.
 func newChecksRobots(agent string) *sitecheck.RobotsCache {
-	client := &http.Client{
-		Timeout:   10 * time.Second,
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
-	}
-	return sitecheck.NewRobotsCache(func(robotsURL string) (*sitecheck.Robots, error) {
-		req, err := http.NewRequest(http.MethodGet, robotsURL, nil)
+	client := newRobotsClient()
+	return sitecheck.NewRobotsCache(func(ctx context.Context, robotsURL string) (*sitecheck.Robots, error) {
+		status, body, err := fetchRobots(ctx, client, agent, robotsURL)
 		if err != nil {
 			return nil, err
 		}
-		req.Header.Set("User-Agent", agent)
-		resp, err := client.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close()
-		body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-		if err != nil {
-			return nil, err
-		}
-		return sitecheck.ParseRobots(resp.StatusCode, body)
+		return sitecheck.ParseRobots(status, body)
 	}, checksRobotsTTL)
 }

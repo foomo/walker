@@ -71,7 +71,7 @@ rules:
 
 func refsOf(t *testing.T, r *Rules, pages map[string]string) []PageRefSets {
 	t.Helper()
-	var out []PageRefSets
+	out := make([]PageRefSets, 0, len(pages))
 	for page, html := range pages {
 		out = append(out, collectRefs(t, r, page, html))
 	}
@@ -108,6 +108,7 @@ func TestReciprocal_MissingReturnReferenceIsOnThePageThatLacksIt(t *testing.T) {
 	assert.Empty(t, out["https://x.test/de/a"].Findings)
 	require.Len(t, out["https://x.test/fr/a"].Findings, 1)
 	assert.Equal(t, "https://x.test/de/a references it as fr-CH, it does not reference https://x.test/de/a back", out["https://x.test/fr/a"].Findings[0].Message)
+	assert.Equal(t, []string{"back"}, out["https://x.test/fr/a"].Ran, "a rule that ran is listed once")
 	assert.Equal(t, "back", out["https://x.test/fr/a"].Findings[0].Rule)
 }
 

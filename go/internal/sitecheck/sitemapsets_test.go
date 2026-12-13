@@ -1,6 +1,7 @@
 package sitecheck
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"strings"
@@ -163,13 +164,13 @@ func TestSitemapAgree(t *testing.T) {
 func TestCollectSitemaps(t *testing.T) {
 	r := mustLoad(t, setRules)
 	loc, _ := url.Parse("https://www.example.com/sitemap_index.xml")
-	fetch := func(u string) ([]byte, error) {
+	fetch := func(_ context.Context, u string) ([]byte, error) {
 		if strings.HasSuffix(u, "-fr.xml") {
 			return nil, assert.AnError
 		}
 		return []byte(urlset), nil
 	}
-	sets := r.CollectSitemaps([]byte(index), loc, fetch)
+	sets := r.CollectSitemaps(t.Context(), []byte(index), loc, fetch)
 	require.Len(t, sets, 2)
 	assert.Equal(t, "https://www.example.com/sitemap-de.xml", sets[0].URL)
 	assert.Len(t, sets[0].Entries, 2)
@@ -177,14 +178,14 @@ func TestCollectSitemaps(t *testing.T) {
 	assert.Equal(t, "https://www.example.com/sitemap-fr.xml", sets[1].URL)
 	assert.NotEmpty(t, sets[1].Error)
 
-	sets = r.CollectSitemaps([]byte(urlset), loc, nil)
+	sets = r.CollectSitemaps(t.Context(), []byte(urlset), loc, nil)
 	require.Len(t, sets, 1)
 	assert.Equal(t, loc.String(), sets[0].URL, "a urlset is its own set")
 
-	sets = r.CollectSitemaps([]byte("<html>"), loc, nil)
+	sets = r.CollectSitemaps(t.Context(), []byte("<html>"), loc, nil)
 	require.Len(t, sets, 1)
 	assert.Contains(t, sets[0].Error, "not a sitemap")
 
 	none := mustLoad(t, sitemapRules)
-	assert.Nil(t, none.CollectSitemaps([]byte(urlset), loc, nil), "nothing is read without a rule that compares sitemaps")
+	assert.Nil(t, none.CollectSitemaps(t.Context(), []byte(urlset), loc, nil), "nothing is read without a rule that compares sitemaps")
 }

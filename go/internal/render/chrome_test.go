@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -33,10 +34,10 @@ func TestChrome_Render(t *testing.T) {
 
 func TestChrome_Failures(t *testing.T) {
 	_, err := (&Chrome{Path: fakeChrome(t, "echo boom >&2; exit 3")}).Render(context.Background(), "https://x/", nil)
-	assert.ErrorContains(t, err, "boom")
+	require.ErrorContains(t, err, "boom")
 
 	_, err = (&Chrome{Path: fakeChrome(t, "exit 0")}).Render(context.Background(), "https://x/", nil)
-	assert.ErrorContains(t, err, "no html")
+	require.ErrorContains(t, err, "no html")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -62,7 +63,7 @@ func TestChrome_Real(t *testing.T) {
 	if os.Getenv("WALKER_TEST_CHROME") == "" {
 		t.Skip("set WALKER_TEST_CHROME=1 to run a real Chrome")
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte(`<html><body><h1>raw</h1><script>document.querySelector("h1").textContent = "hydrated " + navigator.userAgent</script></body></html>`))
 	}))
@@ -84,4 +85,39 @@ func TestChrome_Viewport(t *testing.T) {
 	got, err = (&Chrome{Path: fakeChrome(t, script)}).Render(context.Background(), "https://x/p", nil)
 	require.NoError(t, err)
 	assert.NotContains(t, string(got), "--window-size")
+}
+
+func TestChrome_DoesNotWaitForHelperProcesses(t *testing.T) {
+	t.Run("a browser that is stopped", func(t *testing.T) {
+		t.Parallel()
+		c := &Chrome{Path: fakeChrome(t, "sleep 15 &\nwait"), Timeout: 200 * time.Millisecond}
+		start := time.Now()
+		_, err := c.Render(context.Background(), "https://x/", nil)
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+		assert.Less(t, time.Since(start), 10*time.Second, "a helper that keeps the pipes open is not waited for")
+	})
+	t.Run("a browser that is done", func(t *testing.T) {
+		t.Parallel()
+		c := &Chrome{Path: fakeChrome(t, "sleep 15 &\nprintf '<html>done</html>'")}
+		start := time.Now()
+		got, err := c.Render(context.Background(), "https://x/", nil)
+		require.NoError(t, err)
+		assert.Equal(t, "<html>done</html>", string(got))
+		assert.Less(t, time.Since(start), 10*time.Second)
+	})
+}
+
+func TestCaptureKeepsTheFirstBytes(t *testing.T) {
+	c := &capture{limit: 5}
+	for _, part := range []string{"abc", "defg", "hi"} {
+		n, err := c.Write([]byte(part))
+		require.NoError(t, err)
+		assert.Equal(t, len(part), n, "the process must not see a short write")
+	}
+	assert.Equal(t, "abcde", c.buf.String())
+	assert.True(t, c.truncated)
+
+	whole := &capture{limit: 5}
+	_, _ = whole.Write([]byte("abcde"))
+	assert.False(t, whole.truncated)
 }

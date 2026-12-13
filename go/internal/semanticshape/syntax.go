@@ -2,8 +2,10 @@ package semanticshape
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -31,6 +33,23 @@ func (errs LintErrors) Error() string {
 	return strings.Join(lines, "\n")
 }
 
+// Err is errs as an error, nil if there are none
+func (errs LintErrors) Err() error {
+	if len(errs) == 0 {
+		return nil
+	}
+	return errs
+}
+
+// Unwrap lets errors.Is and errors.As find a single LintError
+func (errs LintErrors) Unwrap() []error {
+	wrapped := make([]error, len(errs))
+	for i, e := range errs {
+		wrapped[i] = e
+	}
+	return wrapped
+}
+
 // rawNode is an element of a shape file, exactly as written
 type rawNode struct {
 	name     string
@@ -50,7 +69,12 @@ func (n *rawNode) attr(key string) (string, bool) {
 }
 
 func (n *rawNode) source() string {
-	return fmt.Sprintf("%s:%d", n.file, n.line)
+	return sourceOf(n.file, n.line)
+}
+
+// sourceOf is a place in a shape file as findings and trace nodes carry it
+func sourceOf(file string, line int) string {
+	return file + ":" + strconv.Itoa(line)
 }
 
 var voidElements = map[string]bool{
@@ -61,8 +85,9 @@ var voidElements = map[string]bool{
 // parseSyntax reads a shape file with the html tokenizer, but without the
 // error recovery of the html5 parser: the tree is exactly as written, "/>"
 // closes any element and every other element has to be closed explicitly
-func parseSyntax(file string, data []byte) (doc *rawNode, errs LintErrors) {
-	doc = &rawNode{file: file, line: 1}
+func parseSyntax(file string, data []byte) (*rawNode, LintErrors) {
+	doc := &rawNode{file: file, line: 1}
+	var errs LintErrors
 	stack := []*rawNode{doc}
 	z := html.NewTokenizer(bytes.NewReader(data))
 	line := 1
@@ -72,7 +97,7 @@ func parseSyntax(file string, data []byte) (doc *rawNode, errs LintErrors) {
 		tokenLine := line
 		line += bytes.Count(raw, []byte("\n"))
 		if tt == html.ErrorToken {
-			if z.Err() != io.EOF {
+			if !errors.Is(z.Err(), io.EOF) {
 				errs = append(errs, LintError{file, tokenLine, z.Err().Error()})
 			}
 			break

@@ -1,31 +1,33 @@
 package semanticshape
 
 import (
-	"sort"
+	"cmp"
+	"slices"
 )
 
-// computeMax sets the maximum score of e and its subtree, see SPEC.md 9.2.
-// bounded is false if the maximum is infinite, which is a lint error.
-func (c *compiler) computeMax(e *element) (max int, bounded bool) {
+// computeMax sets the maximum score of e and its subtree and returns it, see
+// SPEC.md 9.2. An infinite maximum is a lint error and counts as 0, so the
+// elements around it are not reported again.
+func (c *compiler) computeMax(e *element) int {
+	var (
+		total   int
+		bounded bool
+	)
 	switch e.kind {
 	case kindChoice:
-		max, bounded = c.choiceMax(e)
+		total, bounded = c.choiceMax(e)
 	case kindSequence:
 		bounded = true
 		for _, child := range e.children {
-			m, b := c.computeMax(child)
-			max += m
-			bounded = bounded && b
+			total += c.computeMax(child)
 		}
 	default:
-		perNode, perNodeBounded := e.score, e.scorePer == "" || e.score == 0
+		perNode, perNodeBounded := e.score, e.scorePer == scorePerNode || e.score == 0
 		if e.kind == kindComp {
 			perNode, perNodeBounded = c.componentMax(e.comp), true
 		}
 		for _, child := range e.children {
-			m, b := c.computeMax(child)
-			perNode += m
-			perNodeBounded = perNodeBounded && b
+			perNode += c.computeMax(child)
 		}
 		bounded = perNodeBounded
 		e.nodeMax = perNode
@@ -36,26 +38,27 @@ func (c *compiler) computeMax(e *element) (max int, bounded bool) {
 		case e.occ.max == unbounded && (perNode > 0 || !perNodeBounded):
 			bounded = false
 		case e.occ.max != unbounded:
-			max = e.occ.max * perNode
+			total = e.occ.max * perNode
 		}
 	}
 	if e.scoreMax != unbounded {
-		if !bounded || max > e.scoreMax {
-			max = e.scoreMax
+		if !bounded || total > e.scoreMax {
+			total = e.scoreMax
 		}
 		bounded = true
 	}
 	if !bounded {
-		c.errs = append(c.errs, LintError{File: sourceFile(e.source), Line: sourceLine(e.source), Message: "the maximum score is unbounded, add score-max"})
-		max = 0
+		c.errs = append(c.errs, LintError{File: e.file, Line: e.line, Message: "the maximum score is unbounded, add score-max"})
+		total = 0
 	}
-	e.max = max
-	return max, true
+	e.max = total
+	return total
 }
 
 // choiceMax is the best combination of instances: first the minimum of every
-// component, then the most valuable ones up to their own and the choice's max
-func (c *compiler) choiceMax(e *element) (max int, bounded bool) {
+// component, then the most valuable ones up to their own and the choice's max.
+// It reports false if that combination has no limit.
+func (c *compiler) choiceMax(e *element) (int, bool) {
 	type item struct {
 		use   *element
 		per   int
@@ -81,12 +84,12 @@ func (c *compiler) choiceMax(e *element) (max int, bounded bool) {
 		}
 		return true
 	}
-	bounded = true
+	bounded := true
 	for _, it := range items {
 		take(it, it.use.occ.min)
 	}
-	sorted := append([]*item{}, items...)
-	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].per > sorted[j].per })
+	sorted := slices.Clone(items)
+	slices.SortStableFunc(sorted, func(a, b *item) int { return cmp.Compare(b.per, a.per) })
 	for _, it := range sorted {
 		remaining := unbounded
 		if it.use.occ.max != unbounded {
@@ -96,31 +99,31 @@ func (c *compiler) choiceMax(e *element) (max int, bounded bool) {
 			bounded = false
 		}
 	}
+	total := 0
 	for _, it := range items {
 		points := it.taken * it.per
 		if it.use.scoreMax != unbounded && points > it.use.scoreMax {
 			points = it.use.scoreMax
 		}
-		max += points
+		total += points
 	}
-	return max, bounded
+	return total, bounded
 }
 
 func (c *compiler) componentMax(comp *component) int {
 	switch comp.maxState {
-	case 2:
+	case maxDone:
 		return comp.max
-	case 1:
+	case maxComputing:
 		// a component containing itself - its own maximum can not count twice
 		return 0
 	}
-	comp.maxState = 1
-	max := 0
+	comp.maxState = maxComputing
+	total := 0
 	for _, e := range comp.body {
-		m, _ := c.computeMax(e)
-		max += m
+		total += c.computeMax(e)
 	}
-	comp.max = max
-	comp.maxState = 2
-	return max
+	comp.max = total
+	comp.maxState = maxDone
+	return total
 }

@@ -1,6 +1,7 @@
 package sitecheck
 
 import (
+	"context"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -30,7 +31,7 @@ func TestSitemap_Absolute(t *testing.T) {
 <url><loc>https://www.example.com/a</loc><xhtml:link rel="alternate" hreflang="fr" href="/fr/a"/></url>
 <url><loc>/b</loc></url>
 <url><loc>//www.example.com/c</loc></url></urlset>`
-	out := r.CheckSitemap([]byte(body), loc, nil)
+	out := r.CheckSitemap(t.Context(), []byte(body), loc, nil)
 	assert.Equal(t, []string{"abs"}, out.Ran)
 	assert.Equal(t, []string{
 		"xhtml:link href=/fr/a is not an absolute url",
@@ -49,17 +50,17 @@ rules:
 `, map[string]string{"expected.txt": "https://www.example.com/sitemap-de.xml\nhttps://www.example.com/sitemap-fr.xml\n"})
 	loc, _ := url.Parse("https://www.example.com/sitemap_index.xml")
 
-	out := r.CheckSitemap([]byte(index), loc, nil)
+	out := r.CheckSitemap(t.Context(), []byte(index), loc, nil)
 	assert.Empty(t, out.Findings, "the index lists exactly the expected sitemaps")
 
 	extra := `<sitemapindex><sitemap><loc>https://www.example.com/sitemap-de.xml</loc></sitemap>
 <sitemap><loc>https://www.example.com/sitemap-fr.xml</loc></sitemap>
 <sitemap><loc>https://www.example.com/sitemap-it.xml</loc></sitemap></sitemapindex>`
-	out = r.CheckSitemap([]byte(extra), loc, nil)
+	out = r.CheckSitemap(t.Context(), []byte(extra), loc, nil)
 	assert.Equal(t, []string{"loc=https://www.example.com/sitemap-it.xml is not in expected.txt"}, messages(out.Findings))
 
 	missing := `<sitemapindex><sitemap><loc>https://www.example.com/sitemap-de.xml</loc></sitemap></sitemapindex>`
-	out = r.CheckSitemap([]byte(missing), loc, nil)
+	out = r.CheckSitemap(t.Context(), []byte(missing), loc, nil)
 	assert.Equal(t, []string{"https://www.example.com/sitemap-fr.xml from expected.txt is not listed"}, messages(out.Findings))
 	assert.Equal(t, "https://www.example.com/sitemap_index.xml", out.Findings[0].URL)
 }
@@ -73,8 +74,8 @@ rules:
     require-file: expected.txt
 `, map[string]string{"expected.txt": "https://www.example.com/sitemap-de.xml\n"})
 	loc, _ := url.Parse("https://www.example.com/sitemap_index.xml")
-	fetch := func(string) ([]byte, error) { return []byte(urlset), nil }
-	out := r.CheckSitemap([]byte(index), loc, fetch)
+	fetch := func(context.Context, string) ([]byte, error) { return []byte(urlset), nil }
+	out := r.CheckSitemap(t.Context(), []byte(index), loc, fetch)
 	assert.Empty(t, out.Findings, "the sitemaps of the index are not held to the list of the index")
 }
 

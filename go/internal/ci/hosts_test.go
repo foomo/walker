@@ -47,7 +47,7 @@ func TestCheckHostsProbesTheOwnHostsOnce(t *testing.T) {
 	var asked []string
 	got := CheckHosts(context.Background(), rules, results, refusingProber(&asked))
 
-	var order []string
+	order := make([]string, 0, len(got))
 	for _, h := range got {
 		order = append(order, h.Host)
 	}
@@ -80,17 +80,17 @@ func TestCheckHostsWithoutHostRules(t *testing.T) {
 
 func TestValidatePagesCollectsTheHostsOfAPage(t *testing.T) {
 	client := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
-		resp := &http.Response{Request: req, StatusCode: 200, Header: http.Header{}, Proto: "HTTP/1.1"}
+		resp := &http.Response{Request: req, StatusCode: http.StatusOK, Header: http.Header{}, Proto: "HTTP/1.1"}
 		resp.Header.Set("Content-Type", "text/html")
 		resp.Body = io.NopCloser(strings.NewReader(`<html><body><img src="https://img.a.test/x.jpg"><script src="http://plain.a.test/x.js"></script></body></html>`))
 		return resp, nil
 	})}
-	got := ValidatePages(nil, []string{"https://www.a.test/"}, ValidateOptions{Checks: loadChecks(t, hostRules), Client: client})
+	got := ValidatePages(t.Context(), nil, []string{"https://www.a.test/"}, ValidateOptions{Checks: loadChecks(t, hostRules), Client: client})
 	require.Len(t, got, 1)
 	assert.Equal(t, []string{"img.a.test", "www.a.test"}, got[0].Hosts)
 
 	noHostRules := loadChecks(t, "rules:\n  - id: s\n    type: status\n    expect: 200\n")
-	got = ValidatePages(nil, []string{"https://www.a.test/"}, ValidateOptions{Checks: noHostRules, Client: client})
+	got = ValidatePages(t.Context(), nil, []string{"https://www.a.test/"}, ValidateOptions{Checks: noHostRules, Client: client})
 	assert.Empty(t, got[0].Hosts)
 }
 

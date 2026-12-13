@@ -1,7 +1,9 @@
 package vo
 
 import (
-	"sort"
+	"cmp"
+	"slices"
+	"strings"
 	"time"
 )
 
@@ -123,19 +125,13 @@ func BuildFolderPages(results map[string]ScrapeResult, options GraphOptions, fol
 			targetURLs = append(targetURLs, targetURL)
 		}
 	}
-	sort.Slice(targetURLs, func(i, j int) bool {
-		a, b := len(inbound[targetURLs[i]]), len(inbound[targetURLs[j]])
-		if a != b {
-			return a > b
-		}
-		return targetURLs[i] < targetURLs[j]
-	})
+	slices.SortFunc(targetURLs, mostLinkedFirst(inbound))
 	pages := FolderPages{Pages: []GraphNode{}}
 	if len(targetURLs) > maxPages {
 		pages.Dropped = len(targetURLs) - maxPages
 		targetURLs = targetURLs[:maxPages]
 	}
-	sort.Strings(targetURLs)
+	slices.Sort(targetURLs)
 	nodeOf := map[string]int{}
 	for _, targetURL := range targetURLs {
 		nodeOf[targetURL] = len(pages.Pages)
@@ -177,17 +173,11 @@ func BuildPageGraph(results map[string]ScrapeResult, options GraphOptions, page 
 	for targetURL := range neighbors {
 		targetURLs = append(targetURLs, targetURL)
 	}
-	sort.Slice(targetURLs, func(i, j int) bool {
-		a, b := len(inbound[targetURLs[i]]), len(inbound[targetURLs[j]])
-		if a != b {
-			return a > b
-		}
-		return targetURLs[i] < targetURLs[j]
-	})
+	slices.SortFunc(targetURLs, mostLinkedFirst(inbound))
 	if len(targetURLs) > maxNodes-1 {
 		targetURLs = targetURLs[:maxNodes-1]
 	}
-	sort.Strings(targetURLs)
+	slices.Sort(targetURLs)
 
 	nodeOf := map[string]int{page: 0}
 	graph.Nodes = append(graph.Nodes, pageNode(root, len(inbound[page])))
@@ -234,8 +224,15 @@ func BuildPageFolderLinks(results map[string]ScrapeResult, options GraphOptions,
 	for folder, count := range counts {
 		links = append(links, FolderLink{Folder: folder, Links: count})
 	}
-	sort.Slice(links, func(i, j int) bool { return links[i].Folder < links[j].Folder })
+	slices.SortFunc(links, func(a, b FolderLink) int { return cmp.Compare(a.Folder, b.Folder) })
 	return links
+}
+
+// mostLinkedFirst orders target urls by the number of pages linking to them
+func mostLinkedFirst(inbound map[string][]LinkSource) func(a, b string) int {
+	return func(a, b string) int {
+		return cmp.Or(cmp.Compare(len(inbound[b]), len(inbound[a])), strings.Compare(a, b))
+	}
 }
 
 func pageNode(r ScrapeResult, linkedFrom int) GraphNode {
@@ -267,11 +264,8 @@ func globalTargets(results map[string]ScrapeResult, inbound map[string][]LinkSou
 			links = append(links, GlobalLink{URL: results[target].TargetURL, LinkedFrom: len(sources)})
 		}
 	}
-	sort.Slice(links, func(i, j int) bool {
-		if links[i].LinkedFrom != links[j].LinkedFrom {
-			return links[i].LinkedFrom > links[j].LinkedFrom
-		}
-		return links[i].URL < links[j].URL
+	slices.SortFunc(links, func(a, b GlobalLink) int {
+		return cmp.Or(cmp.Compare(b.LinkedFrom, a.LinkedFrom), strings.Compare(a.URL, b.URL))
 	})
 	return global, links
 }
@@ -298,11 +292,8 @@ func edgesBetween(results map[string]ScrapeResult, nodeOf map[string]int, global
 	for k, count := range links {
 		edges = append(edges, GraphEdge{From: k.from, To: k.to, Links: count})
 	}
-	sort.Slice(edges, func(i, j int) bool {
-		if edges[i].From != edges[j].From {
-			return edges[i].From < edges[j].From
-		}
-		return edges[i].To < edges[j].To
+	slices.SortFunc(edges, func(a, b GraphEdge) int {
+		return cmp.Or(cmp.Compare(a.From, b.From), cmp.Compare(a.To, b.To))
 	})
 	return edges
 }
@@ -352,11 +343,11 @@ func folderNodes(graph *Graph, results map[string]ScrapeResult, inbound map[stri
 	for prefix := range folders {
 		prefixes = append(prefixes, prefix)
 	}
-	sort.Strings(prefixes)
+	slices.Sort(prefixes)
 	index := map[string]int{}
 	for _, prefix := range prefixes {
 		f := folders[prefix]
-		sort.Slice(f.durations, func(i, j int) bool { return f.durations[i] < f.durations[j] })
+		slices.Sort(f.durations)
 		f.node.P90 = percentile(f.durations, 0.9)
 		best := 0
 		for group, count := range f.groups {

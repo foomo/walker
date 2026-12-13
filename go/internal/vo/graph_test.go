@@ -25,7 +25,7 @@ func graphTestResults() map[string]ScrapeResult {
 
 func TestBuildGraphFolders(t *testing.T) {
 	graph := BuildGraph(graphTestResults(), GraphOptions{Depth: 1})
-	ids := []string{}
+	ids := make([]string, 0, len(graph.Nodes))
 	for _, n := range graph.Nodes {
 		ids = append(ids, n.ID)
 	}
@@ -62,7 +62,7 @@ func TestBuildFolderPages(t *testing.T) {
 	results := graphTestResults()
 	// depth 1: shop stands for the shop page and the pages below it
 	pages := BuildFolderPages(results, GraphOptions{Depth: 1}, "https://example.com/shop", 0)
-	ids := []string{}
+	ids := make([]string, 0, len(pages.Pages))
 	for _, p := range pages.Pages {
 		ids = append(ids, p.ID)
 	}
@@ -104,7 +104,7 @@ func assertEdgesValidIn(t *testing.T, nodes int, edges []GraphEdge) {
 	t.Helper()
 	for _, e := range edges {
 		assert.True(t, e.From >= 0 && e.From < nodes && e.To >= 0 && e.To < nodes, "edge %v out of range", e)
-		assert.True(t, e.Links > 0)
+		assert.Positive(t, e.Links)
 	}
 }
 
@@ -122,7 +122,7 @@ func TestBuildPageFolderLinks(t *testing.T) {
 func TestBuildPageGraph(t *testing.T) {
 	results := graphTestResults()
 	graph := BuildPageGraph(results, GraphOptions{}, "https://example.com/shop/women/y", 0)
-	ids := []string{}
+	ids := make([]string, 0, len(graph.Nodes))
 	for _, n := range graph.Nodes {
 		ids = append(ids, n.ID)
 	}

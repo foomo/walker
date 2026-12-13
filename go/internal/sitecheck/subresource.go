@@ -2,10 +2,10 @@ package sitecheck
 
 import (
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
@@ -17,14 +17,13 @@ import (
 // data: uris, fragments and anything but http(s) are left out.
 func (r *Rules) CollectSubresources(doc *goquery.Document, pageURL *url.URL) []vo.SubresourceRef {
 	var refs []vo.SubresourceRef
-	for i := range r.List {
-		rule := &r.List[i]
-		if !rule.collectsURLs() || !r.active(rule) || !rule.appliesTo(doc, pageURL) {
+	for rule := range r.rules(fetchedURLRuleTypes...) {
+		if !rule.appliesTo(doc, pageURL) {
 			continue
 		}
 		found := map[string]bool{}
-		for _, selector := range rule.Select {
-			doc.Find(selector).Each(func(_ int, s *goquery.Selection) {
+		for _, sel := range rule.selectors {
+			doc.FindMatcher(sel).Each(func(_ int, s *goquery.Selection) {
 				var raw []string
 				switch rule.Attr {
 				case "", "srcset":
@@ -46,11 +45,7 @@ func (r *Rules) CollectSubresources(doc *goquery.Document, pageURL *url.URL) []v
 				}
 			})
 		}
-		urls := make([]string, 0, len(found))
-		for u := range found {
-			urls = append(urls, u)
-		}
-		sort.Strings(urls)
+		urls := slices.Sorted(maps.Keys(found))
 		declared := rule.declaredSizes(doc)
 		for _, u := range urls {
 			refs = append(refs, vo.SubresourceRef{Rule: rule.ID, URL: u, Declared: declared})
@@ -126,11 +121,7 @@ type SubresourceTarget struct {
 // FetchKey is the same for targets that need the same response: the url and
 // the request headers.
 func (t SubresourceTarget) FetchKey() string {
-	names := make([]string, 0, len(t.Headers))
-	for name := range t.Headers {
-		names = append(names, name)
-	}
-	slices.Sort(names)
+	names := slices.Sorted(maps.Keys(t.Headers))
 	var b strings.Builder
 	b.WriteString(t.URL)
 	for _, name := range names {
@@ -163,14 +154,10 @@ func (r *Rules) SelectSubresources(pages []PageRefs) []SubresourceTarget {
 	for i := range r.List {
 		rule := &r.List[i]
 		byURL := sources[rule.ID]
-		if !rule.collectsURLs() || len(byURL) == 0 {
+		if !slices.Contains(fetchedURLRuleTypes, rule.Type) || len(byURL) == 0 {
 			continue
 		}
-		urls := make([]string, 0, len(byURL))
-		for u := range byURL {
-			urls = append(urls, u)
-		}
-		sort.Strings(urls)
+		urls := slices.Sorted(maps.Keys(byURL))
 		if rule.Sample > 0 && len(urls) > rule.Sample {
 			urls = urls[:rule.Sample]
 		}
@@ -197,22 +184,35 @@ func (rule *Rule) requestHeaders() http.Header {
 // The findings are about t.URL, also if the response came after redirects.
 func (t SubresourceTarget) CheckSubresource(ev vo.ResponseEvidence, body []byte) []vo.CheckFinding {
 	switch t.rule.Check {
-	case "canonical":
+	case CheckTypeCanonical:
 		return t.located(t.rule.checkCanonical(t.URL, ev, body))
-	case "image":
+	case CheckTypeImage:
 		return t.located(t.rule.checkImage(t.URL, ev, body, t.Declared))
-	case "font-display":
+	case CheckTypeFontDisplay:
 		return t.located(t.rule.checkFontDisplay(t.URL, ev, body))
-	case "indexable":
+	case CheckTypeIndexable:
 		return t.located(t.rule.checkIndexable(t.URL, ev, body))
 	}
-	findings, _ := t.rule.evaluate(t.rule.Check, ev)
+	findings, _ := t.rule.evaluate(RuleType(t.rule.Check), ev)
 	return t.located(findings)
 }
 
+// answered is the final hop of a request the rule applies to, if it is a 2xx
+func (rule *Rule) answered(ev vo.ResponseEvidence) (vo.Hop, bool) {
+	if len(ev.Hops) == 0 || len(rule.hops(ev)) == 0 {
+		return vo.Hop{}, false
+	}
+	final := ev.Hops[len(ev.Hops)-1]
+	return final, is2xx(final.Status)
+}
+
+func is2xx(status int) bool { return status >= 200 && status <= 299 }
+
+func contentTypeOf(h vo.Hop) string { return first(h.Headers["Content-Type"]) }
+
 // NeedsBody reports whether the check reads the response body.
 func (t SubresourceTarget) NeedsBody() bool {
-	return slices.Contains([]string{"canonical", "image", "font-display", "indexable"}, t.rule.Check)
+	return slices.Contains(bodyCheckTypes, t.rule.Check)
 }
 
 // Failed is the finding for a subresource that could not be fetched.
@@ -225,8 +225,4 @@ func (t SubresourceTarget) located(findings []vo.CheckFinding) []vo.CheckFinding
 		findings[i].URL, findings[i].Source = t.URL, t.Source
 	}
 	return findings
-}
-
-func (rule *Rule) collectsURLs() bool {
-	return rule.Type == "subresource" || rule.Type == "robots"
 }

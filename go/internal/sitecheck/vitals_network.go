@@ -3,9 +3,10 @@ package sitecheck
 import (
 	"fmt"
 	"html"
+	"maps"
 	"net/url"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 
 	"github.com/foomo/walker/go/internal/vo"
@@ -23,7 +24,7 @@ type NetworkRequest struct {
 	Preload bool
 }
 
-func (r *Rule) requestIgnored(u string) bool { return ignored(u, r.Ignore) }
+func (rule *Rule) requestIgnored(u string) bool { return ignored(u, rule.Ignore) }
 
 func plural(n int, one, many string) string {
 	if n == 1 {
@@ -43,9 +44,9 @@ func originOf(raw string) (origin string, host string, ok bool) {
 // originAllowed says whether a request may go to the origin: an allow-origins
 // entry with a scheme is the origin itself, any other a host glob (the port
 // does not count, `*.example.com` does not cover `example.com`).
-func (r *Rule) originAllowed(origin, host string) bool {
+func (rule *Rule) originAllowed(origin, host string) bool {
 	var hosts []string
-	for _, entry := range r.AllowOrigins {
+	for _, entry := range rule.AllowOrigins {
 		if strings.Contains(entry, "://") {
 			if strings.EqualFold(strings.TrimRight(entry, "/"), origin) {
 				return true
@@ -86,12 +87,8 @@ func (t PageTarget) checkOrigins(runs []Metrics) []vo.CheckFinding {
 			}
 		}
 	}
-	origins := make([]string, 0, len(found))
-	for origin := range found {
-		origins = append(origins, origin)
-	}
-	sort.Strings(origins)
-	var out []vo.CheckFinding
+	origins := slices.Sorted(maps.Keys(found))
+	out := make([]vo.CheckFinding, 0, len(origins))
 	for _, origin := range origins {
 		s := found[origin]
 		out = append(out, t.rule.finding(t.URL, "request to origin %s, which is not in allow-origins (%s, first %s)", origin, plural(s.count, "request", "requests"), s.first))
@@ -120,11 +117,7 @@ func (t PageTarget) checkDuplicates(runs []Metrics) []vo.CheckFinding {
 	if len(most) <= *t.rule.MaxDuplicateDownloads {
 		return nil
 	}
-	urls := make([]string, 0, len(most))
-	for u := range most {
-		urls = append(urls, u)
-	}
-	sort.Strings(urls)
+	urls := slices.Sorted(maps.Keys(most))
 	var out []vo.CheckFinding
 	for _, u := range urls {
 		out = append(out, t.rule.finding(t.URL, "%s was downloaded %d times", u, most[u]))
@@ -143,15 +136,15 @@ func snippetSrc(snippet string) (src string, cut bool) {
 		return "", false
 	}
 	src = html.UnescapeString(m[1])
-	if strings.HasSuffix(src, "…") {
-		return strings.TrimSuffix(src, "…"), true
+	if before, ok := strings.CutSuffix(src, "…"); ok {
+		return before, true
 	}
 	return src, false
 }
 
 func trimFragment(u string) string {
-	if i := strings.IndexByte(u, '#'); i >= 0 {
-		return u[:i]
+	if before, _, ok := strings.Cut(u, "#"); ok {
+		return before
 	}
 	return u
 }
@@ -194,7 +187,7 @@ func (t PageTarget) checkPreloaded(runs []Metrics) []vo.CheckFinding {
 		}
 		listed := "nothing is preloaded"
 		if len(preloaded) > 0 {
-			sort.Strings(preloaded)
+			slices.Sort(preloaded)
 			listed = "preloaded: " + strings.Join(preloaded, ", ")
 		}
 		shown := src

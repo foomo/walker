@@ -3,7 +3,6 @@ package sitecheck
 import (
 	"net/http"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -92,10 +91,6 @@ func collect[T any](runs []Metrics, get func(Metrics) T) []T {
 	return out
 }
 
-func maxOf[T ~int64 | ~float64](values []T) T {
-	return slices.Max(values)
-}
-
 func shortDuration(d time.Duration) string { return d.Round(time.Millisecond).String() }
 
 func number(v float64, decimals int) string {
@@ -125,7 +120,7 @@ func (t PageTarget) Summary(runs []Metrics) vo.WebVitals {
 	out.TBT = medianOf(collect(runs, func(m Metrics) time.Duration { return m.TBT }))
 	out.CLS = medianOf(collect(runs, func(m Metrics) float64 { return m.CLS }))
 	out.Score = medianOf(collect(runs, func(m Metrics) float64 { return m.Score }))
-	out.LongestTask = maxOf(collect(runs, func(m Metrics) time.Duration { return m.LongestTask }))
+	out.LongestTask = slices.Max(collect(runs, func(m Metrics) time.Duration { return m.LongestTask }))
 	for _, m := range runs {
 		if m.LCPElement != nil {
 			out.LCPElement = *m.LCPElement
@@ -165,7 +160,7 @@ func (t PageTarget) CheckVitals(runs []Metrics) []vo.CheckFinding {
 		}
 	}
 	if rule.MaxLCPWorst != nil && !missing("largest-contentful-paint") {
-		if got := maxOf(collect(runs, func(m Metrics) time.Duration { return m.LCP })); got > *rule.MaxLCPWorst {
+		if got := slices.Max(collect(runs, func(m Metrics) time.Duration { return m.LCP })); got > *rule.MaxLCPWorst {
 			add("LCP %s in the slowest of %d runs, at most %s (%s)", shortDuration(got), len(runs), shortDuration(*rule.MaxLCPWorst), ff)
 		}
 	}
@@ -190,7 +185,7 @@ func (t PageTarget) CheckVitals(runs []Metrics) []vo.CheckFinding {
 		}
 	}
 	if rule.MaxTask != nil && !missing("long-tasks") {
-		if got := maxOf(collect(runs, func(m Metrics) time.Duration { return m.LongestTask })); got > *rule.MaxTask {
+		if got := slices.Max(collect(runs, func(m Metrics) time.Duration { return m.LongestTask })); got > *rule.MaxTask {
 			add("longest task %s, at most %s (%s)", shortDuration(got), shortDuration(*rule.MaxTask), ff)
 		}
 	}
@@ -212,7 +207,7 @@ func (t PageTarget) CheckVitals(runs []Metrics) []vo.CheckFinding {
 			for _, shift := range m.Shifts {
 				for _, re := range rule.shiftForbidRe {
 					key := shift.Selector + "\x00" + re.String()
-					if seen[key] || !(re.MatchString(shift.Selector) || re.MatchString(shift.Snippet)) {
+					if seen[key] || (!re.MatchString(shift.Selector) && !re.MatchString(shift.Snippet)) {
 						continue
 					}
 					seen[key] = true
@@ -254,7 +249,7 @@ func (t PageTarget) checkLCPElement(runs []Metrics) []vo.CheckFinding {
 		out = append(out, rule.finding(t.URL, "no LCP element was reported"))
 	}
 	if len(selectors) > 1 {
-		sort.Strings(selectors)
+		slices.Sort(selectors)
 		out = append(out, rule.finding(t.URL, "LCP element differs between runs: %s", strings.Join(selectors, ", ")))
 	}
 	return out

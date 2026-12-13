@@ -35,13 +35,21 @@ func TestNormalizeFoldMode(t *testing.T) {
 
 func TestSourceRawKeepsWhitespace(t *testing.T) {
 	doc := parseDoc(t, "<html><head><title>a  b</title></head></html>")
-	assert.Equal(t, "a b", Source{Select: "title", Text: true}.values(doc, true)[0].raw)
-	assert.Equal(t, "a  b", Source{Select: "title", Text: true, Raw: true}.values(doc, true)[0].raw)
+	assert.Equal(t, "a b", compiledSource(t, Source{Select: "title", Text: true}).values(doc, true)[0].raw)
+	assert.Equal(t, "a  b", compiledSource(t, Source{Select: "title", Text: true, Raw: true}).values(doc, true)[0].raw)
+}
+
+func compiledSource(t *testing.T, s Source) Source {
+	t.Helper()
+	var ok bool
+	s.sel, ok = compileSelector(s.selector())
+	require.True(t, ok)
+	return s
 }
 
 func TestSourceMap(t *testing.T) {
 	doc := parseDoc(t, `<html><head><meta name="a" content="https://schema.org/OutOfStock"><meta name="a" content="https://schema.org/InStock"></head></html>`)
-	s := Source{Select: "meta[name=a]", Attr: "content", Map: map[string]string{"https://schema.org/OutOfStock": "out of stock"}}
+	s := compiledSource(t, Source{Select: "meta[name=a]", Attr: "content", Map: map[string]string{"https://schema.org/OutOfStock": "out of stock"}})
 	var got []string
 	for _, v := range s.values(doc, true) {
 		got = append(got, v.raw)

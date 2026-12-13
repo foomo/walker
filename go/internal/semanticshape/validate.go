@@ -1,11 +1,13 @@
 package semanticshape
 
 import (
+	"cmp"
 	"fmt"
-	"sort"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
+	"github.com/foomo/walker/go/internal/htmlnode"
 	"golang.org/x/net/html"
 )
 
@@ -33,7 +35,7 @@ func (r *Root) validate(group string, htmlBytes []byte, trace bool) (*Report, *T
 	}
 	var root *TraceNode
 	if trace {
-		root = &TraceNode{Kind: "page", Label: s.path, Source: strings.TrimPrefix(s.path, "/") + FileSuffix, Max: s.max, Found: true}
+		root = &TraceNode{Kind: traceKindPage, Label: s.path, Source: strings.TrimPrefix(s.path, "/") + FileSuffix, Max: s.max, Found: true}
 		v.trace = root
 	}
 	for _, inst := range p.ambiguous {
@@ -41,8 +43,12 @@ func (r *Root) validate(group string, htmlBytes []byte, trace bool) (*Report, *T
 		for i, comp := range inst.ambiguous {
 			paths[i] = comp.path
 		}
-		v.add(scope{}, SeverityError, v.penaltyFor(SeverityError, -1), "component-ambiguous", "", inst.node, "",
-			"matches the selectors of "+strings.Join(paths, ", ")+" - narrow a selector or add a marker")
+		v.add(scope{}, inst.node, Finding{
+			Severity: SeverityError,
+			Penalty:  v.penaltyFor(SeverityError, unset),
+			Rule:     "component-ambiguous",
+			Message:  "matches the selectors of " + strings.Join(paths, ", ") + " - narrow a selector or add a marker",
+		})
 	}
 	points, scores := v.validateElements(p.doc, s.elements, "", false, scope{})
 	if r.filter == nil {
@@ -80,33 +86,28 @@ type scope struct {
 	ldRoot    *html.Node // nil = page wide
 }
 
-func (v *validator) add(sc scope, sev Severity, penalty int, rule, path string, n *html.Node, source, message string) {
+// add reports f about the page node n, nil for none. The scope and the current
+// element complete it: tags, component, locator and the ceiling of the severity.
+func (v *validator) add(sc scope, n *html.Node, f Finding) {
 	tags, reports := v.current()
 	if !reports {
 		return
 	}
-	f := &Finding{
-		Tags:      tags,
-		Severity:  capSeverity(sev, sc.ceiling),
-		Penalty:   penalty,
-		Rule:      rule,
-		Path:      path,
-		Message:   message,
-		Component: sc.component,
-		Source:    source,
-	}
+	f.Tags = tags
+	f.Severity = capSeverity(f.Severity, sc.ceiling)
+	f.Component = sc.component
 	if n != nil {
-		f.Locator = locator(n)
+		f.Locator = htmlnode.Locator(n)
 	}
-	v.report.Findings = append(v.report.Findings, f)
+	v.report.Findings = append(v.report.Findings, &f)
 	if v.trace != nil {
-		v.trace.Findings = append(v.trace.Findings, f)
+		v.trace.Findings = append(v.trace.Findings, &f)
 	}
 }
 
 // penaltyFor is the explicit penalty or the default of the severity
 func (v *validator) penaltyFor(sev Severity, explicit int) int {
-	if explicit >= 0 {
+	if explicit != unset {
 		return explicit
 	}
 	return v.shape.settings.penalties[sev]
@@ -135,7 +136,13 @@ func indexed(label string, i, count int) string {
 	return label
 }
 
-func (v *validator) validateElements(ctx *html.Node, elements []*element, path string, open bool, sc scope) (points int, scores []*ScoreNode) {
+// validateElements validates the elements in container and returns the points
+// they earn with their score nodes
+func (v *validator) validateElements(container *html.Node, elements []*element, path string, open bool, sc scope) (int, []*ScoreNode) {
+	var (
+		points int
+		scores []*ScoreNode
+	)
 	componentContext := false
 	for _, e := range elements {
 		var (
@@ -145,12 +152,12 @@ func (v *validator) validateElements(ctx *html.Node, elements []*element, path s
 		switch e.kind {
 		case kindChoice, kindSequence:
 			componentContext = true
-			p, s = v.validateContentModel(ctx, e, path, sc)
+			p, s = v.validateContentModel(container, e, path, sc)
 		case kindLD:
-			p, s = v.validateLD(ctx, e, path, sc)
+			p, s = v.validateLD(container, e, path, sc)
 		default:
 			componentContext = componentContext || e.kind == kindComp
-			p, s = v.validateMatches(ctx, e, path, sc)
+			p, s = v.validateMatches(container, e, path, sc)
 		}
 		points += p
 		if s.Max > 0 {
@@ -158,21 +165,27 @@ func (v *validator) validateElements(ctx *html.Node, elements []*element, path s
 		}
 	}
 	if componentContext {
-		v.checkClosed(ctx, elements, path, open, sc)
+		v.checkClosed(container, elements, path, open, sc)
 	}
 	return points, scores
 }
 
 // checkOccurrence reports missing nodes and returns the nodes that count -
 // the first max ones. Surplus nodes are reported by reportSurplus.
-func (v *validator) checkOccurrence(ctx *html.Node, e *element, nodes []*html.Node, path string, sc scope, rule string) []*html.Node {
+func (v *validator) checkOccurrence(container *html.Node, e *element, nodes []*html.Node, path string, sc scope, rule string) []*html.Node {
 	n := len(nodes)
 	if e.occ.max != unbounded && n > e.occ.max {
 		return nodes[:e.occ.max]
 	}
 	if n < e.occ.min {
-		v.add(sc, e.severity, v.charge(e, v.penaltyFor(e.severity, e.penalty)*(e.occ.min-n), nil), rule, joinPath(path, e.label), ctx, e.source,
-			fmt.Sprintf("got %d, expected %s", n, e.occ))
+		v.add(sc, container, Finding{
+			Severity: e.severity,
+			Penalty:  v.charge(e, v.penaltyFor(e.severity, e.penalty)*(e.occ.min-n), nil),
+			Rule:     rule,
+			Path:     joinPath(path, e.label),
+			Source:   e.source(),
+			Message:  fmt.Sprintf("got %d, expected %s", n, e.occ),
+		})
 	}
 	return nodes
 }
@@ -188,9 +201,16 @@ func (v *validator) reportSurplus(e *element, nodes []*html.Node, path string, s
 	message := fmt.Sprintf("got %d, expected %s", n, e.occ)
 	for i := e.occ.max; i < n; i++ {
 		segment := indexed(e.label, i, n)
-		mt := v.enter("match", segment, joinPath(path, segment), e.source, "", 0)
+		mt := v.enter(TraceNode{Kind: traceKindMatch, Label: segment, Path: joinPath(path, segment), Source: e.source()})
 		mt.match(nodes[i])
-		v.add(sc, e.severity, v.charge(e, v.penaltyFor(e.severity, e.penalty), &budget), rule, joinPath(path, segment), nodes[i], e.source, message)
+		v.add(sc, nodes[i], Finding{
+			Severity: e.severity,
+			Penalty:  v.charge(e, v.penaltyFor(e.severity, e.penalty), &budget),
+			Rule:     rule,
+			Path:     joinPath(path, segment),
+			Source:   e.source(),
+			Message:  message,
+		})
 		v.leave(mt)
 	}
 }
@@ -211,16 +231,16 @@ func (v *validator) charge(e *element, penalty int, budget *int) int {
 	return penalty
 }
 
-func (v *validator) validateMatches(ctx *html.Node, e *element, path string, sc scope) (int, *ScoreNode) {
+func (v *validator) validateMatches(container *html.Node, e *element, path string, sc scope) (int, *ScoreNode) {
 	defer v.push(e)()
-	nodes := v.page.candidates(ctx, e)
+	nodes := v.page.candidates(container, e)
 	tn := v.enterElement(e, path)
 	defer v.leave(tn)
-	counted := v.checkOccurrence(ctx, e, nodes, path, sc, "occurrence")
+	counted := v.checkOccurrence(container, e, nodes, path, sc, "occurrence")
 	tn.match(nodes...)
-	tn.context(ctx)
+	tn.context(container)
 	if e.kind != kindSelector {
-		tn.via(ctx, e.skip, nodes)
+		tn.via(container, e.skip, nodes)
 	}
 	score := &ScoreNode{Path: joinPath(path, e.label), Max: e.max}
 	total := 0
@@ -236,7 +256,7 @@ func (v *validator) validateMatches(ctx *html.Node, e *element, path string, sc 
 		// with more than one match every match gets its own trace node
 		mt := tn
 		if len(nodes) > 1 {
-			mt = v.enter("match", indexed(e.label, i, len(nodes)), nodePath, e.source, "", e.nodeMax)
+			mt = v.enter(TraceNode{Kind: traceKindMatch, Label: indexed(e.label, i, len(nodes)), Path: nodePath, Source: e.source(), Max: e.nodeMax})
 			mt.match(n)
 		}
 		points := 0
@@ -277,7 +297,7 @@ func (v *validator) duplicates(nodes []*html.Node, e *element) map[*html.Node][]
 		}
 		seen := map[string]int{}
 		for _, n := range nodes {
-			val, _ := attr(n, ar.attr)
+			val := htmlnode.Attr(n, ar.attr)
 			if seen[val] > ar.unique.maxDuplicates {
 				if out == nil {
 					out = map[*html.Node][]duplicate{}
@@ -295,22 +315,35 @@ func (v *validator) checkNode(n *html.Node, e *element, path string, sc scope, d
 	ok := true
 	if !e.text.empty() {
 		for _, f := range e.text.check(v.page.text(n)) {
-			v.add(sc, e.severity, v.penaltyFor(e.severity, e.penalty), f.rule, path, n, e.source, f.message)
+			v.add(sc, n, Finding{
+				Severity: e.severity,
+				Penalty:  v.penaltyFor(e.severity, e.penalty),
+				Rule:     f.rule,
+				Path:     path,
+				Source:   e.source(),
+				Message:  f.message,
+			})
 			ok = false
 		}
 	}
 	for _, ar := range e.attrRules {
-		val, _ := attr(n, ar.attr)
-		failed, messages := ar.failures(val)
+		failed, messages := ar.failures(htmlnode.Attr(n, ar.attr))
 		sev, penalty := e.severity, e.penalty
 		if ar.severity != "" {
 			sev = ar.severity
 		}
-		if ar.penalty >= 0 {
+		if ar.penalty != unset {
 			penalty = ar.penalty
 		}
 		for i, check := range failed {
-			v.add(sc, sev, v.penaltyFor(sev, penalty), "attr:"+check.name, path+"@"+ar.attr, n, e.source, messages[i])
+			v.add(sc, n, Finding{
+				Severity: sev,
+				Penalty:  v.penaltyFor(sev, penalty),
+				Rule:     "attr:" + check.name,
+				Path:     path + "@" + ar.attr,
+				Source:   e.source(),
+				Message:  messages[i],
+			})
 			ok = false
 		}
 	}
@@ -319,10 +352,17 @@ func (v *validator) checkNode(n *html.Node, e *element, path string, sc scope, d
 		if d.rule.severity != "" {
 			sev = d.rule.severity
 		}
-		if d.rule.penalty >= 0 {
+		if d.rule.penalty != unset {
 			penalty = d.rule.penalty
 		}
-		v.add(sc, sev, v.penaltyFor(sev, penalty), "attr:unique", path+"@"+d.rule.attr, n, e.source, fmt.Sprintf("duplicate value %q", d.value))
+		v.add(sc, n, Finding{
+			Severity: sev,
+			Penalty:  v.penaltyFor(sev, penalty),
+			Rule:     "attr:unique",
+			Path:     path + "@" + d.rule.attr,
+			Source:   e.source(),
+			Message:  fmt.Sprintf("duplicate value %q", d.value),
+		})
 		ok = false
 	}
 	return ok
@@ -330,16 +370,23 @@ func (v *validator) checkNode(n *html.Node, e *element, path string, sc scope, d
 
 func (v *validator) ownPoints(n *html.Node, e *element) int {
 	switch e.scorePer {
-	case "words":
+	case scorePerWords:
 		return e.score * (len(strings.Fields(v.page.text(n))) / e.scoreUnit)
-	case "chars":
+	case scorePerChars:
 		return e.score * (utf8.RuneCountInString(v.page.text(n)) / e.scoreUnit)
 	}
 	return e.score
 }
 
 func (v *validator) validateInstance(n *html.Node, use *element, path string, sc scope) (int, *ScoreNode) {
-	tn := v.enter("component", path[strings.LastIndex(path, "/")+1:], path, use.source, use.rules, use.comp.max)
+	tn := v.enter(TraceNode{
+		Kind:   traceKindComponent,
+		Label:  path[strings.LastIndex(path, "/")+1:],
+		Path:   path,
+		Source: use.source(),
+		Rules:  use.rules,
+		Max:    use.comp.max,
+	})
 	defer v.leave(tn)
 	tn.match(n)
 	inner := scope{component: use.comp.path, ceiling: sc.ceiling, ldRoot: n}
@@ -356,7 +403,7 @@ func (v *validator) validateInstance(n *html.Node, use *element, path string, sc
 }
 
 // validateContentModel validates a val:choice or val:sequence
-func (v *validator) validateContentModel(ctx *html.Node, e *element, path string, sc scope) (int, *ScoreNode) {
+func (v *validator) validateContentModel(container *html.Node, e *element, path string, sc scope) (int, *ScoreNode) {
 	type found struct {
 		node *html.Node
 		use  int
@@ -368,9 +415,9 @@ func (v *validator) validateContentModel(ctx *html.Node, e *element, path string
 	var all []found
 	counted := map[*html.Node]bool{}
 	for i, use := range e.children {
-		nodes := v.page.candidates(ctx, use)
+		nodes := v.page.candidates(container, use)
 		popUse := v.push(use)
-		for _, n := range v.checkOccurrence(ctx, use, nodes, path, sc, "occurrence") {
+		for _, n := range v.checkOccurrence(container, use, nodes, path, sc, "occurrence") {
 			counted[n] = true
 		}
 		v.reportSurplus(use, nodes, path, sc, "occurrence")
@@ -380,18 +427,18 @@ func (v *validator) validateContentModel(ctx *html.Node, e *element, path string
 		}
 	}
 	order := v.page.order
-	sort.SliceStable(all, func(i, j int) bool { return order[all[i].node] < order[all[j].node] })
+	slices.SortStableFunc(all, func(a, b found) int { return cmp.Compare(order[a.node], order[b.node]) })
 	nodes := make([]*html.Node, len(all))
 	for i, f := range all {
 		nodes[i] = f.node
 	}
 	tn.match(nodes...)
-	tn.context(ctx)
+	tn.context(container)
 	if len(e.children) > 0 {
-		tn.via(ctx, e.children[0].skip, nodes)
+		tn.via(container, e.children[0].skip, nodes)
 	}
 	inTotal := map[*html.Node]bool{}
-	for _, n := range v.checkOccurrence(ctx, e, nodes, path, sc, "occurrence") {
+	for _, n := range v.checkOccurrence(container, e, nodes, path, sc, "occurrence") {
 		inTotal[n] = true
 	}
 	v.reportSurplus(e, nodes, path, sc, "occurrence")
@@ -399,8 +446,14 @@ func (v *validator) validateContentModel(ctx *html.Node, e *element, path string
 		last := -1
 		for _, f := range all {
 			if f.use < last {
-				v.add(sc, e.severity, v.penaltyFor(e.severity, e.penalty), "component-order", f.path, f.node, e.source,
-					fmt.Sprintf("%s comes after %s", e.children[f.use].label, e.children[last].label))
+				v.add(sc, f.node, Finding{
+					Severity: e.severity,
+					Penalty:  v.penaltyFor(e.severity, e.penalty),
+					Rule:     "component-order",
+					Path:     f.path,
+					Source:   e.source(),
+					Message:  fmt.Sprintf("%s comes after %s", e.children[f.use].label, e.children[last].label),
+				})
 				continue
 			}
 			last = f.use
@@ -433,7 +486,7 @@ func (v *validator) validateContentModel(ctx *html.Node, e *element, path string
 }
 
 // checkClosed reports component instances in a component context that it does not use
-func (v *validator) checkClosed(ctx *html.Node, elements []*element, path string, open bool, sc scope) {
+func (v *validator) checkClosed(container *html.Node, elements []*element, path string, open bool, sc scope) {
 	allowed := map[*component]bool{}
 	var (
 		skip   *wildcard
@@ -449,10 +502,10 @@ func (v *validator) checkClosed(ctx *html.Node, elements []*element, path string
 		}
 		for _, use := range uses {
 			allowed[use.comp] = true
-			skip, source = use.skip, use.source
+			skip, source = use.skip, use.source()
 		}
 	}
-	instances := v.page.instancesIn(ctx, skip)
+	instances := v.page.instancesIn(container, skip)
 	counts := map[string]int{}
 	for _, inst := range instances {
 		if inst.comp != nil {
@@ -468,13 +521,20 @@ func (v *validator) checkClosed(ctx *html.Node, elements []*element, path string
 		segment := indexed(l, seen[l], counts[l])
 		p := joinPath(path, segment)
 		seen[l]++
-		tn := v.enter("component", segment, p, source, "", 0)
+		tn := v.enter(TraceNode{Kind: traceKindComponent, Label: segment, Path: p, Source: source})
 		tn.match(inst.node)
 		sev := SeverityError
 		if open {
 			sev = SeverityInfo
 		}
-		v.add(sc, sev, v.penaltyFor(sev, -1), "component-not-allowed", p, inst.node, source, l+" is not used in this context")
+		v.add(sc, inst.node, Finding{
+			Severity: sev,
+			Penalty:  v.penaltyFor(sev, unset),
+			Rule:     "component-not-allowed",
+			Path:     p,
+			Source:   source,
+			Message:  l + " is not used in this context",
+		})
 		v.leave(tn)
 	}
 }

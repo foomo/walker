@@ -1,22 +1,12 @@
 package reports
 
-import (
-	"io"
-
-	"github.com/foomo/walker/go/internal/vo"
-)
-
-func reportValidations(status vo.Status, w io.Writer, filter scrapeResultFilter) {
-	printh, println, _ := printers(w)
-	printh("validations")
-	for _, r := range status.Results {
-		if filter != nil && filter(r) == false {
-			continue
-		}
+func reportValidations(p printer, s selection) {
+	p.header("validations")
+	for _, r := range s.results {
 		if len(r.Validations) > 0 {
-			println(r.TargetURL)
+			p.line(r.TargetURL)
 			for _, v := range r.Validations {
-				println("	", v.Group, v.Level, v.Message)
+				p.line("\t", v.Group, v.Level, v.Message)
 			}
 		}
 	}

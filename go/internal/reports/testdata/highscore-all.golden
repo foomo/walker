@@ -1,0 +1,21 @@
+STATUS running - no scrape cycle running, last cycle completed at 2026-10-10T14:10:00Z
+next cycle at 2026-10-10T15:00:00Z
+
+STATUS complete
+=============================================================================
+cycle started at 2026-10-10T14:00:00Z completed at 2026-10-10T14:10:00Z took 10m0s
+scheduled 2026-10-10T14:00:00Z deadline 2026-10-10T15:00:00Z
+
+high score
+-----------------------------------------------------------------------------
+0 404 http://example.com/gone 15ms
+1 200 http://example.com/ 40ms
+2 200 http://example.com/shop/c 90ms
+3 200 http://example.com/shop 120ms
+4 200 http://example.com/shop/a 260ms
+5 200 http://example.com/old 310ms
+6 200 http://example.com/shop/b 700ms
+7 500 http://example.com/broken 3.5s
+8 0 http://example.com/shop/timeout 10s
+
+

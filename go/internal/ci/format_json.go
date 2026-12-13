@@ -118,7 +118,7 @@ func FormatJSON(w io.Writer, run Run) error {
 			State:    r.State,
 			Reason:   r.Reason,
 			Failed:   len(reasons) > 0,
-			Reasons:  append([]string{}, reasons...),
+			Reasons:  append([]string{}, ReasonTexts(reasons)...),
 			Findings: []jsonFinding{},
 			Probe:    r.Probe,
 			Vitals:   jsonVitalsOf(r.Vitals),

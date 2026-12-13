@@ -21,7 +21,7 @@ func offset(text string, pos position) int {
 	units := 0
 	for i < len(text) && text[i] != '\n' && units < pos.Character {
 		r, size := utf8.DecodeRuneInString(text[i:])
-		units += len(utf16.Encode([]rune{r}))
+		units += utf16.RuneLen(r)
 		i += size
 	}
 	return i
@@ -29,21 +29,18 @@ func offset(text string, pos position) int {
 
 // positionOf converts a byte offset to an lsp position
 func positionOf(text string, off int) position {
-	if off > len(text) {
-		off = len(text)
+	before := text[:min(off, len(text))]
+	lineStart := strings.LastIndexByte(before, '\n') + 1
+	return position{Line: strings.Count(before, "\n"), Character: utf16Len(before[lineStart:])}
+}
+
+// utf16Len is the length of s in utf-16 code units, the unit of lsp positions
+func utf16Len(s string) int {
+	units := 0
+	for _, r := range s {
+		units += utf16.RuneLen(r)
 	}
-	pos := position{}
-	lineStart := 0
-	for i := 0; i < off; i++ {
-		if text[i] == '\n' {
-			pos.Line++
-			lineStart = i + 1
-		}
-	}
-	for _, r := range text[lineStart:off] {
-		pos.Character += len(utf16.Encode([]rune{r}))
-	}
-	return pos
+	return units
 }
 
 // lineRange is the range of a whole line, 1 based as in LintError
@@ -56,8 +53,8 @@ func lineRange(text string, line int) textRange {
 	start := len(content) - len(strings.TrimLeft(content, " \t"))
 	end := len(strings.TrimRight(content, " \t\r"))
 	return textRange{
-		Start: position{Line: line - 1, Character: len(utf16.Encode([]rune(content[:start])))},
-		End:   position{Line: line - 1, Character: len(utf16.Encode([]rune(content[:end])))},
+		Start: position{Line: line - 1, Character: utf16Len(content[:start])},
+		End:   position{Line: line - 1, Character: utf16Len(content[:end])},
 	}
 }
 
@@ -101,13 +98,12 @@ func contextAt(text string, off int) completionContext {
 	if nameEnd < 0 {
 		return completionContext{kind: contextTagName, prefix: inner, prefixStart: start + 1}
 	}
-	ctx := completionContext{tag: inner[:nameEnd]}
+	cursor := completionContext{tag: inner[:nameEnd]}
 	// walk the attributes, tracking quotes
 	var quote byte
 	valueStart := 0
 	key := ""
-	i := nameEnd
-	for i < len(inner) {
+	for i := nameEnd; i < len(inner); i++ {
 		c := inner[i]
 		switch {
 		case quote != 0:
@@ -129,14 +125,13 @@ func contextAt(text string, off int) completionContext {
 			}
 			key = inner[k+1 : j+1]
 		}
-		i++
 	}
 	if quote != 0 {
-		ctx.kind = contextAttributeValue
-		ctx.attribute = key
-		ctx.prefix = inner[valueStart:]
-		ctx.prefixStart = start + 1 + valueStart
-		return ctx
+		cursor.kind = contextAttributeValue
+		cursor.attribute = key
+		cursor.prefix = inner[valueStart:]
+		cursor.prefixStart = start + 1 + valueStart
+		return cursor
 	}
 	j := len(inner)
 	for j > 0 && isNameByte(inner[j-1]) {
@@ -146,10 +141,10 @@ func contextAt(text string, off int) completionContext {
 		// after = without a quote - nothing to complete
 		return completionContext{}
 	}
-	ctx.kind = contextAttributeName
-	ctx.prefix = inner[j:]
-	ctx.prefixStart = start + 1 + j
-	return ctx
+	cursor.kind = contextAttributeName
+	cursor.prefix = inner[j:]
+	cursor.prefixStart = start + 1 + j
+	return cursor
 }
 
 // tagStart scans the text up to off and returns the start of the tag the

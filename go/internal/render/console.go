@@ -22,28 +22,32 @@ var (
 
 func parseConsole(stderr string) []sitecheck.ConsoleMessage {
 	var out []sitecheck.ConsoleMessage
-	var current []string
+	var current strings.Builder
+	open := false
 	flush := func() {
-		if current == nil {
+		if !open {
 			return
 		}
-		body := strings.TrimRight(strings.Join(current, "\n"), "\n ")
-		current = nil
+		body := strings.TrimRight(current.String(), "\n ")
+		current.Reset()
+		open = false
 		if m := consoleBody.FindStringSubmatch(body); m != nil {
 			line, _ := strconv.Atoi(m[3])
 			out = append(out, sitecheck.ConsoleMessage{Text: m[1], Source: m[2], Line: line})
 		}
 	}
-	for _, line := range strings.Split(stderr, "\n") {
+	for line := range strings.SplitSeq(stderr, "\n") {
 		line = strings.TrimRight(line, "\r")
 		switch m := consoleEntry.FindStringSubmatch(line); {
 		case m != nil:
 			flush()
-			current = []string{m[1]}
+			current.WriteString(m[1])
+			open = true
 		case logEntry.MatchString(line):
 			flush()
-		case current != nil:
-			current = append(current, line)
+		case open:
+			current.WriteByte('\n')
+			current.WriteString(line)
 		}
 	}
 	flush()

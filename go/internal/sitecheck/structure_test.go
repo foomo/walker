@@ -12,7 +12,7 @@ func TestStructureExample(t *testing.T) {
 	r, err := LoadFile("../../../docs/structure.checks.yaml")
 	require.NoError(t, err)
 
-	var ids []string
+	ids := make([]string, 0, len(r.Active()))
 	for _, rule := range r.Active() {
 		ids = append(ids, rule.ID)
 	}

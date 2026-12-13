@@ -19,9 +19,9 @@ func timedRun() Run {
 }
 
 func TestFormatsLeaveOutAnUnknownDuration(t *testing.T) {
-	for name, format := range Formats {
+	for name, format := range formats {
 		var buf bytes.Buffer
-		require.NoError(t, format(&buf, sampleRun()), name)
+		require.NoError(t, format(&buf, sampleRun()), string(name))
 		assert.NotContains(t, buf.String(), "done in", name)
 		assert.NotContains(t, buf.String(), "Time:", name)
 		assert.NotContains(t, buf.String(), "durationMs", name)

@@ -1,0 +1,42 @@
+STATUS running - no scrape cycle running, last cycle completed at 2026-10-10T14:10:00Z
+next cycle at 2026-10-10T15:00:00Z
+
+STATUS complete
+=============================================================================
+cycle started at 2026-10-10T14:00:00Z completed at 2026-10-10T14:10:00Z took 10m0s
+scheduled 2026-10-10T14:00:00Z deadline 2026-10-10T15:00:00Z
+
+SEO duplications
+-----------------------------------------------------------------------------
+
+duplicate h1
+-----------------------------------------------------------------------------
+Welcome
+	 http://example.com/
+	 http://example.com/shop/c
+
+duplicate titles
+-----------------------------------------------------------------------------
+Product
+	 http://example.com/shop/a
+	 http://example.com/shop/b
+
+duplicate descriptions
+-----------------------------------------------------------------------------
+about Product
+	 http://example.com/shop/a
+	 http://example.com/shop/b
+
+missing titles
+-----------------------------------------------------------------------------
+	 http://example.com/shop/c
+
+missing descriptions
+-----------------------------------------------------------------------------
+	 http://example.com/shop/c
+
+empty h1
+-----------------------------------------------------------------------------
+	 http://example.com/shop/b
+
+

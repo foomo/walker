@@ -2,6 +2,7 @@ package semanticshape
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -22,6 +23,24 @@ const (
 	kindProp
 )
 
+// scorePer is what the score of a node is counted per
+type scorePer string
+
+const (
+	scorePerNode  scorePer = ""
+	scorePerWords scorePer = "words"
+	scorePerChars scorePer = "chars"
+)
+
+// maxState is how far the maximum score of a component is computed
+type maxState int
+
+const (
+	maxPending maxState = iota
+	maxComputing
+	maxDone
+)
+
 type literal struct {
 	key string
 	val string // "*" = present and not empty
@@ -38,13 +57,13 @@ type element struct {
 	attrRules []*attrRule
 	value     valueRules // kindProp
 	score     int
-	scorePer  string // "", "words" or "chars"
+	scorePer  scorePer
 	scoreUnit int
 	scoreMax  int // unbounded = no cap
 	severity  Severity
 	// severitySet marks an explicit severity, on a kindComp it is a ceiling for the instances
 	severitySet bool
-	penalty     int // -1 = default by severity
+	penalty     int // unset = default by severity
 	penaltyMax  int // unbounded = no cap
 	open        bool
 	// every makes a val:prop check every array element, not just one
@@ -56,12 +75,19 @@ type element struct {
 	ldType   string            // kindLD
 	propPath []string          // kindProp
 	children []*element
-	source   string
-	max      int // maximum score, computed after compiling
-	nodeMax  int // maximum score of one matched node
-	rules    string
+	// file and line of the shape element, see source
+	file    string
+	line    int
+	max     int // maximum score, computed after compiling
+	nodeMax int // maximum score of one matched node
+	rules   string
 	// tags label the findings of this element, see Root.WithTags
 	tags []string
+}
+
+// source is the shape file and line of e as findings and trace nodes carry it
+func (e *element) source() string {
+	return sourceOf(e.file, e.line)
 }
 
 // wildcard is the scope of a val:wildcard - the wrappers to skip
@@ -81,7 +107,7 @@ type component struct {
 	open     bool
 	compiled bool
 	max      int
-	maxState int // 0 not computed, 1 computing, 2 done
+	maxState maxState
 }
 
 type settings struct {
@@ -179,16 +205,18 @@ func newElement(k kind, n *rawNode, skip *wildcard) *element {
 		text:       newTextRules(),
 		scoreMax:   unbounded,
 		severity:   SeverityError,
-		penalty:    -1,
+		penalty:    unset,
 		penaltyMax: unbounded,
 		skip:       skip,
-		source:     n.source(),
-		value:      valueRules{penalty: -1},
+		file:       n.file,
+		line:       n.line,
+		value:      valueRules{penalty: unset},
 	}
 }
 
 // ruleAttrs splits the attributes of n into rules and literals and checks the spelling
-func (c *compiler) ruleAttrs(n *rawNode) (rules []html.Attribute, literals []html.Attribute) {
+func (c *compiler) ruleAttrs(n *rawNode) ([]html.Attribute, []html.Attribute) {
+	var rules, literals []html.Attribute
 	seen := map[string]bool{}
 	isVal := strings.HasPrefix(n.name, "val:")
 	structural := map[string]bool{}
@@ -315,12 +343,13 @@ func (c *compiler) applyRules(n *rawNode, e *element, rules []html.Attribute, in
 			}
 		case "score-per":
 			unit, k, _ := strings.Cut(a.Val, ":")
+			per := scorePer(unit)
 			v, err := strconv.Atoi(k)
-			if (unit != "words" && unit != "chars") || err != nil || v <= 0 {
+			if (per != scorePerWords && per != scorePerChars) || err != nil || v <= 0 {
 				c.errorf(n, `score-per needs "words:n" or "chars:n", got %q`, a.Val)
 				continue
 			}
-			e.scorePer, e.scoreUnit = unit, v
+			e.scorePer, e.scoreUnit = per, v
 		case "severity":
 			sev, err := parseSeverity(a.Val)
 			if err != nil {
@@ -375,7 +404,8 @@ func splitTags(s string) []string {
 	return strings.FieldsFunc(s, func(r rune) bool { return r == ',' || unicode.IsSpace(r) })
 }
 
-func (c *compiler) compileNodes(nodes []*rawNode, parent *rawNode, skip *wildcard, inChoice bool) (elements []*element) {
+func (c *compiler) compileNodes(nodes []*rawNode, parent *rawNode, skip *wildcard, inChoice bool) []*element {
+	elements := make([]*element, 0, len(nodes))
 	for _, n := range nodes {
 		elements = append(elements, c.compileNode(n, parent, skip, inChoice)...)
 	}
@@ -383,11 +413,9 @@ func (c *compiler) compileNodes(nodes []*rawNode, parent *rawNode, skip *wildcar
 }
 
 func (c *compiler) enter(key string, n *rawNode) bool {
-	for _, s := range c.stack {
-		if s == key {
-			c.errorf(n, "cycle: %s -> %s", strings.Join(c.stack, " -> "), key)
-			return false
-		}
+	if slices.Contains(c.stack, key) {
+		c.errorf(n, "cycle: %s -> %s", strings.Join(c.stack, " -> "), key)
+		return false
 	}
 	c.stack = append(c.stack, key)
 	return true
@@ -397,15 +425,15 @@ func (c *compiler) leave() {
 	c.stack = c.stack[:len(c.stack)-1]
 }
 
-// target resolves the path attribute of an include or comp
-func (c *compiler) target(n *rawNode) (key string, file *rawNode) {
+// target resolves the path attribute of an include or comp to the key and the file
+func (c *compiler) target(n *rawNode) (string, *rawNode) {
 	p, ok := n.attr("path")
 	if !ok || p == "" {
 		c.errorf(n, "<%s> needs a path", n.name)
 		return "", nil
 	}
-	key = resolvePath(fileKey(n.file), p)
-	file = c.root.files[key]
+	key := resolvePath(fileKey(n.file), p)
+	file := c.root.files[key]
 	if file == nil {
 		c.errorf(n, "%s: %s not found", n.name, key)
 		return "", nil
@@ -473,7 +501,7 @@ func (c *compiler) compileNode(n *rawNode, parent *rawNode, skip *wildcard, inCh
 		c.applyRules(n, e, rules, false)
 		for _, child := range c.compileNodes(n.children, n, skip, k == kindChoice) {
 			if child.kind != kindComp || child.comp == nil {
-				c.errorf(n, "<%s> may only contain val:comp of components (%s)", n.name, child.source)
+				c.errorf(n, "<%s> may only contain val:comp of components (%s)", n.name, child.source())
 				continue
 			}
 			e.children = append(e.children, child)
@@ -641,7 +669,7 @@ func (c *compiler) mergeAttrs(root *rawNode, site *rawNode) *rawNode {
 		}
 		return k
 	}
-	occurrence := keySet(occurrenceKeys)
+	occurrenceRules := keySet(occurrenceKeys)
 	siteHasOccurrence := false
 	var overrides []html.Attribute
 	for _, a := range site.attrs {
@@ -657,7 +685,7 @@ func (c *compiler) mergeAttrs(root *rawNode, site *rawNode) *rawNode {
 			c.errorf(site, "%s of a component can not be overridden", name)
 			continue
 		}
-		if strings.HasPrefix(a.Key, "val:") && occurrence[name] {
+		if strings.HasPrefix(a.Key, "val:") && occurrenceRules[name] {
 			siteHasOccurrence = true
 		}
 		overrides = append(overrides, a)
@@ -665,26 +693,16 @@ func (c *compiler) mergeAttrs(root *rawNode, site *rawNode) *rawNode {
 	merged := &rawNode{name: root.name, children: root.children, file: root.file, line: root.line}
 	for _, a := range root.attrs {
 		key := a.Key
-		if isVal {
-			for _, s := range structuralAttrs[root.name] {
-				if s == key {
-					key = "#" + key // structural attributes are kept as they are
-				}
-			}
+		if isVal && slices.Contains(structuralAttrs[root.name], key) {
+			key = "#" + key // structural attributes are kept as they are
 		}
 		if !strings.HasPrefix(key, "#") {
 			key = canonical(key)
 		}
-		if siteHasOccurrence && strings.HasPrefix(key, "val:") && occurrence[strings.TrimPrefix(key, "val:")] {
+		if siteHasOccurrence && strings.HasPrefix(key, "val:") && occurrenceRules[strings.TrimPrefix(key, "val:")] {
 			continue
 		}
-		overridden := false
-		for _, o := range overrides {
-			if o.Key == key {
-				overridden = true
-			}
-		}
-		if !overridden {
+		if !slices.ContainsFunc(overrides, func(o html.Attribute) bool { return o.Key == key }) {
 			merged.attrs = append(merged.attrs, a)
 		}
 	}

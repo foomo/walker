@@ -1,6 +1,7 @@
 package semanticshape
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -99,6 +100,34 @@ func TestLoadRootShapeFilesOnly(t *testing.T) {
 	assert.Equal(t, "default.html", lintErrs[0].File)
 	assert.Contains(t, lintErrs[0].Message, "2 .html files")
 	assert.Contains(t, lintErrs[0].Message, "rename e.g. default.html to default.semanticshape.html")
+}
+
+func TestWalkFiles(t *testing.T) {
+	dir := writeRoot(t, map[string]string{
+		"default.semanticshape.html":         body(""),
+		"partials/a.semanticshape.html":      "<h1/>",
+		"partials/old.html":                  "<h1/>",
+		"notes.txt":                          "x",
+		".hidden.semanticshape.html":         "<h1/>",
+		".git/partials/b.semanticshape.html": "<h1/>",
+	})
+	var files []string
+	require.NoError(t, WalkFiles(dir, func(p string, d fs.DirEntry, err error) error {
+		require.NoError(t, err)
+		rel, errRel := filepath.Rel(dir, p)
+		require.NoError(t, errRel)
+		assert.Equal(t, filepath.Base(p), d.Name())
+		files = append(files, filepath.ToSlash(rel))
+		return nil
+	}))
+	assert.Equal(t, []string{"default.semanticshape.html", "partials/a.semanticshape.html"}, files)
+
+	var walkErr error
+	require.NoError(t, WalkFiles(filepath.Join(dir, "nope"), func(_ string, _ fs.DirEntry, err error) error {
+		walkErr = err
+		return nil
+	}), "the callback decides about an error of the walk")
+	assert.ErrorIs(t, walkErr, fs.ErrNotExist)
 }
 
 func TestRootVersion(t *testing.T) {

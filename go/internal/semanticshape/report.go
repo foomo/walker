@@ -3,7 +3,8 @@ package semanticshape
 import (
 	"fmt"
 	"io"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"text/tabwriter"
 )
@@ -63,7 +64,8 @@ func (r *Report) Percent() float64 {
 }
 
 // Count the findings with severity s
-func (r *Report) Count(s Severity) (count int) {
+func (r *Report) Count(s Severity) int {
+	count := 0
 	for _, f := range r.Findings {
 		if f.Severity == s {
 			count++
@@ -72,11 +74,11 @@ func (r *Report) Count(s Severity) (count int) {
 	return count
 }
 
-func percent(points, max int) string {
-	if max == 0 {
+func percent(points, maximum int) string {
+	if maximum == 0 {
 		return "-"
 	}
-	return fmt.Sprintf("%.1f%%", 100*float64(points)/float64(max))
+	return fmt.Sprintf("%.1f%%", 100*float64(points)/float64(maximum))
 }
 
 // Print the report as text
@@ -99,21 +101,16 @@ func (r *Report) Print(w io.Writer) {
 			fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\n", f.Severity, f.Penalty, rule, f.Path, f.Message)
 			fmt.Fprintf(tw, "\t\t\t%s\t%s\n", f.Locator, f.Source)
 		}
-		tw.Flush()
+		_ = tw.Flush()
 	}
 	if len(r.Components) > 0 {
 		fmt.Fprintln(w)
-		paths := make([]string, 0, len(r.Components))
-		for p := range r.Components {
-			paths = append(paths, p)
-		}
-		sort.Strings(paths)
 		tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-		for _, p := range paths {
+		for _, p := range slices.Sorted(maps.Keys(r.Components)) {
 			c := r.Components[p]
 			fmt.Fprintf(tw, "%s\t%d instances\t%d/%d (%s)\tpenalty %d\n", p, c.Instances, c.Points, c.Max, percent(c.Points, c.Max), c.Penalty)
 		}
-		tw.Flush()
+		_ = tw.Flush()
 	}
 	fmt.Fprintln(w)
 	var printScore func(s *ScoreNode, depth int)

@@ -1,0 +1,15 @@
+	 http://example.com/
+	 http://example.com/shop
+
+
+
+
+-----------------------------------------------------------------------------
+=============================================================================
+STATUS complete
+STATUS running - no scrape cycle running, last cycle completed at 2026-10-10T14:10:00Z
+cycle started at 2026-10-10T14:00:00Z completed at 2026-10-10T14:10:00Z took 10m0s
+http://example.com/shop/a
+links 9
+next cycle at 2026-10-10T15:00:00Z
+scheduled 2026-10-10T14:00:00Z deadline 2026-10-10T15:00:00Z

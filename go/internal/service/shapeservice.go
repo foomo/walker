@@ -1,7 +1,6 @@
 package service
 
 import (
-	"crypto/tls"
 	"errors"
 	"fmt"
 	"io"
@@ -177,8 +176,7 @@ func loadShapeRoot(shapeRoot string) (*semanticshape.Root, []semanticshape.LintE
 		return nil, nil, errors.New("no shape root")
 	}
 	root, err := semanticshape.LoadRoot(shapeRoot)
-	var lintErrors semanticshape.LintErrors
-	if errors.As(err, &lintErrors) {
+	if lintErrors, ok := errors.AsType[semanticshape.LintErrors](err); ok {
 		return nil, lintErrors, errors.New("the shape root has errors")
 	}
 	return root, nil, err
@@ -201,21 +199,20 @@ func (s *service) fetch(targetURL, groupHeader string) (body []byte, statusCode 
 	if s.conf != nil && s.conf.Agent != "" {
 		req.Header.Set("User-Agent", s.conf.Agent)
 	}
-	client := &http.Client{
-		Timeout:   30 * time.Second,
-		Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}},
-	}
-	resp, err := client.Do(req)
+	resp, err := fetchClient.Do(req)
 	if err != nil {
 		return nil, 0, "", err
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	if groupHeader != "" {
 		group = resp.Header.Get(groupHeader)
 		if strings.HasSuffix(group, "/") {
 			group += "index"
 		}
 	}
-	body, err = io.ReadAll(resp.Body)
+	body, err = io.ReadAll(io.LimitReader(resp.Body, maxBodyBytes+1))
+	if err == nil && len(body) > maxBodyBytes {
+		err = fmt.Errorf("the page is larger than %d MiB", maxBodyBytes>>20)
+	}
 	return body, resp.StatusCode, group, err
 }

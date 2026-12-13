@@ -1,9 +1,11 @@
 package semanticshape
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"golang.org/x/net/html"
 )
 
@@ -42,9 +44,27 @@ func TestParseSyntaxErrors(t *testing.T) {
 	}, errs)
 }
 
-func names(nodes []*rawNode) (names []string) {
-	for _, n := range nodes {
-		names = append(names, n.name)
+func TestLintErrorsErr(t *testing.T) {
+	assert.NoError(t, LintErrors(nil).Err())
+	assert.NoError(t, LintErrors{}.Err())
+
+	first := LintError{File: "a.semanticshape.html", Line: 2, Message: "<main> is not closed"}
+	err := LintErrors{first, {File: "b.semanticshape.html", Line: 1, Message: "unknown element <val:x>"}}.Err()
+	require.Error(t, err)
+	assert.Equal(t, "a.semanticshape.html:2: <main> is not closed\nb.semanticshape.html:1: unknown element <val:x>", err.Error())
+
+	var all LintErrors
+	require.ErrorAs(t, err, &all)
+	assert.Len(t, all, 2)
+	single, ok := errors.AsType[LintError](err)
+	require.True(t, ok)
+	assert.Equal(t, first, single)
+}
+
+func names(nodes []*rawNode) []string {
+	names := make([]string, len(nodes))
+	for i, n := range nodes {
+		names[i] = n.name
 	}
 	return names
 }

@@ -1,7 +1,7 @@
 package vo
 
 import (
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -56,7 +56,7 @@ func (n *folderNode) folders() []Folder {
 		f.Folders = c.folders()
 		folders = append(folders, f)
 	}
-	sort.Slice(folders, func(i, j int) bool { return folders[i].Name < folders[j].Name })
+	slices.SortFunc(folders, func(a, b Folder) int { return strings.Compare(a.Name, b.Name) })
 	return folders
 }
 
@@ -95,11 +95,13 @@ func folderTree(results map[string]ScrapeResult) *folderNode {
 			continue
 		}
 		node := root.child(origin, displayHost(origin), origin)
-		prefix := origin
+		var prefix strings.Builder
+		prefix.WriteString(origin)
 		// the last segment is the page itself - after a trailing slash it is empty
 		for _, segment := range segments[:len(segments)-1] {
-			prefix += "/" + segment
-			node = node.child(segment, segment, prefix)
+			prefix.WriteByte('/')
+			prefix.WriteString(segment)
+			node = node.child(segment, segment, prefix.String())
 		}
 	}
 	return root

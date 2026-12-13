@@ -1,6 +1,7 @@
 package sitecheck
 
 import (
+	"context"
 	"net/url"
 	"testing"
 
@@ -27,7 +28,7 @@ const urlset = `<?xml version="1.0" encoding="UTF-8"?>
 func TestSitemap_Urlset(t *testing.T) {
 	r := mustLoad(t, sitemapRules)
 	loc, _ := url.Parse("https://www.example.com/sitemap.xml")
-	out := r.CheckSitemap([]byte(urlset), loc, nil)
+	out := r.CheckSitemap(t.Context(), []byte(urlset), loc, nil)
 	assert.Equal(t, []string{"sitemap-www"}, out.Ran)
 	assert.Equal(t, []string{
 		"loc=http://www.example.com/de/herren matches the forbidden pattern",
@@ -43,8 +44,8 @@ const index = `<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"
 func TestSitemap_IndexIsNotFollowedByDefault(t *testing.T) {
 	r := mustLoad(t, sitemapRules)
 	loc, _ := url.Parse("https://www.example.com/sitemap_index.xml")
-	fetch := func(string) ([]byte, error) { t.Fatal("fetched"); return nil, nil }
-	out := r.CheckSitemap([]byte(index), loc, fetch)
+	fetch := func(context.Context, string) ([]byte, error) { t.Fatal("fetched"); return nil, nil }
+	out := r.CheckSitemap(t.Context(), []byte(index), loc, fetch)
 	assert.Empty(t, out.Findings)
 }
 
@@ -56,11 +57,11 @@ func TestSitemap_Follow(t *testing.T) {
 		"https://www.example.com/sitemap-fr.xml": "<html>",
 	}
 	var fetched []string
-	fetch := func(u string) ([]byte, error) {
+	fetch := func(_ context.Context, u string) ([]byte, error) {
 		fetched = append(fetched, u)
 		return []byte(pages[u]), nil
 	}
-	out := r.CheckSitemap([]byte(index), loc, fetch)
+	out := r.CheckSitemap(t.Context(), []byte(index), loc, fetch)
 	assert.Equal(t, []string{"https://www.example.com/sitemap-de.xml", "https://www.example.com/sitemap-fr.xml"}, fetched)
 	got := messages(out.Findings)
 	require.Len(t, got, 2)
@@ -70,14 +71,14 @@ func TestSitemap_Follow(t *testing.T) {
 	assert.Equal(t, []string{"s"}, out.Ran)
 
 	fetched = nil
-	failing := func(u string) ([]byte, error) { return nil, assert.AnError }
-	out = r.CheckSitemap([]byte(index), loc, failing)
+	failing := func(context.Context, string) ([]byte, error) { return nil, assert.AnError }
+	out = r.CheckSitemap(t.Context(), []byte(index), loc, failing)
 	assert.Len(t, out.Findings, 2)
 	assert.Contains(t, out.Findings[0].Message, "sitemap not loaded")
 
 	r = mustLoad(t, "rules:\n  - id: s\n    type: sitemap\n    follow: true\n    sample: 1\n    forbid-url: '^http://'\n")
 	fetched = nil
-	r.CheckSitemap([]byte(index), loc, fetch)
+	r.CheckSitemap(t.Context(), []byte(index), loc, fetch)
 	assert.Len(t, fetched, 1, "sample caps the sitemaps of an index")
 }
 
@@ -86,15 +87,15 @@ func TestSitemap_FollowStopsAtTheDepthLimit(t *testing.T) {
 	loc, _ := url.Parse("https://x/i.xml")
 	self := `<sitemapindex><sitemap><loc>https://x/i.xml</loc></sitemap></sitemapindex>`
 	n := 0
-	fetch := func(string) ([]byte, error) { n++; return []byte(self), nil }
-	r.CheckSitemap([]byte(self), loc, fetch)
+	fetch := func(context.Context, string) ([]byte, error) { n++; return []byte(self), nil }
+	r.CheckSitemap(t.Context(), []byte(self), loc, fetch)
 	assert.Equal(t, maxSitemapDepth, n)
 }
 
 func TestSitemap_NotXML(t *testing.T) {
 	r := mustLoad(t, sitemapRules)
 	loc, _ := url.Parse("https://www.example.com/sitemap.xml")
-	out := r.CheckSitemap([]byte("<html><body>not a sitemap"), loc, nil)
+	out := r.CheckSitemap(t.Context(), []byte("<html><body>not a sitemap"), loc, nil)
 	require.Len(t, out.Findings, 1)
 	assert.Contains(t, out.Findings[0].Message, "not a sitemap")
 }
@@ -110,16 +111,16 @@ rules:
 	a, _ := url.Parse("https://www.example.com/sitemap.xml")
 	b, _ := url.Parse("https://www.example.com/sitemap_index.xml")
 	bad := `<urlset><url><loc>http://x/</loc></url></urlset>`
-	out := r.CheckSitemap([]byte(bad), a, nil)
+	out := r.CheckSitemap(t.Context(), []byte(bad), a, nil)
 	assert.Empty(t, out.Ran)
-	out = r.CheckSitemap([]byte(bad), b, nil)
+	out = r.CheckSitemap(t.Context(), []byte(bad), b, nil)
 	assert.Equal(t, []string{"only-main"}, out.Ran)
 	assert.Len(t, out.Findings, 1)
 }
 
 func TestSitemap_Lint(t *testing.T) {
 	_, err := Load([]byte("rules:\n  - id: a\n    type: sitemap\n"))
-	assert.Error(t, err, "needs a pattern")
+	require.Error(t, err, "needs a pattern")
 	_, err = Load([]byte("rules:\n  - id: a\n    type: sitemap\n    forbid-url: x\n    sample: -1\n"))
 	assert.Error(t, err)
 }

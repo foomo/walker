@@ -2,8 +2,10 @@ package sitecheck
 
 import (
 	"bytes"
+	"context"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"io"
 	"net/url"
 	"strings"
@@ -35,7 +37,7 @@ func parseSitemap(body []byte) (entries []sitemapEntry, index bool, err error) {
 		if root == "" {
 			root = start.Name.Local
 			if root != "urlset" && root != "sitemapindex" {
-				return nil, false, errors.New("not a sitemap: the root element is " + root)
+				return nil, false, fmt.Errorf("not a sitemap: the root element is %s", root)
 			}
 			index = root == "sitemapindex"
 		}
@@ -61,7 +63,7 @@ func parseSitemap(body []byte) (entries []sitemapEntry, index bool, err error) {
 }
 
 // SitemapFetcher loads a sitemap that an index points to.
-type SitemapFetcher func(url string) ([]byte, error)
+type SitemapFetcher func(ctx context.Context, url string) ([]byte, error)
 
 // maxSitemapDepth is how many levels of sitemap indexes a following rule
 // descends: an index, its sitemaps, and an index inside those
@@ -72,20 +74,19 @@ const maxSitemapDepth = 2
 // picks the sitemaps it starts at. A rule with `follow` also applies to the
 // sitemaps of an index, loaded with fetch (at most `sample` of them per index,
 // 0 is all), which may be nil. A body that is no sitemap is a finding.
-func (r *Rules) CheckSitemap(body []byte, loc *url.URL, fetch SitemapFetcher) Outcome {
+func (r *Rules) CheckSitemap(ctx context.Context, body []byte, loc *url.URL, fetch SitemapFetcher) Outcome {
 	var out Outcome
-	for i := range r.List {
-		rule := &r.List[i]
-		if rule.Type != "sitemap" || !r.active(rule) || !rule.When.matches(vo.Hop{URL: loc.String()}) {
+	for rule := range r.rules(RuleTypeSitemap) {
+		if !rule.When.matches(vo.Hop{URL: loc.String()}) {
 			continue
 		}
 		out.Ran = append(out.Ran, rule.ID)
-		rule.checkSitemapBody(body, loc, fetch, 0, &out)
+		rule.checkSitemapBody(ctx, body, loc, fetch, 0, &out)
 	}
 	return out
 }
 
-func (rule *Rule) checkSitemapBody(body []byte, loc *url.URL, fetch SitemapFetcher, depth int, out *Outcome) {
+func (rule *Rule) checkSitemapBody(ctx context.Context, body []byte, loc *url.URL, fetch SitemapFetcher, depth int, out *Outcome) {
 	entries, index, err := parseSitemap(body)
 	if err != nil {
 		out.Findings = append(out.Findings, rule.finding(loc.String(), "%v", err))
@@ -129,22 +130,17 @@ func (rule *Rule) checkSitemapBody(body []byte, loc *url.URL, fetch SitemapFetch
 		if err != nil {
 			continue
 		}
-		childBody, err := fetch(child)
+		childBody, err := fetch(ctx, child)
 		if err != nil {
 			out.Findings = append(out.Findings, rule.finding(child, "sitemap not loaded: %v", err))
 			continue
 		}
-		rule.checkSitemapBody(childBody, childURL, fetch, depth+1, out)
+		rule.checkSitemapBody(ctx, childBody, childURL, fetch, depth+1, out)
 	}
 }
 
 // HasSitemapRules reports whether a sitemap rule is active, so a probe body is
 // worth reading.
 func (r *Rules) HasSitemapRules() bool {
-	for i := range r.List {
-		if r.List[i].Type == "sitemap" && r.active(&r.List[i]) {
-			return true
-		}
-	}
-	return false
+	return r.has(RuleTypeSitemap)
 }

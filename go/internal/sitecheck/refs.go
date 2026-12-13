@@ -1,21 +1,21 @@
 package sitecheck
 
 import (
+	"cmp"
+	"maps"
 	"net/url"
 	"regexp"
 	"slices"
-	"sort"
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
-	"github.com/andybalholm/cascadia"
 	"github.com/foomo/walker/go/internal/vo"
 )
 
 // refRuleTypes read, from every page, the urls it names under a key: the
 // reciprocal rule compares the pages with each other, the sitemap rules with
 // the sitemaps
-var refRuleTypes = []string{"reciprocal", "sitemap-coverage", "sitemap-agree"}
+var refRuleTypes = []RuleType{RuleTypeReciprocal, RuleTypeSitemapCoverage, RuleTypeSitemapAgree}
 
 func (rule *Rule) readsRefs() bool { return slices.Contains(refRuleTypes, rule.Type) }
 
@@ -61,15 +61,14 @@ func (rule *Rule) keyOf(raw string) (string, bool) {
 // whose key key-regex does not match. The urls are distinct and sorted.
 func (r *Rules) CollectRefs(doc *goquery.Document, pageURL *url.URL) []vo.RefSet {
 	var out []vo.RefSet
-	for i := range r.List {
-		rule := &r.List[i]
-		if !rule.readsRefs() || !r.active(rule) || !rule.appliesTo(doc, pageURL) {
+	for rule := range r.rules(refRuleTypes...) {
+		if !rule.appliesTo(doc, pageURL) {
 			continue
 		}
 		seen := map[vo.Ref]bool{}
 		var refs []vo.Ref
 		for _, source := range rule.Sources {
-			doc.Find(source.Select).Each(func(_ int, s *goquery.Selection) {
+			doc.FindMatcher(source.sel).Each(func(_ int, s *goquery.Selection) {
 				href, ok := s.Attr(source.Attr)
 				if !ok {
 					return
@@ -92,23 +91,12 @@ func (r *Rules) CollectRefs(doc *goquery.Document, pageURL *url.URL) []vo.RefSet
 				}
 			})
 		}
-		sort.Slice(refs, func(i, j int) bool {
-			if refs[i].URL != refs[j].URL {
-				return refs[i].URL < refs[j].URL
-			}
-			return refs[i].Key < refs[j].Key
+		slices.SortFunc(refs, func(a, b vo.Ref) int {
+			return cmp.Or(cmp.Compare(a.URL, b.URL), cmp.Compare(a.Key, b.Key))
 		})
 		out = append(out, vo.RefSet{Rule: rule.ID, Refs: refs})
 	}
 	return out
-}
-
-func refURLKey(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return raw
-	}
-	return urlKey(u)
 }
 
 type refPage struct {
@@ -120,9 +108,9 @@ type refPage struct {
 func refPages(rule *Rule, pages []PageRefSets) (index map[string]*refPage, order []*refPage) {
 	index = map[string]*refPage{}
 	sorted := slices.Clone(pages)
-	sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].Page < sorted[j].Page })
+	slices.SortStableFunc(sorted, func(a, b PageRefSets) int { return cmp.Compare(a.Page, b.Page) })
 	for _, p := range sorted {
-		key := refURLKey(p.Page)
+		key := urlKeyOf(p.Page)
 		if _, dup := index[key]; dup {
 			continue
 		}
@@ -139,7 +127,7 @@ func refPages(rule *Rule, pages []PageRefSets) (index map[string]*refPage, order
 func keysFor(refs []vo.Ref, target string) []string {
 	var keys []string
 	for _, r := range refs {
-		if refURLKey(r.URL) == target && !slices.Contains(keys, r.Key) {
+		if urlKeyOf(r.URL) == target && !slices.Contains(keys, r.Key) {
 			keys = append(keys, r.Key)
 		}
 	}
@@ -157,43 +145,31 @@ func containsFold(keys []string, key string) bool {
 // the rule is optional. With self a page that names others has to name itself. A page that lacks the return reference gets the
 // finding, so the findings are by page.
 func (r *Rules) CheckReciprocal(pages []PageRefSets) map[string]Outcome {
-	out := map[string]Outcome{}
-	for i := range r.List {
-		rule := &r.List[i]
-		if rule.Type != "reciprocal" || !r.active(rule) {
-			continue
-		}
+	out := outcomes{}
+	for rule := range r.rules(RuleTypeReciprocal) {
 		index, order := refPages(rule, pages)
 		for _, p := range order {
 			if len(p.refs) == 0 {
 				continue
 			}
-			selfKey := refURLKey(p.page)
+			selfKey := urlKeyOf(p.page)
 			own := keysFor(p.refs, selfKey)
-			o := out[p.page]
-			o.Ran = append(o.Ran, rule.ID)
-			if rule.Self && !slices.ContainsFunc(p.refs, func(r vo.Ref) bool { return refURLKey(r.URL) == selfKey }) {
-				o.Findings = append(o.Findings, rule.finding(p.page, "%s does not name itself", p.page))
+			out.ran(p.page, rule.ID)
+			if rule.Self && !slices.ContainsFunc(p.refs, func(ref vo.Ref) bool { return urlKeyOf(ref.URL) == selfKey }) {
+				out.fail(p.page, rule.finding(p.page, "%s does not name itself", p.page))
 			}
-			out[p.page] = o
 			targets := map[string]string{}
 			for _, ref := range p.refs {
-				if k := refURLKey(ref.URL); k != selfKey {
+				if k := urlKeyOf(ref.URL); k != selfKey {
 					targets[k] = ref.URL
 				}
 			}
-			keys := make([]string, 0, len(targets))
-			for k := range targets {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
+			keys := slices.Sorted(maps.Keys(targets))
 			for _, k := range keys {
 				target := index[k]
 				if target == nil {
 					if !rule.Optional {
-						o := out[p.page]
-						o.Findings = append(o.Findings, rule.finding(p.page, "references %s, which is not a page of the run, so its return reference cannot be checked", targets[k]))
-						out[p.page] = o
+						out.fail(p.page, rule.finding(p.page, "references %s, which is not a page of the run, so its return reference cannot be checked", targets[k]))
 					}
 					continue
 				}
@@ -208,12 +184,7 @@ func (r *Rules) CheckReciprocal(pages []PageRefSets) map[string]Outcome {
 				if msg == "" {
 					continue
 				}
-				o := out[target.page]
-				if !slices.Contains(o.Ran, rule.ID) {
-					o.Ran = append(o.Ran, rule.ID)
-				}
-				o.Findings = append(o.Findings, rule.finding(target.page, "%s", msg))
-				out[target.page] = o
+				out.fail(target.page, rule.finding(target.page, "%s", msg))
 			}
 		}
 	}
@@ -229,25 +200,27 @@ func asKeys(keys []string) string {
 	return " as " + strings.Join(keys, ", ")
 }
 
-func lintRefRule(rule *Rule, add func(string, string, ...any)) {
+func lintRefRule(rule *Rule, l *linter) {
 	if len(rule.Sources) == 0 {
-		add("sources", "sources is required")
+		l.addf("sources", "sources is required")
 	}
-	for _, s := range rule.Sources {
-		if _, err := cascadia.Compile(s.Select); err != nil || strings.TrimSpace(s.Select) == "" {
-			add("sources", "invalid selector %q", s.Select)
+	for i := range rule.Sources {
+		s := &rule.Sources[i]
+		var ok bool
+		if s.sel, ok = compileSelector(s.Select); !ok {
+			l.addf("sources", "invalid selector %q", s.Select)
 		}
 		if s.Attr == "" || s.Text || s.Regex != "" || len(s.JSONLD) > 0 || len(s.InType) > 0 || s.Header != "" {
-			add("sources", "%q: a source of this rule reads the url from an attr, nothing else", s.Select)
+			l.addf("sources", "%q: a source of this rule reads the url from an attr, nothing else", s.Select)
 		}
 	}
 	if rule.KeyRegex != "" {
 		if rule.Key == "" {
-			add("key-regex", "key-regex needs key")
+			l.addf("key-regex", "key-regex needs key")
 		}
 		re, err := regexp.Compile(rule.KeyRegex)
 		if err != nil {
-			add("key-regex", "regex: %v", err)
+			l.addf("key-regex", "regex: %v", err)
 		}
 		rule.keyRe = re
 	}

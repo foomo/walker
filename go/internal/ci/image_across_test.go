@@ -30,7 +30,7 @@ func ogShop(t *testing.T) *http.ServeMux {
 	require.NoError(t, png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1200, 630))))
 	mux := http.NewServeMux()
 	page := func(path, img, height string) {
-		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/html")
 			fmt.Fprintf(w, `<html><head><meta property="og:image" content="%s"><meta property="og:image:height" content="%s"></head><body></body></html>`, img, height)
 		})
@@ -39,12 +39,12 @@ func ogShop(t *testing.T) *http.ServeMux {
 	page("/wrong", "/og-other.png", "600")
 	page("/error-page", "/broken.png", "630")
 	for _, path := range []string{"/og.png", "/og-other.png"} {
-		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+		mux.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "image/png")
 			_, _ = w.Write(buf.Bytes())
 		})
 	}
-	mux.HandleFunc("/broken.png", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/broken.png", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte("<html><body>oops</body></html>"))
 	})
@@ -55,7 +55,7 @@ func TestImageCheckOverHTTP(t *testing.T) {
 	srv := serve(t, ogShop(t))
 	rules, err := sitecheck.Load([]byte(ogImageChecks))
 	require.NoError(t, err)
-	results := ValidatePages(nil, []string{srv.URL + "/ok", srv.URL + "/wrong", srv.URL + "/error-page"}, ValidateOptions{Checks: rules})
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/ok", srv.URL + "/wrong", srv.URL + "/error-page"}, ValidateOptions{Checks: rules})
 	require.Len(t, results, 3)
 
 	assert.Empty(t, results[0].Checks)

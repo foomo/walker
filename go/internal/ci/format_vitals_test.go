@@ -65,6 +65,6 @@ func TestJSONHasVitalsOnMeasuredPagesOnly(t *testing.T) {
 
 func TestOtherFormatsIgnoreVitals(t *testing.T) {
 	for _, format := range []string{"junit", "github"} {
-		assert.Equal(t, render(t, Formats[format], vitalsRun(false)), render(t, Formats[format], vitalsRun(true)), format)
+		assert.Equal(t, render(t, formats[Format(format)], vitalsRun(false)), render(t, formats[Format(format)], vitalsRun(true)), format)
 	}
 }

@@ -3,7 +3,6 @@ package ci
 import (
 	"context"
 	"sort"
-	"sync"
 
 	"github.com/foomo/walker/go/internal/sitecheck"
 )
@@ -46,19 +45,10 @@ func CheckHosts(ctx context.Context, rules *sitecheck.Rules, results []PageResul
 	probe = append(probe, own...)
 
 	probed := make([]HostResult, len(probe))
-	sem := make(chan struct{}, maxHostProbes)
-	var wg sync.WaitGroup
-	for i, host := range probe {
-		sem <- struct{}{}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			outcome := prober.Check(ctx, rules, host)
-			probed[i] = HostResult{Host: host, Checks: outcome.Findings, Ran: outcome.Ran}
-		}()
-	}
-	wg.Wait()
+	forEach(maxHostProbes, probe, func(i int, host string) {
+		outcome := prober.Check(ctx, rules, host)
+		probed[i] = HostResult{Host: host, Checks: outcome.Findings, Ran: outcome.Ran}
+	})
 	for _, host := range foreign {
 		probed = append(probed, HostResult{Host: host, Skipped: true, Reason: "not in ownhosts"})
 	}

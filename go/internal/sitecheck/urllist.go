@@ -23,7 +23,7 @@ func readURLList(file string) (*urlList, error) {
 		return nil, err
 	}
 	l := &urlList{abs: map[string]bool{}, paths: map[string]bool{}}
-	for _, line := range strings.Split(string(data), "\n") {
+	for line := range strings.SplitSeq(string(data), "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" || strings.HasPrefix(line, "#") {
 			continue
@@ -69,27 +69,34 @@ func (l *urlList) urls(base *url.URL) []*url.URL {
 func (r *Rules) loadListFiles(dir string) error {
 	for i := range r.List {
 		rule := &r.List[i]
-		for _, f := range []struct {
-			key, name string
-			target    **urlList
-		}{
-			{"allow-file", rule.AllowFile, &rule.list},
-			{"urls-file", rule.URLsFile, &rule.list},
-			{"require-file", rule.RequireFile, &rule.requireList},
-		} {
-			if f.name == "" {
-				continue
+		var err error
+		if rule.AllowFile != "" {
+			if rule.list, err = readListFile(dir, "allow-file", rule.AllowFile); err != nil {
+				return err
 			}
-			file := f.name
-			if !filepath.IsAbs(file) {
-				file = filepath.Join(dir, file)
+		}
+		if rule.URLsFile != "" {
+			if rule.list, err = readListFile(dir, "urls-file", rule.URLsFile); err != nil {
+				return err
 			}
-			l, err := readURLList(file)
-			if err != nil {
-				return fmt.Errorf("%s %s: %w", f.key, f.name, err)
+		}
+		if rule.RequireFile != "" {
+			if rule.requireList, err = readListFile(dir, "require-file", rule.RequireFile); err != nil {
+				return err
 			}
-			*f.target = l
 		}
 	}
 	return nil
+}
+
+func readListFile(dir, key, name string) (*urlList, error) {
+	file := name
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(dir, file)
+	}
+	l, err := readURLList(file)
+	if err != nil {
+		return nil, fmt.Errorf("%s %s: %w", key, name, err)
+	}
+	return l, nil
 }

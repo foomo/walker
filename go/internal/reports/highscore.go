@@ -1,11 +1,9 @@
 package reports
 
 import (
-	"io"
-	"sort"
+	"cmp"
+	"slices"
 	"time"
-
-	"github.com/foomo/walker/go/internal/vo"
 )
 
 type score struct {
@@ -14,30 +12,18 @@ type score struct {
 	Duration  time.Duration
 }
 
-type scores []score
-
-func (s scores) Len() int           { return len(s) }
-func (s scores) Less(i, j int) bool { return s[i].Duration < s[j].Duration }
-func (s scores) Swap(i, j int)      { s[i], s[j] = s[j], s[i] }
-
-func reportHighscore(status vo.Status, w io.Writer, filter scrapeResultFilter) {
-	printh, println, _ := printers(w)
-	printh("high score")
-	scores := make(scores, len(status.Results))
-	i := 0
-	for _, r := range status.Results {
-		if filter != nil && filter(r) == false {
-			continue
-		}
-		scores[i] = score{
+func reportHighscore(p printer, s selection) {
+	p.header("high score")
+	scores := make([]score, 0, len(s.results))
+	for _, r := range s.results {
+		scores = append(scores, score{
 			Duration:  r.Duration,
 			Code:      r.Code,
 			TargetURL: r.TargetURL,
-		}
-		i++
+		})
 	}
-	sort.Sort(scores)
+	slices.SortFunc(scores, func(a, b score) int { return cmp.Compare(a.Duration, b.Duration) })
 	for i, s := range scores {
-		println(i, s.Code, s.TargetURL, s.Duration)
+		p.line(i, s.Code, s.TargetURL, s.Duration)
 	}
 }

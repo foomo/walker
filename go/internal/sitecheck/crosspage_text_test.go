@@ -27,7 +27,7 @@ rules:
 
 func collectPages(t *testing.T, r *Rules, pages map[string]string) []PageValues {
 	t.Helper()
-	var out []PageValues
+	out := make([]PageValues, 0, len(pages))
 	for rawURL, html := range pages {
 		u, err := url.Parse(rawURL)
 		require.NoError(t, err)
@@ -83,7 +83,7 @@ func TestCrossPageFingerprint(t *testing.T) {
 			"https://x/damen?page=1": `<html><body></body></html>`,
 		})
 		out := r.CheckCrossPage(pages)
-		var ids []string
+		ids := make([]string, 0, len(out["https://x/damen?page=1"].Findings))
 		for _, f := range out["https://x/damen?page=1"].Findings {
 			ids = append(ids, f.Rule)
 		}

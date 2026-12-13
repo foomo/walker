@@ -21,7 +21,42 @@ import (
 	"github.com/foomo/walker/go/internal/vo"
 )
 
-const defaultTimeout = 3 * time.Minute
+const (
+	defaultTimeout = 3 * time.Minute
+	// maxReport is the most json Lighthouse may write: reports are a few MiB
+	maxReport = 64 << 20
+	// maxLog is what is kept of its stderr, of which only the end is reported
+	maxLog = 1 << 20
+)
+
+// capture keeps what a process writes up to limit bytes and drops the rest, so
+// the process never blocks on a full pipe
+type capture struct {
+	buf       bytes.Buffer
+	limit     int
+	truncated bool
+}
+
+func (c *capture) Write(p []byte) (int, error) {
+	if room := c.limit - c.buf.Len(); len(p) > room {
+		c.truncated = true
+		c.buf.Write(p[:max(room, 0)])
+		return len(p), nil
+	}
+	return c.buf.Write(p)
+}
+
+// timeoutError is an audit that ran into the timeout of the runner
+type timeoutError struct {
+	target  string
+	timeout time.Duration
+}
+
+func (e timeoutError) Error() string {
+	return fmt.Sprintf("lighthouse %s: timed out after %s", e.target, e.timeout)
+}
+
+func (e timeoutError) Unwrap() error { return context.DeadlineExceeded }
 
 // Lighthouse audits pages with the Lighthouse CLI, one process per audit.
 type Lighthouse struct {
@@ -113,9 +148,9 @@ func (l *Lighthouse) Audit(ctx context.Context, target string, opts sitecheck.Au
 	runCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
-	var stdout, stderr bytes.Buffer
+	stdout, stderr := &capture{limit: maxReport}, &capture{limit: maxLog}
 	cmd := exec.CommandContext(runCtx, l.Path, l.arguments(target, opts)...)
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 	cmd.Cancel = func() error { return terminate(cmd.Process) }
 	cmd.WaitDelay = 5 * time.Second
 	if l.Chrome != "" {
@@ -127,26 +162,36 @@ func (l *Lighthouse) Audit(ctx context.Context, target string, opts sitecheck.Au
 		case ctx.Err() != nil:
 			return sitecheck.Metrics{}, fmt.Errorf("lighthouse %s: %w", target, ctx.Err())
 		case runCtx.Err() != nil:
-			return sitecheck.Metrics{}, fmt.Errorf("lighthouse %s: timed out after %s", target, timeout)
+			return sitecheck.Metrics{}, timeoutError{target: target, timeout: timeout}
 		}
-		if rep, perr := parse(stdout.Bytes()); perr == nil && rep.runtimeError() != nil {
+		if rep, errParse := parse(stdout.buf.Bytes()); errParse == nil && rep.runtimeError() != nil {
 			return sitecheck.Metrics{}, fmt.Errorf("lighthouse %s: %w", target, rep.runtimeError())
 		}
-		return sitecheck.Metrics{}, fmt.Errorf("lighthouse %s: %w: %s", target, err, lastLine(stderr.String()))
+		return sitecheck.Metrics{}, fmt.Errorf("lighthouse %s: %w: %s", target, err, tailLines(stderr.buf.String()))
 	}
-	rep, err := parse(stdout.Bytes())
+	if stdout.truncated {
+		return sitecheck.Metrics{}, fmt.Errorf("lighthouse %s: the report is larger than %d MiB", target, maxReport>>20)
+	}
+	rep, err := parse(stdout.buf.Bytes())
 	if err != nil {
 		return sitecheck.Metrics{}, fmt.Errorf("lighthouse %s: parse report: %w", target, err)
 	}
-	if rerr := rep.runtimeError(); rerr != nil {
-		return sitecheck.Metrics{}, fmt.Errorf("lighthouse %s: %w", target, rerr)
+	if err := rep.runtimeError(); err != nil {
+		return sitecheck.Metrics{}, fmt.Errorf("lighthouse %s: %w", target, err)
 	}
 	return rep.metrics(), nil
 }
 
-func lastLine(s string) string {
-	lines := strings.Split(strings.TrimSpace(s), "\n")
-	return lines[len(lines)-1]
+// tailLines is the end of what a process wrote to stderr: its last lines say
+// why it failed, the very last one is often only a pointer to a verbose flag
+func tailLines(s string) string {
+	var lines []string
+	for line := range strings.SplitSeq(s, "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			lines = append(lines, line)
+		}
+	}
+	return strings.Join(lines[max(0, len(lines)-3):], " | ")
 }
 
 type report struct {

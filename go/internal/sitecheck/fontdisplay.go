@@ -16,14 +16,11 @@ var (
 // font-display of the allowed set (swap, optional or fallback by default). A
 // response that is not 2xx is left to a status rule, @import is not followed.
 func (rule *Rule) checkFontDisplay(requested string, ev vo.ResponseEvidence, body []byte) []vo.CheckFinding {
-	if len(ev.Hops) == 0 || len(rule.hops(ev)) == 0 {
+	final, ok := rule.answered(ev)
+	if !ok {
 		return nil
 	}
-	final := ev.Hops[len(ev.Hops)-1]
-	if final.Status < 200 || final.Status > 299 {
-		return nil
-	}
-	contentType := first(final.Headers["Content-Type"])
+	contentType := contentTypeOf(final)
 	if !strings.Contains(strings.ToLower(contentType), "css") {
 		return []vo.CheckFinding{rule.finding(requested, "not a stylesheet: content type %q", contentType)}
 	}
@@ -116,9 +113,10 @@ func cssBlock(s string) (string, int) {
 		c := s[i]
 		switch {
 		case quote != 0:
-			if c == '\\' {
+			switch c {
+			case '\\':
 				i++
-			} else if c == quote {
+			case quote:
 				quote = 0
 			}
 		case c == '"' || c == '\'':
@@ -144,9 +142,10 @@ func cssDeclarations(block string) []string {
 		c := block[i]
 		switch {
 		case quote != 0:
-			if c == '\\' {
+			switch c {
+			case '\\':
 				i++
-			} else if c == quote {
+			case quote:
 				quote = 0
 			}
 		case c == '"' || c == '\'':

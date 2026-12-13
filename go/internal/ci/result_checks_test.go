@@ -39,7 +39,7 @@ func TestPolicyBreaksOnCheckFindings(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := tt.policy.Breaks(tt.page)
+			got := ReasonTexts(tt.policy.Breaks(tt.page))
 			if tt.want == nil {
 				assert.Empty(t, got)
 				return
@@ -52,7 +52,7 @@ func TestPolicyBreaksOnCheckFindings(t *testing.T) {
 func TestPolicyBreaksShapeAndCheckReasonsTogether(t *testing.T) {
 	page := validated(report(10, 10, "error"))
 	page.Checks = []vo.CheckFinding{checkFinding(vo.ValidationLevelError)}
-	assert.Equal(t, []string{"1 error findings", "1 check errors"}, Policy{}.Breaks(page))
+	assert.Equal(t, []string{"1 error findings", "1 check errors"}, ReasonTexts(Policy{}.Breaks(page)))
 }
 
 func TestRunWithCheckedPages(t *testing.T) {

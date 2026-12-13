@@ -2,11 +2,13 @@ package reports
 
 import (
 	"fmt"
+	"html/template"
 	"io"
 	"log/slog"
+	"maps"
 	"math"
 	"net/http"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -15,28 +17,79 @@ import (
 )
 
 type scrapeResultFilter func(res vo.ScrapeResult) bool
-type reporter func(status vo.Status, w io.Writer, filter scrapeResultFilter)
 
-func GetReportHandlerMenuHTML(basePath string) string {
-	return `
+// selection is a scrape and the results of it that a request asked for
+type selection struct {
+	status   vo.Status
+	results  map[string]vo.ScrapeResult
+	filtered bool
+}
+
+func selectResults(status vo.Status, filter scrapeResultFilter) selection {
+	if filter == nil {
+		return selection{status: status, results: status.Results}
+	}
+	results := map[string]vo.ScrapeResult{}
+	for targetURL, res := range status.Results {
+		if filter(res) {
+			results[targetURL] = res
+		}
+	}
+	return selection{status: status, results: results, filtered: true}
+}
+
+// printer writes the lines of a report, rule is the line under a header
+type printer struct {
+	w    io.Writer
+	rule string
+}
+
+func newPrinter(w io.Writer) printer {
+	return printer{w: w, rule: strings.Repeat("-", 77)}
+}
+
+func (p printer) line(a ...any) {
+	fmt.Fprintln(p.w, a...)
+}
+
+func (p printer) header(a ...any) {
+	p.line()
+	p.line(a...)
+	p.line(p.rule)
+}
+
+type reporter func(p printer, s selection)
+
+type route struct {
+	Path  string
+	Title string
+	run   reporter
+}
+
+// routes are the reports in the order of the menu
+var routes = []route{
+	{"summary", "summary of status codes and performance overview", reportSummary},
+	{"results", "all plain results (this can be a very long doc)", reportResults},
+	{"list", "list of all jobs / results", reportList},
+	{"highscore", "highscore - all results sorted by request duration", reportHighscore},
+	{"broken-links", "broken links", reportBrokenLinks},
+	{"seo", "seo", reportSEO},
+	{"redirects", "redirects", reportRedirects},
+	{"shape", "shape", reportShape},
+	{"validations", "validations", reportValidations},
+	{"errors", "errors - calls that returned error status codes", reportErrors},
+	{"links", "links where are pages being linked from", reportLinks},
+}
+
+var menu = template.Must(template.New("menu").Parse(`
 	<p>Walker standard report handler menu</p>
-	<ul>
-		<li><a href="` + basePath + `/summary">summary of status codes and performance overview</a></li>
-		<li><a href="` + basePath + `/results">all plain results (this can be a very long doc)</a></li>
-		<li><a href="` + basePath + `/list">list of all jobs / results</a></li>
-		<li><a href="` + basePath + `/highscore">highscore - all results sorted by request duration</a></li>
-		<li><a href="` + basePath + `/broken-links">broken links</a></li>
-		<li><a href="` + basePath + `/seo">seo</a></li>
-		<li><a href="` + basePath + `/redirects">redirects</a></li>
-		<li><a href="` + basePath + `/shape">shape</a></li>
-		<li><a href="` + basePath + `/validations">validations</a></li>
-		<li><a href="` + basePath + `/errors">errors - calls that returned error status codes</a></li>
-		<li><a href="` + basePath + `/links">links where are pages being linked from</a></li>
+	<ul>{{range .Routes}}
+		<li><a href="{{$.BasePath}}/{{.Path}}">{{.Title}}</a></li>{{end}}
 	</ul>
 	<p>query parameters</p>
 	<table>
 		<tr>
-			<td>url paramter</td>
+			<td>url parameter</td>
 			<td>function</td>
 			<td>examples</td>
 		</tr>
@@ -56,7 +109,18 @@ func GetReportHandlerMenuHTML(basePath string) string {
 			<td>?prefix=http...</td>
 		</tr>
 	</table>
-	`
+	`))
+
+func GetReportHandlerMenuHTML(basePath string) string {
+	var html strings.Builder
+	err := menu.Execute(&html, struct {
+		BasePath string
+		Routes   []route
+	}{basePath, routes})
+	if err != nil {
+		slog.Error("could not render the report menu", "error", err)
+	}
+	return html.String()
 }
 
 func GetReportHandler(basePath string) func(
@@ -69,52 +133,29 @@ func GetReportHandler(basePath string) func(
 	) {
 		path := strings.TrimPrefix(r.URL.Path, basePath+"/")
 		slog.Debug("handling report", "path", path)
-		var rep reporter
-		var f scrapeResultFilter
-		switch true {
-		case strings.HasPrefix(path, "seo"):
-			rep = reportSEO
-		case strings.HasPrefix(path, "broken-links"):
-			rep = reportBrokenLinks
-		case strings.HasPrefix(path, "results"):
-			rep = reportResults
-		case strings.HasPrefix(path, "list"):
-			rep = reportList
-		case strings.HasPrefix(path, "highscore"):
-			rep = reportHighscore
-		case strings.HasPrefix(path, "summary"):
-			rep = reportSummary
-		case strings.HasPrefix(path, "errors"):
-			rep = reportErrors
-		case strings.HasPrefix(path, "validations"):
-			rep = reportValidations
-		case strings.HasPrefix(path, "shape"):
-			rep = reportShape
-		case strings.HasPrefix(path, "redirects"):
-			rep = reportRedirects
-		case strings.HasPrefix(path, "links"):
-			rep = reportLinks
-		default:
+		i := slices.IndexFunc(routes, func(rt route) bool {
+			return strings.HasPrefix(path, rt.Path)
+		})
+		if i < 0 {
 			http.NotFound(w, r)
 			return
 		}
-		url := r.URL.Query().Get("url")
-		if url != "" {
-			f = func(res vo.ScrapeResult) bool {
+		query := r.URL.Query()
+		var filter scrapeResultFilter
+		if url := query.Get("url"); url != "" {
+			filter = func(res vo.ScrapeResult) bool {
 				return res.TargetURL == url
 			}
 		}
-		prefix := r.URL.Query().Get("prefix")
-		if prefix != "" {
-			f = func(res vo.ScrapeResult) bool {
+		if prefix := query.Get("prefix"); prefix != "" {
+			filter = func(res vo.ScrapeResult) bool {
 				return strings.HasPrefix(res.TargetURL, prefix)
 			}
 		}
 
-		rawStatuses := strings.Split(r.URL.Query().Get("status"), ",")
 		statuses := []string{}
-		for _, rawStatus := range rawStatuses {
-			rawStatus = strings.Trim(rawStatus, " 	\n")
+		for rawStatus := range strings.SplitSeq(query.Get("status"), ",") {
+			rawStatus = strings.Trim(rawStatus, " \t\n")
 			switch rawStatus {
 			case statusComplete, statusRunning:
 				statuses = append(statuses, rawStatus)
@@ -123,20 +164,20 @@ func GetReportHandler(basePath string) func(
 		if len(statuses) == 0 {
 			statuses = []string{statusRunning, statusComplete}
 		}
-		report(rep, w, f, statuses, completeStatus, runningStatus)
+		report(routes[i].run, w, filter, statuses, completeStatus, runningStatus)
 	}
 }
 
 const (
-	statusRunning  string = "running"
-	statusComplete string = "complete"
+	statusRunning  = "running"
+	statusComplete = "complete"
 )
 
 func report(
-	r reporter, w io.Writer, filter scrapeResultFilter,
+	run reporter, w io.Writer, filter scrapeResultFilter,
 	statuses []string, completeStatus, runningStatus *vo.Status,
 ) {
-	_, println, _ := printers(w)
+	p := newPrinter(w)
 	for _, statusName := range statuses {
 		var status *vo.Status
 		switch statusName {
@@ -146,87 +187,60 @@ func report(
 			status = completeStatus
 		}
 		if status != nil {
-			println("STATUS", statusName)
-			println("=============================================================================")
-			printCycle(w, *status)
-			r(*status, w, filter)
-			println()
-			println()
+			p.line("STATUS", statusName)
+			p.line(strings.Repeat("=", 77))
+			printCycle(p, *status)
+			run(p, selectResults(*status, filter))
+			p.line()
+			p.line()
 			continue
 		}
 		switch {
 		case statusName == statusRunning && completeStatus != nil:
-			println("STATUS", statusName, "- no scrape cycle running, last cycle completed at", completeStatus.Completed.Format(time.RFC3339))
+			p.line("STATUS", statusName, "- no scrape cycle running, last cycle completed at", completeStatus.Completed.Format(time.RFC3339))
 		case statusName == statusRunning:
-			println("STATUS", statusName, "- no scrape cycle running")
+			p.line("STATUS", statusName, "- no scrape cycle running")
 		default:
-			println("STATUS", statusName, "- no scrape cycle has completed yet")
+			p.line("STATUS", statusName, "- no scrape cycle has completed yet")
 		}
 		if statusName == statusRunning && completeStatus != nil && !completeStatus.NextCycle.IsZero() {
-			println("next cycle at", completeStatus.NextCycle.Format(time.RFC3339))
+			p.line("next cycle at", completeStatus.NextCycle.Format(time.RFC3339))
 		}
-		println()
+		p.line()
 	}
 }
 
-func printCycle(w io.Writer, status vo.Status) {
-	_, println, _ := printers(w)
+func printCycle(p printer, status vo.Status) {
 	if status.Started.IsZero() {
 		return
 	}
 	if status.Running {
-		println("cycle started at", status.Started.Format(time.RFC3339), "running for", time.Since(status.Started).Round(time.Second))
+		p.line("cycle started at", status.Started.Format(time.RFC3339), "running for", time.Since(status.Started).Round(time.Second))
 	} else {
-		println("cycle started at", status.Started.Format(time.RFC3339), "completed at", status.Completed.Format(time.RFC3339), "took", status.Completed.Sub(status.Started).Round(time.Second))
+		p.line("cycle started at", status.Started.Format(time.RFC3339), "completed at", status.Completed.Format(time.RFC3339), "took", status.Completed.Sub(status.Started).Round(time.Second))
 	}
 	if !status.CycleDeadline.IsZero() {
-		println("scheduled", status.CycleStart.Format(time.RFC3339), "deadline", status.CycleDeadline.Format(time.RFC3339))
+		p.line("scheduled", status.CycleStart.Format(time.RFC3339), "deadline", status.CycleDeadline.Format(time.RFC3339))
 	}
-}
-
-func printers(w io.Writer) (printh func(header ...interface{}), println func(a ...interface{}), printsep func()) {
-	printsep = func() {
-		fmt.Fprintln(w, "-----------------------------------------------------------------------------")
-	}
-	println = func(a ...interface{}) { fmt.Fprintln(w, a...) }
-	printh = func(header ...interface{}) {
-		println()
-		println(header...)
-		printsep()
-	}
-	return
 }
 
 type duplications map[string][]string
 
 func (d duplications) add(value, url string) {
-	existingURLs, ok := d[value]
-	if ok {
-		for _, existingURL := range existingURLs {
-			if existingURL == url {
-				return
-			}
-		}
+	if slices.Contains(d[value], url) {
+		return
 	}
 	d[value] = append(d[value], url)
 }
 
-func (d duplications) printlnDuplications(w io.Writer) {
-	_, println, _ := printers(w)
-	values := make([]string, len(d))
-	i := 0
-	for value := range d {
-		values[i] = value
-		i++
-	}
-	sort.Strings(values)
-	for _, value := range values {
+func (d duplications) print(p printer) {
+	for _, value := range slices.Sorted(maps.Keys(d)) {
 		urls := d[value]
-		sort.Strings(urls)
+		slices.Sort(urls)
 		if len(urls) > 1 {
-			println(value)
+			p.line(value)
 			for _, url := range urls {
-				println("	", url)
+				p.line("\t", url)
 			}
 		}
 	}
@@ -235,10 +249,8 @@ func (d duplications) printlnDuplications(w io.Writer) {
 type uniqueList []string
 
 func (ul *uniqueList) add(v string) {
-	for _, ev := range *ul {
-		if ev == v {
-			return
-		}
+	if slices.Contains(*ul, v) {
+		return
 	}
 	*ul = append(*ul, v)
 }
@@ -251,80 +263,66 @@ func getFinalURLForScrapeResult(r vo.ScrapeResult) string {
 	return finalURL
 }
 
-func reportList(status vo.Status, w io.Writer, filter scrapeResultFilter) {
-	printh, println, _ := printers(w)
-	printh("results", len(status.Results))
-	results := make([]string, len(status.Results))
-	i := 0
-	for _, res := range status.Results {
-		if filter != nil && filter(res) == false {
-			continue
-		}
-		results[i] = strconv.Itoa(res.Code) + " " + res.TargetURL
-		i++
+func reportList(p printer, s selection) {
+	p.header("results", len(s.status.Results))
+	results := make([]string, 0, len(s.results))
+	for _, res := range s.results {
+		results = append(results, strconv.Itoa(res.Code)+" "+res.TargetURL)
 	}
-	sort.Strings(results)
+	slices.Sort(results)
 	for i, r := range results {
-		println(i, r)
+		p.line(i, r)
 	}
-	printh("open jobs")
+	p.header("open jobs")
 	jobs := []string{}
-	for url, done := range status.Jobs {
-		if !done {
+	for url, active := range s.status.Jobs {
+		if !active {
 			jobs = append(jobs, url)
 		}
 	}
-	sort.Strings(jobs)
+	slices.Sort(jobs)
 	for i, url := range jobs {
-		println(i, url)
+		p.line(i, url)
 	}
 }
 
-func reportSummary(status vo.Status, w io.Writer, filter scrapeResultFilter) {
-	printh, _, _ := printers(w)
-	printh("summary")
-	ReportSummaryBody(status, w, filter)
+func reportSummary(p printer, s selection) {
+	p.header("summary")
+	summaryBody(p, s)
 }
 
-func ReportSummaryBody(status vo.Status, w io.Writer, filter scrapeResultFilter) {
-	printh, println, _ := printers(w)
-	printh("status codes")
+// summaryBody counts the status codes of the selected results, the
+// performance buckets are those of the whole scrape
+func summaryBody(p printer, s selection) {
+	p.header("status codes")
 	statusMap := map[int]int{}
-	for _, r := range status.Results {
-		if filter != nil && filter(r) == false {
-			continue
-		}
+	for _, r := range s.results {
 		statusMap[r.Code]++
 	}
-	codes := sort.IntSlice{}
-	for code := range statusMap {
-		codes = append(codes, code)
+	for _, code := range slices.Sorted(maps.Keys(statusMap)) {
+		p.line(code, statusMap[code])
 	}
-	sort.Sort(codes)
-	for _, code := range codes {
-		println(code, statusMap[code])
-	}
-	printh("performance buckets")
-	groupedBucketListStatus(w, status.Results)
+	p.header("performance buckets")
+	groupedBucketListStatus(p.w, s.status.Results)
 }
 
 func groupedBucketListStatus(
 	writer io.Writer,
 	results map[string]vo.ScrapeResult,
 ) {
+	p := newPrinter(writer)
 	for _, group := range vo.Performance(results) {
-		fmt.Fprintln(writer, "group: "+group.Group)
+		p.line("group: " + group.Group)
 		for _, bucket := range group.Buckets {
-			fmt.Fprintln(
-				writer,
+			p.line(
 				bucket.Pages,
-				"	",
+				"\t",
 				math.Round(float64(bucket.Pages)/float64(group.Pages)*100),
-				"%	(", bucket.From, "=>", bucket.To, ")",
+				"%\t(", bucket.From, "=>", bucket.To, ")",
 				bucket.Name,
 			)
 		}
-		fmt.Fprintln(writer, "p50", group.P50, "p90", group.P90, "max", group.Max)
+		p.line("p50", group.P50, "p90", group.P90, "max", group.Max)
 	}
 	var first, last time.Time
 	for _, r := range results {
@@ -336,6 +334,6 @@ func groupedBucketListStatus(
 		}
 	}
 	if !first.IsZero() {
-		fmt.Fprintln(writer, "=>", first, "-", last)
+		p.line("=>", first, "-", last)
 	}
 }

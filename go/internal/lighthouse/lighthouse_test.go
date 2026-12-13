@@ -150,7 +150,8 @@ func TestAuditFailures(t *testing.T) {
 	start := time.Now()
 	_, err = (&Lighthouse{Path: slow.path, Timeout: 100 * time.Millisecond}).Audit(context.Background(), "http://t/", sitecheck.AuditOptions{})
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "timed out")
+	assert.Equal(t, "lighthouse http://t/: timed out after 100ms", err.Error())
+	require.ErrorIs(t, err, context.DeadlineExceeded)
 	assert.Less(t, time.Since(start), 3*time.Second)
 
 	_, err = (&Lighthouse{Path: filepath.Join(t.TempDir(), "missing")}).Audit(context.Background(), "http://t/", sitecheck.AuditOptions{})
@@ -265,7 +266,7 @@ func TestCancelAsksLighthouseToInterrupt(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 	_, interrupted := os.Stat(filepath.Join(dir, "int"))
 	_, terminated := os.Stat(filepath.Join(dir, "term"))
-	assert.NoError(t, interrupted, "chrome-launcher closes Chrome on SIGINT only")
+	require.NoError(t, interrupted, "chrome-launcher closes Chrome on SIGINT only")
 	assert.Error(t, terminated)
 }
 
@@ -337,4 +338,11 @@ func TestAuditLCPElementNeedsOneOfTheAudits(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got.LCPElement)
 	assert.Equal(t, "old", got.LCPElement.Selector, "the audit of Lighthouse 12 stays the first choice")
+}
+
+func TestTailLinesKeepsTheReasonAboveThePointer(t *testing.T) {
+	stderr := "\nmise ERROR No version is set for shim: lighthouse\nRun `mise use -g lighthouse@x`\nmise ERROR Run with --verbose\n\n"
+	assert.Equal(t, "mise ERROR No version is set for shim: lighthouse | Run `mise use -g lighthouse@x` | mise ERROR Run with --verbose", tailLines(stderr))
+	assert.Equal(t, "one", tailLines("one\n"))
+	assert.Empty(t, tailLines(""))
 }

@@ -1,6 +1,7 @@
 package sitecheck
 
 import (
+	"context"
 	"net/url"
 	"testing"
 
@@ -12,7 +13,7 @@ func TestCanonicalURLsExample(t *testing.T) {
 	r, err := LoadFile("../../../docs/canonical-urls.checks.yaml")
 	require.NoError(t, err)
 
-	var ids []string
+	ids := make([]string, 0, len(r.Active()))
 	for _, rule := range r.Active() {
 		ids = append(ids, rule.ID)
 	}
@@ -26,7 +27,7 @@ func TestCanonicalURLsExample(t *testing.T) {
 	doc := parseDoc(t, `<html><head><link rel="canonical" href="/de/damen?page=2"></head><body><main>x</main><a href="/de/herren?bvstate=1">m</a></body></html>`)
 	open, err := ParseRobots(404, nil)
 	require.NoError(t, err)
-	out := r.CheckPage(doc, page, PageContext{Robots: func(*url.URL) (*Robots, error) { return open, nil }})
+	out := r.CheckPage(t.Context(), doc, page, PageContext{Robots: func(context.Context, *url.URL) (*Robots, error) { return open, nil }})
 
 	byRule := map[string]int{}
 	for _, f := range out.Findings {

@@ -2,8 +2,6 @@ package ci
 
 import (
 	"context"
-	"errors"
-	"net/http"
 
 	"github.com/foomo/walker/go/internal/sitecheck"
 	"github.com/foomo/walker/go/internal/vo"
@@ -13,8 +11,6 @@ import (
 type Auditor interface {
 	Audit(ctx context.Context, target string, opts sitecheck.AuditOptions) (sitecheck.Metrics, error)
 }
-
-var errNoAuditor = errors.New("the rule measures with Lighthouse, which takes --lighthouse")
 
 type auditKey struct {
 	url, factor string
@@ -30,20 +26,14 @@ type auditGroup struct {
 // the same page with the same form factor and header policy share the audits:
 // the page is audited as often as the most demanding of them wants, and each
 // rule judges its own first runs.
-func checkVitals(rules *sitecheck.Rules, results []PageResult, opts ValidateOptions) {
+func (s *session) checkVitals(ctx context.Context, results []PageResult) {
 	urls, byPage := loadedURLs(results)
-	targets := rules.SelectPages("web-vitals", urls)
+	targets := s.opts.Checks.SelectPages(sitecheck.RuleTypeWebVitals, urls)
 	if len(targets) == 0 {
 		return
 	}
-	if opts.Auditor == nil {
-		reported := map[string]bool{}
-		for _, t := range targets {
-			if !reported[t.Rule] {
-				reported[t.Rule] = true
-				addFindings(&results[byPage[t.URL]], t.Rule, t.Unavailable(errNoAuditor.Error()))
-			}
-		}
+	if s.opts.Auditor == nil {
+		failUnavailable(results, byPage, targets, noAuditor)
 		return
 	}
 
@@ -68,7 +58,6 @@ func checkVitals(rules *sitecheck.Rules, results []PageResult, opts ValidateOpti
 		}
 		return out
 	}
-	ctx := contextOf(opts)
 	for _, g := range groups {
 		targets := live(g)
 		if len(targets) == 0 {
@@ -81,8 +70,8 @@ func checkVitals(rules *sitecheck.Rules, results []PageResult, opts ValidateOpti
 		res := &results[byPage[g.url]]
 		var runs []sitecheck.Metrics
 		var auditErr error
-		for i := 0; i < wanted; i++ {
-			m, err := opts.Auditor.Audit(ctx, g.url, sitecheck.AuditOptions{FormFactor: g.factor, Header: auditHeader(opts, g.sendHeaders)})
+		for i := range wanted {
+			m, err := s.opts.Auditor.Audit(ctx, g.url, sitecheck.AuditOptions{FormFactor: g.factor, Header: s.browserHeader(g.sendHeaders)})
 			if err != nil {
 				auditErr = err
 				break
@@ -126,14 +115,4 @@ func setVitals(res *PageResult, measured vo.WebVitals) {
 		measured.TTFB, measured.TTFBPercentile, measured.TTFBRequests = res.Vitals.TTFB, res.Vitals.TTFBPercentile, res.Vitals.TTFBRequests
 		res.Vitals = &measured
 	}
-}
-
-func auditHeader(opts ValidateOptions, send bool) http.Header {
-	header := http.Header{"User-Agent": {opts.Agent}}
-	if send {
-		for k, v := range opts.Headers {
-			header[http.CanonicalHeaderKey(k)] = v
-		}
-	}
-	return header
 }

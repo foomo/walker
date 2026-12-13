@@ -9,25 +9,26 @@ import (
 	"github.com/PuerkitoBio/goquery"
 	"github.com/foomo/walker/go/internal/vo"
 
+	// the formats image.DecodeConfig reads
 	_ "golang.org/x/image/webp"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
 )
 
-func lintImage(rule *Rule, add func(string, string, ...any)) {
+func lintImage(rule *Rule, l *linter) {
 	if rule.Width == nil && rule.Height == nil && rule.DeclaredWidth == nil && rule.DeclaredHeight == nil {
-		add("", "image check needs one of width, height, declared-width, declared-height")
+		l.addf("", "image check needs one of width, height, declared-width, declared-height")
 	}
 	if rule.Width != nil && *rule.Width <= 0 {
-		add("width", "width must be positive")
+		l.addf("width", "width must be positive")
 	}
 	if rule.Height != nil && *rule.Height <= 0 {
-		add("height", "height must be positive")
+		l.addf("height", "height must be positive")
 	}
 	for _, s := range []*Source{rule.DeclaredWidth, rule.DeclaredHeight} {
 		if s != nil {
-			lintValueSource(s, add)
+			lintValueSource(s, l)
 		}
 	}
 }
@@ -43,7 +44,7 @@ func (rule *Rule) declaredSources() []declaredSource {
 
 // declaredSizes reads what the page says about the size of its images
 func (rule *Rule) declaredSizes(doc *goquery.Document) map[string]string {
-	if rule.Check != "image" {
+	if rule.Check != CheckTypeImage {
 		return nil
 	}
 	out := map[string]string{}
@@ -63,14 +64,11 @@ func (rule *Rule) declaredSizes(doc *goquery.Document) map[string]string {
 // size against the rule's and against what the page declared. A response that
 // is not 2xx is left to a status rule.
 func (rule *Rule) checkImage(requested string, ev vo.ResponseEvidence, body []byte, declared map[string]string) []vo.CheckFinding {
-	if len(ev.Hops) == 0 || len(rule.hops(ev)) == 0 {
+	final, ok := rule.answered(ev)
+	if !ok {
 		return nil
 	}
-	final := ev.Hops[len(ev.Hops)-1]
-	if final.Status < 200 || final.Status > 299 {
-		return nil
-	}
-	contentType := first(final.Headers["Content-Type"])
+	contentType := contentTypeOf(final)
 	if !strings.HasPrefix(strings.ToLower(contentType), "image/") {
 		return []vo.CheckFinding{rule.finding(requested, "not an image: content type %q", contentType)}
 	}

@@ -209,7 +209,7 @@ func TestCrawlGroupTypoFailsDespiteDefaultShape(t *testing.T) {
 			assert.Equal(t, StateError, r.State, r.URL)
 		}
 	}
-	require.Greater(t, typos, 0)
+	require.Positive(t, typos)
 	run := Run{Results: results, Policy: Policy{FailOn: "none"}, Truncated: truncated}
 	assert.Equal(t, 2, run.ExitCode())
 }

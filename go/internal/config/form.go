@@ -31,11 +31,12 @@ type Form struct {
 
 // DefaultForm has the defaults of Load
 func DefaultForm() Form {
+	d := defaults()
 	return Form{
-		Concurrency:       2,
-		Addr:              ":3001",
-		Agent:             "foomo-walker",
-		UseCookies:        true,
+		Concurrency:       d.Concurrency,
+		Addr:              d.Addr,
+		Agent:             d.Agent,
+		UseCookies:        d.UseCookies,
 		Paths:             []string{},
 		Ignore:            []string{},
 		IgnoreQueriesWith: []string{},

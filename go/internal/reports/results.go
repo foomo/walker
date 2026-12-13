@@ -1,24 +1,15 @@
 package reports
 
-import (
-	"io"
+import "gopkg.in/yaml.v3"
 
-	"github.com/foomo/walker/go/internal/vo"
-	"gopkg.in/yaml.v3"
-)
-
-func reportResults(status vo.Status, w io.Writer, filter scrapeResultFilter) {
-	printh, println, _ := printers(w)
-	printh("results", len(status.Results))
-	for _, res := range status.Results {
-		if filter != nil && filter(res) == false {
+func reportResults(p printer, s selection) {
+	p.header("results", len(s.status.Results))
+	for _, res := range s.results {
+		yamlBytes, err := yaml.Marshal(res)
+		if err != nil {
+			p.line("could not print", res, err)
 			continue
 		}
-		yamlBytes, errYaml := yaml.Marshal(res)
-		if errYaml != nil {
-			println("could not print", res, errYaml)
-		} else {
-			println(string(yamlBytes))
-		}
+		p.line(string(yamlBytes))
 	}
 }

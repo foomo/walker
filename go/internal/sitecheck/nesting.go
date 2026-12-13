@@ -9,29 +9,27 @@ import (
 	"golang.org/x/net/html"
 )
 
-func lintNesting(rule *Rule, add func(string, string, ...any)) {
+func lintNesting(rule *Rule, l *linter) {
 	if len(rule.Select) == 0 {
-		add("select", "select is required")
+		l.addf("select", "select is required")
 	}
-	if rule.Link != "" && !selectorOK(rule.Link) {
-		add("link", "invalid selector %q", rule.Link)
+	rule.linkSelector = anchorSelector
+	if rule.Link != "" {
+		compiled, ok := compileSelector(rule.Link)
+		if !ok {
+			l.addf("link", "invalid selector %q", rule.Link)
+		}
+		rule.linkSelector = compiled
 	}
 	if len(rule.Expect) > 1 || (len(rule.Expect) == 1 && rule.Expect[0] != "path-descendant") {
-		add("expect", "expect is path-descendant, the only mode")
+		l.addf("expect", "expect is path-descendant, the only mode")
 	}
 }
 
 // checkNesting requires the own link of every selected item to continue the
 // path of the own link of the selected item it is nested in.
 func (rule *Rule) checkNesting(doc *goquery.Document, pageURL *url.URL) ([]vo.CheckFinding, bool) {
-	items := map[*html.Node]bool{}
-	for _, selector := range rule.Select {
-		doc.Find(selector).Each(func(_ int, s *goquery.Selection) { items[s.Get(0)] = true })
-	}
-	linkSelector := rule.Link
-	if linkSelector == "" {
-		linkSelector = "a[href]"
-	}
+	items := rule.selected(doc)
 	parentOf := func(n *html.Node) *html.Node {
 		for p := n.Parent; p != nil; p = p.Parent {
 			if items[p] {
@@ -42,7 +40,7 @@ func (rule *Rule) checkNesting(doc *goquery.Document, pageURL *url.URL) ([]vo.Ch
 	}
 	own := map[*html.Node]*url.URL{}
 	for item := range items {
-		goquery.NewDocumentFromNode(item).Find(linkSelector).EachWithBreak(func(_ int, a *goquery.Selection) bool {
+		goquery.NewDocumentFromNode(item).FindMatcher(rule.linkSelector).EachWithBreak(func(_ int, a *goquery.Selection) bool {
 			if parentOf(a.Get(0)) != item {
 				return true
 			}

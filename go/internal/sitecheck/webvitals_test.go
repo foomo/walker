@@ -25,7 +25,7 @@ func TestWebVitalsExample(t *testing.T) {
 	pages := []string{"https://www.example.com/", "https://www.example.com/fr/c/b", "https://www.example.com/de/c/z", "https://www.example.com/de/c/a"}
 	targets := r.SelectPages("web-vitals", pages)
 	type pick struct{ rule, url, factor string }
-	var picks []pick
+	picks := make([]pick, 0, len(targets))
 	for _, target := range targets {
 		picks = append(picks, pick{target.Rule, target.URL, target.VitalsPlan().FormFactor})
 	}

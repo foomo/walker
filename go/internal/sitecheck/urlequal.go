@@ -66,6 +66,14 @@ func isUnreserved(c byte) bool {
 	return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '.' || c == '_' || c == '~'
 }
 
+func urlKeyOf(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	return urlKey(u)
+}
+
 // urlKey is equal for urls that sameURL calls the same
 func urlKey(u *url.URL) string {
 	return strings.ToLower(u.Scheme) + "://" + normalizedHost(u) + normalizedPath(u) + "?" + u.RawQuery

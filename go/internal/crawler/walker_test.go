@@ -23,14 +23,6 @@ func demoHandler(t *testing.T) http.Handler {
 	return handler
 }
 
-func TestSortPathsByLength(t *testing.T) {
-	paths := []string{"/", "/deeper", "/deeper/and/deeper"}
-	sortedPaths := sortPathsByLength(paths)
-	for i, p := range paths {
-		assert.Equal(t, sortedPaths[len(sortedPaths)-1-i], p)
-	}
-}
-
 func TestWalker(t *testing.T) {
 	testServer := httptest.NewServer(demoHandler(t))
 	defer testServer.Close()
@@ -47,8 +39,8 @@ func TestWalker(t *testing.T) {
 		Concurrency:  1,
 		ShapeRoot:    demoshop.ShapesDir(),
 	}
-	chanStatus, errWalk := w.Walk(conf, nil, nil, nil, nil)
-	assert.NoError(t, errWalk)
+	chanStatus, errWalk := w.Walk(t.Context(), conf, Options{})
+	require.NoError(t, errWalk)
 StatusLoop:
 	for {
 		select {
@@ -83,7 +75,7 @@ StatusLoop:
 	}
 }
 
-func waitForLoop(t *testing.T, chanLoopComplete chan vo.Status, timeout time.Duration) vo.Status {
+func waitForLoop(t *testing.T, chanLoopComplete <-chan vo.Status, timeout time.Duration) vo.Status {
 	t.Helper()
 	select {
 	case status := <-chanLoopComplete:
@@ -114,25 +106,25 @@ func TestWalkerSchedule(t *testing.T) {
 	// start right after a boundary, so that the first cycle has a full interval
 	now := time.Now()
 	time.Sleep(cycleSlot(now, interval, 0).Add(interval + 10*time.Millisecond).Sub(now))
-	chanLoopComplete, errWalk := w.Walk(scheduleTestConf(testServer.URL, interval), nil, nil, nil, nil)
-	assert.NoError(t, errWalk)
+	chanLoopComplete, errWalk := w.Walk(t.Context(), scheduleTestConf(testServer.URL, interval), Options{})
+	require.NoError(t, errWalk)
 
 	completed := waitForLoop(t, chanLoopComplete, 2*interval)
 	assert.False(t, completed.Running)
 	assert.False(t, completed.Completed.IsZero())
-	status := w.GetStatus()
+	status := w.Status()
 	assert.False(t, status.Running, "should idle until the next boundary")
 	assert.True(t, status.NextCycle.Equal(cycleSlot(status.NextCycle, interval, 0)), "next cycle must be aligned")
 	assert.NotEmpty(t, status.Results, "completed results stay visible while waiting")
 
-	complete, running := w.GetStatuses()
+	complete, running := w.Statuses()
 	assert.Nil(t, running, "no running status while waiting")
 	if assert.NotNil(t, complete) {
 		assert.Equal(t, status.NextCycle, complete.NextCycle)
 	}
 	// a completed cycle is frozen - speeds must not decay while waiting
 	time.Sleep(1100 * time.Millisecond)
-	assert.Equal(t, status.ScrapeTotalSeconds, w.GetStatus().ScrapeTotalSeconds)
+	assert.Equal(t, status.ScrapeTotalSeconds, w.Status().ScrapeTotalSeconds)
 
 	waitForLoop(t, chanLoopComplete, 3*interval)
 	assert.True(t, time.Now().After(status.NextCycle), "second cycle must not start before its slot")
@@ -148,11 +140,11 @@ func TestWalkerScheduleOverrun(t *testing.T) {
 	defer testServer.Close()
 	w := New(nil)
 	defer w.Stop()
-	chanLoopComplete, errWalk := w.Walk(scheduleTestConf(testServer.URL, interval), nil, nil, nil, nil)
-	assert.NoError(t, errWalk)
+	chanLoopComplete, errWalk := w.Walk(t.Context(), scheduleTestConf(testServer.URL, interval), Options{})
+	require.NoError(t, errWalk)
 
 	waitForLoop(t, chanLoopComplete, 15*time.Second)
-	status := w.GetStatus()
+	status := w.Status()
 	assert.True(t, status.Running, "an overrun cycle must restart immediately")
 	assert.True(t, status.CycleStart.Equal(cycleSlot(status.CycleStart, interval, 0)), "restarted cycle must resync to the schedule")
 	assert.True(t, status.CycleDeadline.After(time.Now().Add(-interval)))
@@ -165,19 +157,19 @@ func TestWalkerRestart(t *testing.T) {
 	defer w.Stop()
 	assert.False(t, w.Restart(), "nothing to restart before a walk")
 	// scheduled once an hour - without a restart there is no second cycle
-	chanLoopComplete, errWalk := w.Walk(scheduleTestConf(testServer.URL, time.Hour), nil, nil, nil, nil)
-	assert.NoError(t, errWalk)
+	chanLoopComplete, errWalk := w.Walk(t.Context(), scheduleTestConf(testServer.URL, time.Hour), Options{})
+	require.NoError(t, errWalk)
 	first := waitForLoop(t, chanLoopComplete, 10*time.Second)
 
 	assert.True(t, w.Restart())
-	assert.True(t, w.GetStatus().Running, "the restart starts a cycle right away")
+	assert.True(t, w.Status().Running, "the restart starts a cycle right away")
 	second := waitForLoop(t, chanLoopComplete, 10*time.Second)
 	assert.True(t, second.Started.After(first.Started))
-	assert.Equal(t, len(first.Results), len(second.Results))
+	assert.Len(t, second.Results, len(first.Results))
 
 	// aborting a running cycle: the results of its requests in flight are dropped
 	assert.True(t, w.Restart())
 	assert.True(t, w.Restart())
 	third := waitForLoop(t, chanLoopComplete, 10*time.Second)
-	assert.Equal(t, len(first.Results), len(third.Results))
+	assert.Len(t, third.Results, len(first.Results))
 }

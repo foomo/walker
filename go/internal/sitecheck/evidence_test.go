@@ -52,7 +52,7 @@ func TestBuildEvidenceDescribesTLS(t *testing.T) {
 	u, _ := url.Parse("https://a.test/")
 	resp := &http.Response{
 		Request:    &http.Request{URL: u},
-		StatusCode: 200,
+		StatusCode: http.StatusOK,
 		Proto:      "HTTP/2.0",
 		Header:     http.Header{},
 		TLS:        &tls.ConnectionState{Version: tls.VersionTLS13, NegotiatedProtocol: "h2"},

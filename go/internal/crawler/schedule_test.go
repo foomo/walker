@@ -5,11 +5,12 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCycleSlot(t *testing.T) {
 	zurich, errLoc := time.LoadLocation("Europe/Zurich")
-	assert.NoError(t, errLoc)
+	require.NoError(t, errLoc)
 	at := func(loc *time.Location, d, h, m, s int) time.Time {
 		return time.Date(2026, time.October, d, h, m, s, 0, loc)
 	}

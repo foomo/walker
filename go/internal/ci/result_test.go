@@ -7,8 +7,8 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-func report(points, max int, severities ...semanticshape.Severity) *semanticshape.Report {
-	r := &semanticshape.Report{Score: &semanticshape.ScoreNode{Points: points, Max: max}}
+func report(points, maximum int, severities ...semanticshape.Severity) *semanticshape.Report {
+	r := &semanticshape.Report{Score: &semanticshape.ScoreNode{Points: points, Max: maximum}}
 	for _, s := range severities {
 		r.Findings = append(r.Findings, &semanticshape.Finding{Severity: s, Rule: "occurrence", Message: "m"})
 	}
@@ -46,7 +46,7 @@ func TestPolicyBreaks(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := tt.policy.Breaks(tt.page)
+			got := ReasonTexts(tt.policy.Breaks(tt.page))
 			if tt.want == nil {
 				assert.Empty(t, got)
 				return
@@ -57,7 +57,7 @@ func TestPolicyBreaks(t *testing.T) {
 }
 
 func TestPolicyBreaksReportsBothReasons(t *testing.T) {
-	got := Policy{FailOn: "error", MinScore: 90}.Breaks(validated(report(50, 100, semanticshape.SeverityError)))
+	got := ReasonTexts(Policy{FailOn: "error", MinScore: 90}.Breaks(validated(report(50, 100, semanticshape.SeverityError))))
 	assert.Equal(t, []string{"1 error findings", "score 50.0% is below 90%"}, got)
 }
 

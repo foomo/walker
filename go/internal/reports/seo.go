@@ -1,25 +1,22 @@
 package reports
 
 import (
-	"io"
 	"net/http"
 	"net/url"
-	"sort"
+	"slices"
 	"strings"
-
-	"github.com/foomo/walker/go/internal/vo"
 )
 
 func normalizeCanonical(target, canonical string) string {
 	if canonical == "" {
 		return ""
 	}
-	targetURL, errParse := url.Parse(target)
-	if errParse != nil {
+	targetURL, err := url.Parse(target)
+	if err != nil {
 		return ""
 	}
-	canonicalURL, errParse := url.Parse(canonical)
-	if errParse != nil {
+	canonicalURL, err := url.Parse(canonical)
+	if err != nil {
 		return ""
 	}
 
@@ -35,8 +32,7 @@ func normalizeCanonical(target, canonical string) string {
 	return normalized
 }
 
-func reportSEO(status vo.Status, w io.Writer, filter scrapeResultFilter) {
-	printh, println, _ := printers(w)
+func reportSEO(p printer, s selection) {
 	h1s := duplications{}
 	titles := duplications{}
 	descriptions := duplications{}
@@ -44,20 +40,14 @@ func reportSEO(status vo.Status, w io.Writer, filter scrapeResultFilter) {
 	missingH1 := uniqueList{}
 	emptyH1 := uniqueList{}
 	missingDescriptions := uniqueList{}
-	printh("SEO duplications")
-	for _, r := range status.Results {
-		if filter != nil && filter(r) == false {
-			continue
-		}
+	p.header("SEO duplications")
+	for _, r := range s.results {
 		if r.Code != http.StatusOK {
-			// println("skipping with code", r.Code, r.TargetURL)
 			continue
 		}
 		finalURL := getFinalURLForScrapeResult(r)
 		normalizedCanonical := normalizeCanonical(r.TargetURL, r.Structure.Canonical)
 		if normalizedCanonical != finalURL {
-			// we are skipping this one
-			// println("skipping normalizedCanonical != finalURL", normalizedCanonical, "!=", finalURL)
 			continue
 		}
 		if strings.Contains(r.ContentType, "html") {
@@ -89,8 +79,8 @@ func reportSEO(status vo.Status, w io.Writer, filter scrapeResultFilter) {
 	}
 	printDuplicates := func(title string, d duplications) {
 		if len(d) > 0 {
-			printh(title)
-			d.printlnDuplications(w)
+			p.header(title)
+			d.print(p)
 		}
 	}
 	printDuplicates("duplicate h1", h1s)
@@ -99,10 +89,10 @@ func reportSEO(status vo.Status, w io.Writer, filter scrapeResultFilter) {
 
 	printList := func(name string, list []string) {
 		if len(list) > 0 {
-			printh(name)
-			sort.Strings(list)
+			p.header(name)
+			slices.Sort(list)
 			for _, l := range list {
-				println("	", l)
+				p.line("\t", l)
 			}
 		}
 	}

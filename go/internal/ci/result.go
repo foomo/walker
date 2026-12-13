@@ -64,19 +64,100 @@ type HostResult struct {
 	Ran []string
 }
 
-// Policy decides when a validated page fails. FailOn is "error", "warn" or
-// "none"; empty means "error". MinScore is a percentage, 0 turns it off.
+// Level is the level of a finding, whether a shape or a check reports it.
+type Level string
+
+const (
+	LevelError Level = "error"
+	LevelWarn  Level = "warn"
+	LevelInfo  Level = "info"
+)
+
+// LevelOf is the level of a shape finding's severity or of a check finding's
+// level, which spell a warning differently.
+func LevelOf[T semanticshape.Severity | vo.ValidationLevel](v T) Level {
+	switch any(v) {
+	case semanticshape.SeverityError, vo.ValidationLevelError:
+		return LevelError
+	case semanticshape.SeverityWarn, vo.ValidationLevelWarning:
+		return LevelWarn
+	}
+	return LevelInfo
+}
+
+// FailOn is the lowest level of findings that fails a page or a host.
+type FailOn string
+
+const (
+	FailOnError FailOn = "error"
+	FailOnWarn  FailOn = "warn"
+	FailOnNone  FailOn = "none"
+)
+
+// Valid reports whether f is one of the constants, or empty for FailOnError.
+func (f FailOn) Valid() bool {
+	switch f {
+	case "", FailOnError, FailOnWarn, FailOnNone:
+		return true
+	}
+	return false
+}
+
+// ReasonKind says what broke the policy.
+type ReasonKind int
+
+const (
+	// ReasonFindings are findings of a level that fails
+	ReasonFindings ReasonKind = iota + 1
+	// ReasonScore is a shape score below the minimum
+	ReasonScore
+)
+
+// Reason is one way a page or a host breaks the policy.
+type Reason struct {
+	Kind ReasonKind
+	Text string
+}
+
+func (r Reason) String() string { return r.Text }
+
+// ReasonTexts are the texts of the reasons, nil if there are none.
+func ReasonTexts(reasons []Reason) []string {
+	if len(reasons) == 0 {
+		return nil
+	}
+	texts := make([]string, len(reasons))
+	for i, r := range reasons {
+		texts[i] = r.Text
+	}
+	return texts
+}
+
+// Policy decides when a validated page fails. An empty FailOn means
+// FailOnError. MinScore is a percentage, 0 turns it off.
 type Policy struct {
-	FailOn   string
+	FailOn   FailOn
 	MinScore float64
+}
+
+// Fails reports whether a finding of the level breaks the policy.
+func (p Policy) Fails(level Level) bool {
+	switch p.FailOn {
+	case FailOnNone:
+		return false
+	case FailOnWarn:
+		return level == LevelError || level == LevelWarn
+	}
+	return level == LevelError
 }
 
 // Breaks returns why the page fails the policy, nothing for a page that
 // passes or was not validated.
-func (p Policy) Breaks(r PageResult) (reasons []string) {
+func (p Policy) Breaks(r PageResult) []Reason {
 	if r.State == StateError {
 		return nil
 	}
+	var reasons []Reason
 	if r.State == StateValidated && r.Report != nil {
 		reasons = p.shapeReasons(r.Report)
 	}
@@ -84,62 +165,44 @@ func (p Policy) Breaks(r PageResult) (reasons []string) {
 }
 
 // BreaksHost returns why the host fails the policy.
-func (p Policy) BreaksHost(h HostResult) []string {
+func (p Policy) BreaksHost(h HostResult) []Reason {
 	return p.checkReasons(h.Checks)
 }
 
-func (p Policy) shapeReasons(report *semanticshape.Report) (reasons []string) {
-	errors := report.Count(semanticshape.SeverityError)
-	warnings := report.Count(semanticshape.SeverityWarn)
-	switch p.FailOn {
-	case "none":
-	case "warn":
-		if errors > 0 {
-			reasons = append(reasons, fmt.Sprintf("%d error findings", errors))
-		}
-		if warnings > 0 {
-			reasons = append(reasons, fmt.Sprintf("%d warn findings", warnings))
-		}
-	default:
-		if errors > 0 {
-			reasons = append(reasons, fmt.Sprintf("%d error findings", errors))
-		}
+func findingsReason(format string, n int) Reason {
+	return Reason{Kind: ReasonFindings, Text: fmt.Sprintf(format, n)}
+}
+
+func (p Policy) shapeReasons(report *semanticshape.Report) []Reason {
+	var reasons []Reason
+	if n := report.Count(semanticshape.SeverityError); n > 0 && p.Fails(LevelError) {
+		reasons = append(reasons, findingsReason("%d error findings", n))
+	}
+	if n := report.Count(semanticshape.SeverityWarn); n > 0 && p.Fails(LevelWarn) {
+		reasons = append(reasons, findingsReason("%d warn findings", n))
 	}
 	if p.MinScore > 0 && report.Score != nil && report.Score.Max > 0 && report.Percent() < p.MinScore {
-		reasons = append(reasons, fmt.Sprintf("score %.1f%% is below %g%%", report.Percent(), p.MinScore))
+		reasons = append(reasons, Reason{Kind: ReasonScore, Text: fmt.Sprintf("score %.1f%% is below %g%%", report.Percent(), p.MinScore)})
 	}
 	return reasons
 }
 
-// counts reports whether a check finding of the level breaks the policy
-func (p Policy) counts(level vo.ValidationLevel) bool {
-	switch {
-	case p.FailOn == "none":
-		return false
-	case level == vo.ValidationLevelError:
-		return true
-	}
-	return p.FailOn == "warn" && level == vo.ValidationLevelWarning
-}
-
-func (p Policy) checkReasons(findings []vo.CheckFinding) (reasons []string) {
-	var errors, warnings int
-	for _, f := range findings {
-		switch f.Level {
-		case vo.ValidationLevelError:
-			errors++
-		case vo.ValidationLevelWarning:
-			warnings++
+func (p Policy) checkReasons(checks []vo.CheckFinding) []Reason {
+	var failed, warned int
+	for _, f := range checks {
+		switch LevelOf(f.Level) {
+		case LevelError:
+			failed++
+		case LevelWarn:
+			warned++
 		}
 	}
-	if p.FailOn == "none" {
-		return nil
+	var reasons []Reason
+	if failed > 0 && p.Fails(LevelError) {
+		reasons = append(reasons, findingsReason("%d check errors", failed))
 	}
-	if errors > 0 {
-		reasons = append(reasons, fmt.Sprintf("%d check errors", errors))
-	}
-	if p.FailOn == "warn" && warnings > 0 {
-		reasons = append(reasons, fmt.Sprintf("%d check warnings", warnings))
+	if warned > 0 && p.Fails(LevelWarn) {
+		reasons = append(reasons, findingsReason("%d check warnings", warned))
 	}
 	return reasons
 }
@@ -224,14 +287,7 @@ func (r Run) Summary() (s Summary) {
 		s.countChecks(res.Ran, res.Checks)
 		if res.Report != nil {
 			for _, f := range res.Report.Findings {
-				switch f.Severity {
-				case semanticshape.SeverityError:
-					s.FindingErrors++
-				case semanticshape.SeverityWarn:
-					s.FindingWarnings++
-				case semanticshape.SeverityInfo:
-					s.FindingInfos++
-				}
+				s.countFinding(LevelOf(f.Severity))
 			}
 		}
 	}
@@ -251,21 +307,25 @@ func (r Run) Summary() (s Summary) {
 	return s
 }
 
-func (s *Summary) countChecks(ran []string, findings []vo.CheckFinding) {
+func (s *Summary) countFinding(level Level) {
+	switch level {
+	case LevelError:
+		s.FindingErrors++
+	case LevelWarn:
+		s.FindingWarnings++
+	case LevelInfo:
+		s.FindingInfos++
+	}
+}
+
+func (s *Summary) countChecks(ran []string, checks []vo.CheckFinding) {
 	failed := map[string]bool{}
-	for _, f := range findings {
+	for _, f := range checks {
 		failed[f.Rule] = true
-		switch f.Level {
-		case vo.ValidationLevelError:
-			s.FindingErrors++
-		case vo.ValidationLevelWarning:
-			s.FindingWarnings++
-		case vo.ValidationLevelInfo:
-			s.FindingInfos++
-		}
+		s.countFinding(LevelOf(f.Level))
 	}
 	s.ChecksFailed += len(failed)
-	s.ChecksPassed += len(sitecheck.Outcome{Findings: findings, Ran: ran}.Passed())
+	s.ChecksPassed += len(sitecheck.Outcome{Findings: checks, Ran: ran}.Passed())
 }
 
 // ExitCode is 0 for a clean run, 2 if a page could not be validated, the

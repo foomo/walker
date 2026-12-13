@@ -172,8 +172,8 @@ func TestFindResult(t *testing.T) {
 	assert.Equal(t, "https://example.com/b", find("https://example.com/b#top"), "without the fragment")
 	assert.Equal(t, "https://user:pw@example.com/a", find("https://example.com/a"), "without credentials")
 	assert.Equal(t, "https://example.com/old", find("https://example.com/new"), "the final url of a redirect")
-	assert.Equal(t, "", find("https://example.com/unknown"))
-	assert.Equal(t, "", find("https://other.org/b"))
+	assert.Empty(t, find("https://example.com/unknown"))
+	assert.Empty(t, find("https://other.org/b"))
 }
 
 func TestComparableURL(t *testing.T) {

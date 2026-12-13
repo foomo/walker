@@ -17,7 +17,7 @@ type fakeConsole struct {
 	failing  bool
 }
 
-func (f *fakeConsole) Console(_ context.Context, target string, header http.Header) ([]sitecheck.ConsoleMessage, error) {
+func (f *fakeConsole) Console(_ context.Context, target string, _ http.Header) ([]sitecheck.ConsoleMessage, error) {
 	if f.failing {
 		return nil, errors.New("chrome crashed")
 	}
@@ -49,7 +49,7 @@ func TestConsoleRuleOverHTTP(t *testing.T) {
 		"/other": {{Text: "preloaded using link preload but not used"}},
 	}}
 	rules := loadChecks(t, consoleRules)
-	results := ValidatePages(nil, []string{srv.URL + "/p/ok", srv.URL + "/p/bad", srv.URL + "/other"}, ValidateOptions{Checks: rules, Renderer: browser, Agent: "walker-test"})
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/p/ok", srv.URL + "/p/bad", srv.URL + "/other"}, ValidateOptions{Checks: rules, Renderer: browser, Agent: "walker-test"})
 	assert.Empty(t, messagesOf(results[0], "no-unused-preload"))
 	assert.Contains(t, results[0].Ran, "no-unused-preload")
 	require.Len(t, messagesOf(results[1], "no-unused-preload"), 1)
@@ -61,7 +61,7 @@ func TestConsoleRuleNeedsABrowserThatLogs(t *testing.T) {
 	srv := serve(t, serveHTML(map[string]func(*http.Request) string{"/p/a": static(`<html></html>`), "/p/b": static(`<html></html>`)}))
 	rules := loadChecks(t, consoleRules)
 	for name, renderer := range map[string]Renderer{"none": nil, "a renderer that does not log": &fakeRenderer{}} {
-		results := ValidatePages(nil, []string{srv.URL + "/p/a", srv.URL + "/p/b"}, ValidateOptions{Checks: rules, Renderer: renderer})
+		results := ValidatePages(t.Context(), nil, []string{srv.URL + "/p/a", srv.URL + "/p/b"}, ValidateOptions{Checks: rules, Renderer: renderer})
 		got := messagesOf(results[0], "no-unused-preload")
 		require.Len(t, got, 1, name)
 		assert.Contains(t, got[0], "cannot run", name)
@@ -72,6 +72,6 @@ func TestConsoleRuleNeedsABrowserThatLogs(t *testing.T) {
 
 func TestConsoleBrowserFailure(t *testing.T) {
 	srv := serve(t, serveHTML(map[string]func(*http.Request) string{"/p/a": static(`<html></html>`)}))
-	results := ValidatePages(nil, []string{srv.URL + "/p/a"}, ValidateOptions{Checks: loadChecks(t, consoleRules), Renderer: &fakeConsole{failing: true}})
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/p/a"}, ValidateOptions{Checks: loadChecks(t, consoleRules), Renderer: &fakeConsole{failing: true}})
 	assert.Equal(t, []string{"console: request failed: chrome crashed"}, messagesOf(results[0], "no-unused-preload"))
 }

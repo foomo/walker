@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/foomo/walker/go/internal/htmlnode"
 	"golang.org/x/net/html"
 )
 
@@ -76,7 +77,7 @@ func firstElement(parent *html.Node, tag string) *html.Node {
 }
 
 func headElement(n *html.Node, text string) *HeadElement {
-	e := &HeadElement{Tag: n.Data, Text: text, Locator: locator(n)}
+	e := &HeadElement{Tag: n.Data, Text: text, Locator: htmlnode.Locator(n)}
 	for _, a := range n.Attr {
 		e.Attributes = append(e.Attributes, HeadAttribute{Key: a.Key, Value: a.Val})
 	}
@@ -88,26 +89,26 @@ func headText(n *html.Node) string {
 	text := textOf(n, nil)
 	switch n.Data {
 	case "title":
-		return normalizeText(text)
+		return htmlnode.NormalizeSpace(text)
 	case "script":
 		if ldScript.Match(n) {
 			return "JSON-LD, see below"
 		}
-		if _, ok := attr(n, "src"); ok || strings.TrimSpace(text) == "" {
+		if htmlnode.HasAttr(n, "src") || strings.TrimSpace(text) == "" {
 			return ""
 		}
 		return fmt.Sprintf("%d bytes inline", len(text))
 	case "style":
 		return fmt.Sprintf("%d bytes inline", len(text))
 	case "noscript":
-		return normalizeText(text)
+		return htmlnode.NormalizeSpace(text)
 	}
 	return ""
 }
 
 func ldBlock(script *html.Node) *LDBlock {
 	raw := strings.TrimSpace(textOf(script, nil))
-	block := &LDBlock{Locator: locator(script), JSON: raw}
+	block := &LDBlock{Locator: htmlnode.Locator(script), JSON: raw}
 	var data any
 	if err := json.Unmarshal([]byte(raw), &data); err != nil {
 		block.Error = err.Error()

@@ -15,7 +15,7 @@ func TestCanonicalHostExample(t *testing.T) {
 	r, err := LoadFile("../../../docs/canonical-host.checks.yaml")
 	require.NoError(t, err)
 	ids := func(findings []vo.CheckFinding) []string {
-		var out []string
+		out := make([]string, 0, len(findings))
 		for _, f := range findings {
 			out = append(out, f.Rule)
 		}
@@ -36,9 +36,9 @@ func TestCanonicalHostExample(t *testing.T) {
 	assert.Equal(t, []string{"apex-redirects-files"}, ids(r.EvaluateResponse(evidence(hop("https://example.com/robots.txt", 200)), "probe")))
 
 	loc, _ := url.Parse("https://www.example.com/sitemap_index.xml")
-	out := r.CheckSitemap([]byte(`<urlset><url><loc>https://example.com/a</loc></url></urlset>`), loc, nil)
+	out := r.CheckSitemap(t.Context(), []byte(`<urlset><url><loc>https://example.com/a</loc></url></urlset>`), loc, nil)
 	assert.Equal(t, []string{"sitemap-no-apex"}, ids(out.Findings))
-	out = r.CheckSitemap([]byte(`<urlset><url><loc>https://www.example.com/a</loc></url><url><loc>https://other.com/a</loc></url></urlset>`), loc, nil)
+	out = r.CheckSitemap(t.Context(), []byte(`<urlset><url><loc>https://www.example.com/a</loc></url><url><loc>https://other.com/a</loc></url></urlset>`), loc, nil)
 	assert.Empty(t, out.Findings)
 
 	legacy := mustLoadFile(t, "../../../docs/canonical-host.checks.yaml", "legacy-urls: false", "legacy-urls: true")

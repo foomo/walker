@@ -3,10 +3,10 @@ package sitecheck
 import (
 	"net/url"
 	"regexp"
-	"sort"
 	"strings"
 
 	"github.com/PuerkitoBio/goquery"
+	"github.com/andybalholm/cascadia"
 	"github.com/foomo/walker/go/internal/vo"
 )
 
@@ -16,18 +16,14 @@ import (
 // only in it is not a link here, as for a crawler that reads the raw html.
 func (r *Rules) CollectLinkSets(doc *goquery.Document, pageURL *url.URL) []vo.LinkSet {
 	var out []vo.LinkSet
-	for i := range r.List {
-		rule := &r.List[i]
-		if (rule.Type != "linked-from" && rule.Type != "click-depth") || !r.active(rule) {
-			continue
-		}
-		selectors := rule.Select
-		if len(selectors) == 0 {
-			selectors = StringList{"a[href]"}
+	for rule := range r.rules(RuleTypeLinkedFrom, RuleTypeClickDepth) {
+		selectors := rule.selectors
+		if len(rule.Select) == 0 {
+			selectors = []cascadia.Selector{anchorSelector}
 		}
 		found := map[string]bool{}
-		for _, selector := range selectors {
-			doc.Find(selector).Each(func(_ int, s *goquery.Selection) {
+		for _, sel := range selectors {
+			doc.FindMatcher(sel).Each(func(_ int, s *goquery.Selection) {
 				if href, ok := s.Attr("href"); ok {
 					if u := resolveSubresource(pageURL, href); u != "" {
 						found[u] = true
@@ -35,12 +31,7 @@ func (r *Rules) CollectLinkSets(doc *goquery.Document, pageURL *url.URL) []vo.Li
 				}
 			})
 		}
-		urls := make([]string, 0, len(found))
-		for u := range found {
-			urls = append(urls, u)
-		}
-		sort.Strings(urls)
-		out = append(out, vo.LinkSet{Rule: rule.ID, URLs: urls})
+		out = append(out, vo.LinkSet{Rule: rule.ID, URLs: sortedSet(found)})
 	}
 	return out
 }
@@ -57,12 +48,8 @@ type PageLinks struct {
 // without from. A parent that is not among the pages cannot be judged and is a
 // finding. The findings are by page.
 func (r *Rules) CheckLinkedFrom(pages []PageLinks) map[string]Outcome {
-	out := map[string]Outcome{}
-	for i := range r.List {
-		rule := &r.List[i]
-		if rule.Type != "linked-from" || !r.active(rule) {
-			continue
-		}
+	out := outcomes{}
+	for rule := range r.rules(RuleTypeLinkedFrom) {
 		links := map[string]map[string]bool{}
 		for _, p := range pages {
 			u, err := url.Parse(p.Page)
@@ -98,25 +85,26 @@ func (r *Rules) CheckLinkedFrom(pages []PageLinks) map[string]Outcome {
 			if err != nil {
 				continue
 			}
-			o := out[p.Page]
-			o.Ran = append(o.Ran, rule.ID)
+			out.ran(p.Page, rule.ID)
 			target := urlKey(u)
 			if rule.From == "" {
 				if !linkedFromAny(links, target) {
-					o.Findings = append(o.Findings, rule.finding(p.Page, "no other page of the run links to it"))
+					out.fail(p.Page, rule.finding(p.Page, "no other page of the run links to it"))
 				}
-				out[p.Page] = o
 				continue
 			}
 			parent := string(rule.matchRe.ExpandString(nil, rule.From, p.Page, m))
-			pu, err := url.Parse(parent)
-			switch set, ok := links[urlKey(pu)]; {
-			case err != nil || !ok:
-				o.Findings = append(o.Findings, rule.finding(p.Page, "its parent %s is not part of the run, the link cannot be checked", parent))
-			case !set[target]:
-				o.Findings = append(o.Findings, rule.finding(p.Page, "not linked from %s", parent))
+			var set map[string]bool
+			known := false
+			if pu, err := url.Parse(parent); err == nil {
+				set, known = links[urlKey(pu)]
 			}
-			out[p.Page] = o
+			switch {
+			case !known:
+				out.fail(p.Page, rule.finding(p.Page, "its parent %s is not part of the run, the link cannot be checked", parent))
+			case !set[target]:
+				out.fail(p.Page, rule.finding(p.Page, "not linked from %s", parent))
+			}
 		}
 	}
 	return out
@@ -125,7 +113,7 @@ func (r *Rules) CheckLinkedFrom(pages []PageLinks) map[string]Outcome {
 // checkListed judges the urls of the rule's list: each has to be linked from a
 // page of the run. There is no page to attach a missing url to, so the findings
 // go to the first page in sorted order, and relative entries join its host.
-func (rule *Rule) checkListed(links map[string]map[string]bool, pages []PageLinks, out map[string]Outcome) {
+func (rule *Rule) checkListed(links map[string]map[string]bool, pages []PageLinks, out outcomes) {
 	if len(pages) == 0 {
 		return
 	}
@@ -135,11 +123,9 @@ func (rule *Rule) checkListed(links map[string]map[string]bool, pages []PageLink
 			first = p.Page
 		}
 	}
-	o := out[first]
-	o.Ran = append(o.Ran, rule.ID)
-	defer func() { out[first] = o }()
+	out.ran(first, rule.ID)
 	if rule.list == nil {
-		o.Findings = append(o.Findings, rule.finding(first, "urls-file %s: the list was not loaded, load the rule file with LoadFile", rule.URLsFile))
+		out.fail(first, rule.finding(first, "urls-file %s: the list was not loaded, load the rule file with LoadFile", rule.URLsFile))
 		return
 	}
 	base, err := url.Parse(first)
@@ -148,7 +134,7 @@ func (rule *Rule) checkListed(links map[string]map[string]bool, pages []PageLink
 	}
 	for _, target := range rule.list.urls(base) {
 		if !linkedFromAny(links, urlKey(target)) {
-			o.Findings = append(o.Findings, rule.finding(first, "listed url %s is not linked from any page", target.String()))
+			out.fail(first, rule.finding(first, "listed url %s is not linked from any page", target.String()))
 		}
 	}
 }
@@ -163,24 +149,24 @@ func linkedFromAny(links map[string]map[string]bool, target string) bool {
 	return false
 }
 
-func lintLinkedFrom(rule *Rule, add func(string, string, ...any)) {
+func lintLinkedFrom(rule *Rule, l *linter) {
 	if rule.URLsFile != "" {
 		if rule.Match != "" || rule.From != "" {
-			add("urls-file", "urls-file is exclusive with match and from")
+			l.addf("urls-file", "urls-file is exclusive with match and from")
 		}
 		return
 	}
 	if rule.Match == "" {
-		add("match", "match is required, the regex of the urls that have to be linked (or urls-file, the file that lists them)")
+		l.addf("match", "match is required, the regex of the urls that have to be linked (or urls-file, the file that lists them)")
 		return
 	}
 	re, err := regexp.Compile(rule.Match)
 	if err != nil {
-		add("match", "regex: %v", err)
+		l.addf("match", "regex: %v", err)
 		return
 	}
 	rule.matchRe = re
 	if re.NumSubexp() == 0 && strings.Contains(rule.From, "$") {
-		add("from", "from refers to a capture group, match has none")
+		l.addf("from", "from refers to a capture group, match has none")
 	}
 }

@@ -15,7 +15,7 @@ import (
 // it measured, see Lighthouse. Without one those rules fail, they do not pass
 // unchecked.
 type Auditor interface {
-	Audit(ctx context.Context, url string, opts AuditOptions) (Metrics, error)
+	Audit(ctx context.Context, pageURL string, opts AuditOptions) (Metrics, error)
 }
 
 // AuditOptions say how a page is audited: the form factor, mobile or desktop,
@@ -82,8 +82,8 @@ func Lighthouse(name string) (Auditor, error) {
 
 type lighthouseAuditor struct{ l *lighthouse.Lighthouse }
 
-func (a lighthouseAuditor) Audit(ctx context.Context, url string, opts AuditOptions) (Metrics, error) {
-	m, err := a.l.Audit(ctx, url, sitecheck.AuditOptions{FormFactor: opts.FormFactor, Header: opts.Header})
+func (a lighthouseAuditor) Audit(ctx context.Context, pageURL string, opts AuditOptions) (Metrics, error) {
+	m, err := a.l.Audit(ctx, pageURL, sitecheck.AuditOptions{FormFactor: opts.FormFactor, Header: opts.Header})
 	return metricsFromInternal(m), err
 }
 

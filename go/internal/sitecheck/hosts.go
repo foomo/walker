@@ -1,6 +1,7 @@
 package sitecheck
 
 import (
+	"maps"
 	"net"
 	"net/url"
 	"path"
@@ -40,15 +41,7 @@ func (r *Rules) HostsOf(ev *vo.ResponseEvidence, doc *goquery.Document, pageURL 
 			}
 		}
 	}
-	if len(set) == 0 {
-		return nil
-	}
-	hosts := make([]string, 0, len(set))
-	for h := range set {
-		hosts = append(hosts, h)
-	}
-	slices.Sort(hosts)
-	return hosts
+	return slices.Sorted(maps.Keys(set))
 }
 
 // OwnsHost reports whether host, with or without a port, matches one of the
@@ -63,7 +56,7 @@ func ownsHost(patterns []string, host string) bool {
 		name = strings.ToLower(h)
 	}
 	for _, pattern := range patterns {
-		if ok, _ := path.Match(strings.ToLower(pattern), name); ok {
+		if ok, err := path.Match(strings.ToLower(pattern), name); err == nil && ok {
 			return true
 		}
 	}

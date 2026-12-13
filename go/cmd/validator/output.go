@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sort"
 	"strings"
 
 	"github.com/foomo/walker/go/internal/ci"
@@ -20,67 +19,69 @@ type outputFlags struct {
 }
 
 func (o *outputFlags) register(fs *flag.FlagSet) {
-	fs.StringVar(&o.format, "format", "text", "report format: "+strings.Join(formatNames(), ", "))
+	fs.StringVar(&o.format, "format", "text", "report format: "+strings.Join(ci.FormatNames(), ", "))
 	fs.StringVar(&o.output, "output", "", "write the report to this file instead of stdout")
 	fs.StringVar(&o.failOn, "fail-on", "error", "findings that fail a page: error, warn or none")
 	fs.StringVar(&o.color, "color", "auto", "color the text report: auto (a terminal), always or never")
 	fs.Float64Var(&o.minScore, "min-score", 0, "fail pages that score below this percentage, 0 turns it off")
 }
 
-// resolve checks the flags before any page is loaded
-func (o outputFlags) resolve() (ci.Policy, ci.Formatter, error) {
-	formatter, ok := ci.Formats[o.format]
-	if !ok {
-		return ci.Policy{}, nil, fmt.Errorf("unknown format %q, use one of: %s", o.format, strings.Join(formatNames(), ", "))
-	}
-	switch o.failOn {
-	case "error", "warn", "none":
-	default:
-		return ci.Policy{}, nil, fmt.Errorf("unknown --fail-on %q, use error, warn or none", o.failOn)
-	}
-	if _, err := colorEnabled(o.color, io.Discard, "", os.Getenv, stdoutIsTerminal); err != nil {
-		return ci.Policy{}, nil, err
-	}
-	if o.minScore < 0 || o.minScore > 100 {
-		return ci.Policy{}, nil, fmt.Errorf("--min-score %g is not a percentage between 0 and 100", o.minScore)
-	}
-	return ci.Policy{FailOn: o.failOn, MinScore: o.minScore}, formatter, nil
+// reporter is what the output flags ask for, once they are checked
+type reporter struct {
+	policy    ci.Policy
+	formatter ci.Formatter
+	color     colorMode
+	// file is where the report goes instead of stdout, if set
+	file string
 }
 
-func (o outputFlags) write(formatter ci.Formatter, run ci.Run, stdout io.Writer) error {
-	if o.output == "" {
-		return formatter(stdout, run)
+// resolve checks the flags before any page is loaded
+func (o *outputFlags) resolve() (reporter, error) {
+	formatter, err := ci.FormatterFor(o.format)
+	if err != nil {
+		return reporter{}, fmt.Errorf("unknown format %q, use one of: %s", o.format, strings.Join(ci.FormatNames(), ", "))
 	}
-	f, err := os.Create(o.output)
+	failOn := ci.FailOn(o.failOn)
+	if failOn == "" || !failOn.Valid() {
+		return reporter{}, fmt.Errorf("unknown --fail-on %q, use error, warn or none", o.failOn)
+	}
+	color, err := parseColorMode(o.color)
+	if err != nil {
+		return reporter{}, err
+	}
+	if o.minScore < 0 || o.minScore > 100 {
+		return reporter{}, fmt.Errorf("--min-score %g is not a percentage between 0 and 100", o.minScore)
+	}
+	return reporter{policy: ci.Policy{FailOn: failOn, MinScore: o.minScore}, formatter: formatter, color: color, file: o.output}, nil
+}
+
+func (r reporter) write(run ci.Run, stdout io.Writer) error {
+	if r.file == "" {
+		return r.formatter(stdout, run)
+	}
+	f, err := os.Create(r.file)
 	if err != nil {
 		return err
 	}
-	if err := formatter(f, run); err != nil {
-		f.Close()
+	if err := r.formatter(f, run); err != nil {
+		_ = f.Close()
 		return err
 	}
 	return f.Close()
 }
 
-func formatNames() []string {
-	names := make([]string, 0, len(ci.Formats))
-	for name := range ci.Formats {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
-}
-
-// finish writes the report, tells stderr why a run failed that no page can be
-// blamed for, and returns the exit code
-func (c *cli) finish(out outputFlags, formatter ci.Formatter, run ci.Run) int {
-	run.Color, _ = colorEnabled(out.color, c.stdout, out.output, os.Getenv, stdoutIsTerminal)
-	if err := out.write(formatter, run, c.stdout); err != nil {
-		c.log.Error("could not write the report", "error", err)
-		return 2
+// finish writes the report and logs why a run failed that no page can be
+// blamed for. A run that is not clean is an error with its exit code.
+func (c *cli) finish(r reporter, run ci.Run) error {
+	run.Color = r.color.enabled(c.stdout, r.file, os.Getenv, stdoutIsTerminal)
+	if err := r.write(run, c.stdout); err != nil {
+		return &exitError{code: exitRun, err: err, msg: "could not write the report"}
 	}
 	for _, problem := range run.Problems() {
 		c.log.Error(problem)
 	}
-	return run.ExitCode()
+	if code := run.ExitCode(); code != 0 {
+		return &exitError{code: code}
+	}
+	return nil
 }

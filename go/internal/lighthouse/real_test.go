@@ -16,7 +16,7 @@ func TestRealLighthouse(t *testing.T) {
 	if os.Getenv("WALKER_TEST_LIGHTHOUSE") != "1" {
 		t.Skip("set WALKER_TEST_LIGHTHOUSE=1 to run the real Lighthouse")
 	}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte(`<!doctype html><html lang="en"><head><title>Page</title><meta name="viewport" content="width=device-width"></head><body><main><h1>A heading that is the largest paint</h1><p>Some text.</p></main></body></html>`))
 	}))

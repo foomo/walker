@@ -1,6 +1,10 @@
 package vo
 
-import "sort"
+import (
+	"cmp"
+	"slices"
+	"strings"
+)
 
 // PageLinks are the link counts of a scraped page
 type PageLinks struct {
@@ -50,7 +54,7 @@ func Links(results map[string]ScrapeResult) []PageLinks {
 		}
 		links = append(links, pl)
 	}
-	sort.Slice(links, func(i, j int) bool { return links[i].TargetURL < links[j].TargetURL })
+	slices.SortFunc(links, func(a, b PageLinks) int { return strings.Compare(a.TargetURL, b.TargetURL) })
 	return links
 }
 
@@ -90,17 +94,11 @@ func LinkedFrom(results map[string]ScrapeResult, targetURL string, limit int) Li
 	for group, pages := range groups {
 		page.Groups = append(page.Groups, LinkGroup{Group: group, Pages: pages})
 	}
-	sort.Slice(page.Groups, func(i, j int) bool {
-		if page.Groups[i].Pages != page.Groups[j].Pages {
-			return page.Groups[i].Pages > page.Groups[j].Pages
-		}
-		return page.Groups[i].Group < page.Groups[j].Group
+	slices.SortFunc(page.Groups, func(a, b LinkGroup) int {
+		return cmp.Or(cmp.Compare(b.Pages, a.Pages), strings.Compare(a.Group, b.Group))
 	})
-	sort.Slice(page.Sources, func(i, j int) bool {
-		if page.Sources[i].Count != page.Sources[j].Count {
-			return page.Sources[i].Count > page.Sources[j].Count
-		}
-		return page.Sources[i].TargetURL < page.Sources[j].TargetURL
+	slices.SortFunc(page.Sources, func(a, b LinkSource) int {
+		return cmp.Or(cmp.Compare(b.Count, a.Count), strings.Compare(a.TargetURL, b.TargetURL))
 	})
 	if limit > 0 && len(page.Sources) > limit {
 		page.Sources = page.Sources[:limit]

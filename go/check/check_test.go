@@ -135,7 +135,7 @@ func TestPagesRunsShapesAndChecks(t *testing.T) {
 	assert.Equal(t, "index", page.Group)
 	assert.Equal(t, check.StateChecked, page.State, page.Reason)
 	require.NotNil(t, page.Score, "the shapes scored the page")
-	assert.Greater(t, page.Score.Max, 0)
+	assert.Positive(t, page.Score.Max)
 
 	_, checks := kinds(page)
 	require.Len(t, checks, 1)
@@ -202,9 +202,9 @@ func TestPagesUnreachableIsAPageNotAnError(t *testing.T) {
 func TestPagesSetupErrors(t *testing.T) {
 	spec := load(t, passingChecks)
 	_, err := check.Pages(context.Background(), nil, []string{"http://x/"}, check.Options{})
-	assert.Error(t, err)
+	require.Error(t, err)
 	_, err = check.Pages(context.Background(), spec, nil, check.Options{})
-	assert.Error(t, err)
+	require.Error(t, err)
 	_, err = check.Pages(context.Background(), spec, []string{"http://x/"}, check.Options{FailOn: "sometimes"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "FailOn")
@@ -318,9 +318,9 @@ func TestCrawlFetchesTheProbesToo(t *testing.T) {
 func TestCrawlSetupErrors(t *testing.T) {
 	spec := load(t, passingChecks)
 	_, err := check.Crawl(context.Background(), nil, check.Site{BaseURL: "http://x"}, check.Options{})
-	assert.Error(t, err)
+	require.Error(t, err)
 	_, err = check.Crawl(context.Background(), spec, check.Site{}, check.Options{})
-	assert.Error(t, err)
+	require.Error(t, err)
 	_, err = check.Crawl(context.Background(), spec, check.Site{BaseURL: "/relative"}, check.Options{})
 	assert.Error(t, err)
 }
@@ -355,7 +355,7 @@ func hostServer(t *testing.T, minVersion uint16) (dial func(context.Context, str
 			if err != nil {
 				return
 			}
-			go func() { _ = conn.(*tls.Conn).Handshake(); conn.Close() }()
+			go func() { _ = conn.(*tls.Conn).HandshakeContext(t.Context()); conn.Close() }()
 		}
 	}()
 	roots = x509.NewCertPool()
@@ -421,7 +421,7 @@ func TestPagesReportsAHostThatBreaksTheRules(t *testing.T) {
 	require.NoError(t, err)
 
 	require.Len(t, res.Hosts, 1)
-	var messages []string
+	messages := make([]string, 0, len(res.Hosts[0].Findings))
 	for _, f := range res.Hosts[0].Findings {
 		assert.Equal(t, "check", f.Kind)
 		assert.Equal(t, "tls", f.Rule)
@@ -566,7 +566,7 @@ func TestSelectNeedsKnownTags(t *testing.T) {
 	_, err = shapesOnly.Select([]string{"security"}, nil)
 	require.Error(t, err, "there are no checks to select from")
 	_, err = shapesOnly.Select(nil, []string{"security"})
-	assert.NoError(t, err)
+	require.NoError(t, err)
 
 	var nilSpec *check.Spec
 	_, err = nilSpec.Select(nil, nil)
@@ -588,7 +588,7 @@ func TestPagesBaseURLTakesPathsAndRelativeProbes(t *testing.T) {
 func TestPagesBaseURLSetupErrors(t *testing.T) {
 	spec := load(t, passingChecks)
 	_, err := check.Pages(context.Background(), spec, []string{"http://other.example.com/"}, check.Options{BaseURL: "http://x"})
-	assert.Error(t, err)
+	require.Error(t, err)
 	_, err = check.Pages(context.Background(), spec, []string{"/"}, check.Options{BaseURL: "/relative"})
 	assert.Error(t, err)
 }
@@ -622,4 +622,25 @@ func TestResultsKnowHowLongTheyTook(t *testing.T) {
 	var buf bytes.Buffer
 	require.NoError(t, res.Write(&buf, "text"))
 	assert.Contains(t, buf.String(), "Time:      ")
+}
+
+func TestResultDescribesTheRunWhateverTheCallerDoesWithItsFields(t *testing.T) {
+	srv := demoServer(t)
+	res, err := check.Pages(context.Background(), load(t, failingChecks), []string{srv.URL + "/"}, check.Options{GroupHeader: demoshop.GroupHeader})
+	require.NoError(t, err)
+	report := func() string {
+		var buf bytes.Buffer
+		require.NoError(t, res.Write(&buf, "json"))
+		return buf.String()
+	}
+	code, failures, summary, written := res.ExitCode(), res.Failures(), res.Summary(), report()
+	require.Equal(t, 3, code)
+	require.NotEmpty(t, failures)
+
+	res.Pages, res.Hosts = nil, nil
+
+	assert.Equal(t, code, res.ExitCode())
+	assert.Equal(t, failures, res.Failures(), "the failures are those of the run, like the exit code")
+	assert.Equal(t, summary, res.Summary())
+	assert.Equal(t, written, report())
 }

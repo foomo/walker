@@ -1,7 +1,6 @@
 package sitecheck
 
 import (
-	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -94,12 +93,15 @@ func TestLoad_Lint(t *testing.T) {
 		{"bound without capture group", "rules:\n  - id: a\n    type: header\n    name: X\n    value: {regex: 'max-age=\\d+', max: 300}\n", 5, "max needs a capture group"},
 		{"min without capture group", "rules:\n  - id: a\n    type: header\n    name: X\n    value: {regex: 'max-age=\\d+', min: 3}\n", 5, "min needs a capture group"},
 		{"bad when hop", header + "    when: {hop: sideways}\n", 6, `unknown hop "sideways"`},
+		{"ownhosts glob", "ownhosts:\n  - 'www[.example.com'\n" + header, 1, `ownhosts: invalid glob "www[.example.com"`},
+		{"when host glob", header + "    when: {host: 'www[.example.com'}\n", 6, `host: invalid glob "www[.example.com"`},
+		{"allow-origins glob", "rules:\n  - id: a\n    type: web-vitals\n    sample: 1\n    allow-origins: ['cdn[.example.com']\n", 5, `invalid glob "cdn[.example.com"`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			_, err := Load([]byte(tt.src))
 			var lint LintErrors
-			require.True(t, errors.As(err, &lint), "want LintErrors, got %v", err)
+			require.ErrorAs(t, err, &lint, "want LintErrors, got %v", err)
 			for _, e := range lint {
 				if e.Line == tt.line && strings.Contains(e.Message, tt.msg) {
 					return
@@ -118,7 +120,7 @@ func TestLoadFile(t *testing.T) {
 	assert.Len(t, r.List, 1)
 
 	_, err = LoadFile(filepath.Join(t.TempDir(), "gone.yaml"))
-	assert.ErrorIs(t, err, fs.ErrNotExist)
+	require.ErrorIs(t, err, fs.ErrNotExist)
 
 	require.NoError(t, os.WriteFile(file, []byte("rules:\n  - id: a\n    type: nope\n"), 0o644))
 	_, err = LoadFile(file)

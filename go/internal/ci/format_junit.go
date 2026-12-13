@@ -68,7 +68,7 @@ func FormatJUnit(w io.Writer, run Run) error {
 			c.Error = &junitProblem{Message: r.Reason, Type: "load"}
 		case StateValidated, StateChecked:
 			if reasons := run.Policy.Breaks(r); len(reasons) > 0 {
-				c.Failure = &junitProblem{Message: strings.Join(reasons, ", "), Type: junitType(r), Text: junitFindings(r)}
+				c.Failure = &junitProblem{Message: strings.Join(ReasonTexts(reasons), ", "), Type: junitType(r), Text: junitFindings(r)}
 			}
 		}
 		suite.Cases = append(suite.Cases, c)
@@ -112,7 +112,7 @@ func junitChecks(run Run) junitSuite {
 		pages, hosts := map[string]bool{}, map[string]bool{}
 		for _, r := range run.Results {
 			for _, f := range r.Checks {
-				if f.Rule == rule.ID && run.Policy.counts(f.Level) {
+				if f.Rule == rule.ID && run.Policy.Fails(LevelOf(f.Level)) {
 					lines = append(lines, where(f)+": "+f.Message)
 					pages[r.URL] = true
 				}
@@ -120,7 +120,7 @@ func junitChecks(run Run) junitSuite {
 		}
 		for _, h := range run.Hosts {
 			for _, f := range h.Checks {
-				if f.Rule == rule.ID && run.Policy.counts(f.Level) {
+				if f.Rule == rule.ID && run.Policy.Fails(LevelOf(f.Level)) {
 					lines = append(lines, f.URL+": "+f.Message)
 					hosts[h.Host] = true
 				}

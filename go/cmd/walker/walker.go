@@ -1,42 +1,36 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"os"
-	"strings"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/foomo/walker/go/internal/config"
 	"github.com/foomo/walker/go/internal/crawler"
 	"github.com/foomo/walker/go/internal/metrics"
 	"github.com/foomo/walker/go/internal/reports"
 	"github.com/foomo/walker/go/internal/service"
-	"github.com/foomo/walker/go/internal/vo"
 	yaml "gopkg.in/yaml.v3"
 )
-
-type server struct {
-	serviceProxy  *service.ServiceGoTSRPCProxy
-	walker        *crawler.Walker
-	conf          string
-	reportHandler func(
-		w http.ResponseWriter, r *http.Request,
-		completeStatus, runningStatus *vo.Status,
-	)
-	metricsHandler http.HandlerFunc
-}
 
 const (
 	pathReports = "/reports"
 	pathService = "/service"
+
+	readHeaderTimeout = 10 * time.Second
+	shutdownTimeout   = 5 * time.Second
 )
 
-func htmlIndex() []byte {
-	return []byte(
-		`<html>
+func htmlIndex() string {
+	return `<html>
 			<head><title>Walker</title></head>
 			<body>
 			<style>
@@ -63,40 +57,28 @@ func htmlIndex() []byte {
 
 			` + reports.GetReportHandlerMenuHTML(pathReports) + `
 			</body>
-		</html>`)
+		</html>`
 }
 
-func (s *server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Path == "/" {
-		w.Write(htmlIndex())
-		return
+func newHandler(w *crawler.Walker, conf *config.Config, confYAML string, metricsHandler http.Handler) http.Handler {
+	reportHandler := reports.GetReportHandler(pathReports)
+	serveReports := func(rw http.ResponseWriter, r *http.Request) {
+		completeStatus, runningStatus := w.Statuses()
+		reportHandler(rw, r, completeStatus, runningStatus)
 	}
-	if r.URL.Path == "/metrics" {
-		s.metricsHandler(w, r)
-		return
-	}
-	if r.URL.Path == "/status" {
-		w.Write([]byte(":::::::::::::::::: STATUS ::::::::::::::::::\n"))
-		w.Write([]byte("\nrunning with config:\n\n" + s.conf + "\n"))
-		reports.PrintStatus(w, s.walker.GetStatus())
-		return
-	}
-	switch {
-	case strings.HasPrefix(r.URL.Path, pathReports):
-		completeStatus, runningStatus := s.walker.GetStatuses()
-		s.reportHandler(w, r, completeStatus, runningStatus)
-	case strings.HasPrefix(r.URL.Path, pathService+"/"):
-		s.serviceProxy.ServeHTTP(w, r)
-	default:
-		http.NotFound(w, r)
-	}
-}
-
-func must(msg string, err error) {
-	if err != nil {
-		slog.Error(msg, "error", err)
-		os.Exit(1)
-	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/{$}", func(rw http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(rw, htmlIndex())
+	})
+	mux.Handle("/metrics", metricsHandler)
+	mux.HandleFunc("/status", func(rw http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(rw, ":::::::::::::::::: STATUS ::::::::::::::::::\n\nrunning with config:\n\n"+confYAML+"\n")
+		reports.PrintStatus(rw, w.Status())
+	})
+	mux.HandleFunc(pathReports, serveReports)
+	mux.HandleFunc(pathReports+"/", serveReports)
+	mux.Handle(pathService+"/", service.NewDefaultServiceGoTSRPCProxy(service.New(w, conf)))
+	return mux
 }
 
 // newLogger is the slog logger of walker - text for people, the macOS app
@@ -125,24 +107,41 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage:", os.Args[0], "[-exit-on-stdin-close] [-log-level info] [-log-format text] path/to/config.yaml")
 		os.Exit(1)
 	}
-	logger, errLogger := newLogger(*logLevel, *logFormat)
-	if errLogger != nil {
-		fmt.Fprintln(os.Stderr, errLogger)
+	logger, err := newLogger(*logLevel, *logFormat)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 	slog.SetDefault(logger)
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	if *exitOnStdinClose {
 		go func() {
 			_, _ = io.Copy(io.Discard, os.Stdin)
 			slog.Info("stdin closed, exiting")
-			os.Exit(0)
+			stop()
 		}()
 	}
-	conf, errConf := config.Get(flag.Arg(0))
-	must("could not load the config", errConf)
-	yamlConfBytes, _ := yaml.Marshal(conf)
+	err = run(ctx, flag.Arg(0))
+	stop()
+	if err != nil {
+		slog.Error("walker failed", "error", err)
+		os.Exit(1)
+	}
+}
+
+// run walks and serves until ctx is done
+func run(ctx context.Context, configPath string) error {
+	conf, err := config.Get(configPath)
+	if err != nil {
+		return fmt.Errorf("could not load the config: %w", err)
+	}
+	confYAML, err := yaml.Marshal(conf)
+	if err != nil {
+		return fmt.Errorf("could not print the config: %w", err)
+	}
 	slog.Info("starting walker",
-		"config", flag.Arg(0),
+		"config", configPath,
 		"addr", conf.Addr,
 		"target", conf.Target.BaseURL,
 		"paths", conf.Target.Paths,
@@ -150,26 +149,33 @@ func main() {
 		"interval", conf.Interval,
 		"shaperoot", conf.ShapeRoot,
 	)
-	slog.Debug("config", "yaml", string(yamlConfBytes))
+	slog.Debug("config", "yaml", string(confYAML))
 
 	m := metrics.New()
 	w := crawler.New(m)
-	m.Collect(w.GetStatuses)
-	// no custom link filter, scrape, validation or result modifier funcs
-	chanLoopComplete, errWalk := w.Walk(conf, nil, nil, nil, nil)
-	must("could not start walking", errWalk)
-	// the scrape loop logs its cycles, completed statuses are not needed here
-	go func() {
-		for range chanLoopComplete {
-		}
-	}()
+	defer w.Stop()
+	m.Collect(w.Statuses)
+	// the scrape loop logs its cycles, the completed statuses are not needed here
+	if _, err := w.Walk(ctx, conf, crawler.Options{}); err != nil {
+		return fmt.Errorf("could not start walking: %w", err)
+	}
 
-	err := http.ListenAndServe(conf.Addr, &server{
-		conf:           string(yamlConfBytes),
-		serviceProxy:   service.NewDefaultServiceGoTSRPCProxy(service.New(w, conf)),
-		walker:         w,
-		reportHandler:  reports.GetReportHandler(pathReports),
-		metricsHandler: m.Handler().ServeHTTP,
-	})
-	must("could not serve on "+conf.Addr, err)
+	srv := &http.Server{
+		Addr:              conf.Addr,
+		Handler:           newHandler(w, conf, string(confYAML), m.Handler()),
+		ReadHeaderTimeout: readHeaderTimeout,
+	}
+	served := make(chan error, 1)
+	go func() { served <- srv.ListenAndServe() }()
+	select {
+	case err := <-served:
+		return fmt.Errorf("could not serve on %s: %w", conf.Addr, err)
+	case <-ctx.Done():
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
+	defer cancel()
+	if err := srv.Shutdown(shutdownCtx); err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("could not shut down the server: %w", err)
+	}
+	return nil
 }

@@ -104,18 +104,22 @@ func (s *Spec) Select(tags, skipTags []string) (*Spec, error) {
 	return selected, nil
 }
 
-// Options are shared by Pages and Crawl.
+// Options are shared by Pages and Crawl. Crawl ignores Group, Groups, BaseURL
+// and Insecure, as their comments say.
 type Options struct {
 	// GroupHeader is the response header that names the shape group of a page
 	GroupHeader string
-	// Group applies to every target of Pages, instead of the header
+	// Group applies to every target of Pages, instead of the header. Crawl
+	// ignores it, a crawled page has the group its header names.
 	Group string
 	// Groups are the shape groups of single targets of Pages, keyed by the
 	// target exactly as passed (a path if BaseURL is set). The group of a target
 	// is Groups[target], else Group, else the response header, else "default".
+	// Crawl ignores it.
 	Groups map[string]string
 	// BaseURL is scheme://host, Pages only: the targets are then paths like
-	// "/product/1" and the probes of the spec that are paths are joined to it
+	// "/product/1" and the probes of the spec that are paths are joined to it.
+	// Crawl ignores it, it takes Site.BaseURL.
 	BaseURL string
 	// Agent is the user agent, default foomo-walker
 	Agent string
@@ -127,12 +131,14 @@ type Options struct {
 	// Concurrency is the number of requests in flight, default 4 for Pages
 	// and 2 for Crawl - a crawl can take a site down
 	Concurrency int
-	// Timeout is per request, default 30s; Pages only
+	// Timeout is per request, default 30s. In Crawl it applies to the probes and
+	// the subresources only, not to the pages the crawler fetches.
 	Timeout time.Duration
 	// Client replaces the http client of Pages: transport, auth, proxy. Crawl
 	// uses it for the probes only, the crawler owns its client pool.
 	Client *http.Client
-	// Insecure turns TLS verification off in Pages, a crawl never verifies
+	// Insecure turns TLS verification off in Pages. Crawl ignores it, a crawl
+	// never verifies.
 	Insecure bool
 	// RootCAs verify the certificates of the host checks, nil is the system's
 	// roots: set it for a staging environment with a private CA
@@ -155,14 +161,18 @@ type Options struct {
 // Renderer loads a page in a browser, scripts included, and returns its html
 // once they ran. Only the user agent of the header is certain to apply.
 type Renderer interface {
-	Render(ctx context.Context, url string, header http.Header) ([]byte, error)
+	Render(ctx context.Context, pageURL string, header http.Header) ([]byte, error)
 }
 
 // Chrome returns a Renderer that drives a local Chrome or Chromium, one process
 // per page with a fresh profile. name is a path or a name on PATH; empty or
 // "auto" looks at $CHROME_BIN and the usual places.
 func Chrome(name string) (Renderer, error) {
-	return render.New(name)
+	c, err := render.New(name)
+	if err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
 // ChromeViewport is Chrome with a window of the given size in pixels, for pages
@@ -184,15 +194,19 @@ func ChromeViewport(name string, width, height int) (Renderer, error) {
 // agent that contains "Mozilla". name is a path or a name on PATH; empty or
 // "auto" looks at $LIGHTPANDA_BIN, then PATH.
 func Lightpanda(name string) (Renderer, error) {
-	return render.NewLightpanda(name)
+	l, err := render.NewLightpanda(name)
+	if err != nil {
+		return nil, err
+	}
+	return l, nil
 }
 
 func (o Options) policy() (ci.Policy, error) {
-	switch o.FailOn {
-	case "", "error", "warn", "none":
-		return ci.Policy{FailOn: o.FailOn, MinScore: o.MinScore}, nil
+	failOn := ci.FailOn(o.FailOn)
+	if !failOn.Valid() {
+		return ci.Policy{}, fmt.Errorf("FailOn is %q, want error, warn or none", o.FailOn)
 	}
-	return ci.Policy{}, fmt.Errorf("FailOn is %q, want error, warn or none", o.FailOn)
+	return ci.Policy{FailOn: failOn, MinScore: o.MinScore}, nil
 }
 
 // Pages checks each target once. A target is an http(s) url or a file (shapes
@@ -227,7 +241,7 @@ func Pages(ctx context.Context, spec *Spec, targets []string, opts Options) (*Re
 		targets = resolved
 	}
 	started := time.Now()
-	results := ci.ValidatePages(spec.shapes, targets, ci.ValidateOptions{
+	results := ci.ValidatePages(ctx, spec.shapes, targets, ci.ValidateOptions{
 		BaseURL:     opts.BaseURL,
 		Group:       opts.Group,
 		Groups:      groups,
@@ -241,7 +255,6 @@ func Pages(ctx context.Context, spec *Spec, targets []string, opts Options) (*Re
 		Client:      opts.Client,
 		Renderer:    opts.Renderer,
 		Auditor:     internalOf(opts.Auditor),
-		Context:     ctx,
 	})
 	return newResult(spec, policy, results, ci.CheckHosts(ctx, spec.checks, results, opts.hostProber()), false, started), nil
 }

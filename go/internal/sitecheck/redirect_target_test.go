@@ -1,6 +1,7 @@
 package sitecheck
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/foomo/walker/go/internal/vo"
@@ -53,9 +54,11 @@ func TestRedirectTarget(t *testing.T) {
 			}
 			require.NotEmpty(t, findings)
 			var messages string
+			var messagesSb56 strings.Builder
 			for _, f := range findings {
-				messages += f.Message + "\n"
+				messagesSb56.WriteString(f.Message + "\n")
 			}
+			messages += messagesSb56.String()
 			assert.Contains(t, messages, tt.want)
 		})
 	}

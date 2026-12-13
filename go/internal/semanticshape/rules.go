@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -47,7 +48,12 @@ func capSeverity(s, ceiling Severity) Severity {
 	return s
 }
 
-const unbounded = -1
+const (
+	// unbounded is a maximum without a limit
+	unbounded = -1
+	// unset is a number that no rule set, a default applies
+	unset = -1
+)
 
 type occurrence struct {
 	min int
@@ -66,7 +72,7 @@ func (o occurrence) String() string {
 	return strconv.Itoa(o.min) + ".." + strconv.Itoa(o.max)
 }
 
-// textRules apply to the normalized text content of a node, -1 means unset
+// textRules apply to the normalized text content of a node
 type textRules struct {
 	minLength int
 	maxLength int
@@ -75,11 +81,11 @@ type textRules struct {
 }
 
 func newTextRules() textRules {
-	return textRules{minLength: -1, maxLength: -1, minWords: -1, maxWords: -1}
+	return textRules{minLength: unset, maxLength: unset, minWords: unset, maxWords: unset}
 }
 
 func (t textRules) empty() bool {
-	return t.minLength < 0 && t.maxLength < 0 && t.minWords < 0 && t.maxWords < 0
+	return t.minLength == unset && t.maxLength == unset && t.minWords == unset && t.maxWords == unset
 }
 
 type textFailure struct {
@@ -87,26 +93,23 @@ type textFailure struct {
 	message string
 }
 
-func (t textRules) check(text string) (failures []textFailure) {
+func (t textRules) check(text string) []textFailure {
+	var failures []textFailure
 	length := utf8.RuneCountInString(text)
 	words := len(strings.Fields(text))
-	if t.minLength >= 0 && length < t.minLength {
+	if t.minLength != unset && length < t.minLength {
 		failures = append(failures, textFailure{"min-length", fmt.Sprintf("got %d, expected at least %d", length, t.minLength)})
 	}
-	if t.maxLength >= 0 && length > t.maxLength {
+	if t.maxLength != unset && length > t.maxLength {
 		failures = append(failures, textFailure{"max-length", fmt.Sprintf("got %d, expected at most %d", length, t.maxLength)})
 	}
-	if t.minWords >= 0 && words < t.minWords {
+	if t.minWords != unset && words < t.minWords {
 		failures = append(failures, textFailure{"min-words", fmt.Sprintf("got %d, expected at least %d", words, t.minWords)})
 	}
-	if t.maxWords >= 0 && words > t.maxWords {
+	if t.maxWords != unset && words > t.maxWords {
 		failures = append(failures, textFailure{"max-words", fmt.Sprintf("got %d, expected at most %d", words, t.maxWords)})
 	}
 	return failures
-}
-
-func normalizeText(s string) string {
-	return strings.Join(strings.Fields(s), " ")
 }
 
 // valueCheck is one rule of a rule list like "min-length:5; max-length:80"
@@ -121,7 +124,7 @@ type valueRules struct {
 	// unique is set by the rule unique, it needs all nodes of an element
 	unique   *uniqueRule
 	severity Severity // "" = the element's severity
-	penalty  int      // -1 = the element's penalty
+	penalty  int      // unset = the element's penalty
 }
 
 // uniqueRule makes the values of the nodes of one element differ: a node whose
@@ -136,8 +139,8 @@ type attrRule struct {
 	valueRules
 }
 
-func parseValueRules(spec string) (rules valueRules, err error) {
-	rules.penalty = -1
+func parseValueRules(spec string) (valueRules, error) {
+	rules := valueRules{penalty: unset}
 	rest := spec
 	for strings.TrimSpace(rest) != "" {
 		part := rest
@@ -145,9 +148,7 @@ func parseValueRules(spec string) (rules valueRules, err error) {
 		trimmed := strings.TrimSpace(part)
 		// regex has to be the last rule, it takes everything after "regex:"
 		if !strings.HasPrefix(trimmed, "regex:") {
-			if i := strings.Index(part, ";"); i >= 0 {
-				part, rest = part[:i], part[i+1:]
-			}
+			part, rest, _ = strings.Cut(part, ";")
 		}
 		part = strings.TrimSpace(part)
 		if part == "" {
@@ -186,10 +187,8 @@ func parseValueRules(spec string) (rules valueRules, err error) {
 			}
 			alternatives := strings.Split(arg, "|")
 			rules.checks = append(rules.checks, valueCheck{name, func(val string) (bool, string) {
-				for _, a := range alternatives {
-					if val == a {
-						return true, ""
-					}
+				if slices.Contains(alternatives, val) {
+					return true, ""
 				}
 				return false, fmt.Sprintf("%q is not one of %s", val, arg)
 			}})
@@ -263,8 +262,12 @@ func measureCheck(name string, n int) func(val string) (bool, string) {
 	}
 }
 
-// failures returns the checks val does not pass
-func (r valueRules) failures(val string) (failed []valueCheck, messages []string) {
+// failures returns the checks val does not pass, each with its message
+func (r valueRules) failures(val string) ([]valueCheck, []string) {
+	var (
+		failed   []valueCheck
+		messages []string
+	)
 	for _, c := range r.checks {
 		if ok, message := c.check(val); !ok {
 			failed = append(failed, c)

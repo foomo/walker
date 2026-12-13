@@ -29,7 +29,7 @@ type Variants struct {
 // query=name=value and host=name, separated by commas.
 func ParseVariants(s string) (Variants, error) {
 	var v Variants
-	for _, item := range strings.Split(s, ",") {
+	for item := range strings.SplitSeq(s, ",") {
 		item = strings.TrimSpace(item)
 		name, value, hasValue := strings.Cut(item, "=")
 		switch {

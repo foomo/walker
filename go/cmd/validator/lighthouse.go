@@ -27,7 +27,7 @@ func (l *lighthouseFlags) register(fs *flag.FlagSet) {
 
 // resolve returns the auditor, nil if Lighthouse was not asked for. --chrome
 // names the browser it drives and --chrome-arg goes to that browser's flags.
-func (l lighthouseFlags) resolve(browser browserFlags, insecure bool) (ci.Auditor, error) {
+func (l *lighthouseFlags) resolve(browser *browserFlags, insecure bool) (ci.Auditor, error) {
 	if l.path == "" {
 		return nil, nil
 	}

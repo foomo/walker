@@ -1,6 +1,9 @@
 package semanticshape
 
 import (
+	"strconv"
+
+	"github.com/foomo/walker/go/internal/htmlnode"
 	"golang.org/x/net/html"
 )
 
@@ -13,6 +16,20 @@ const (
 	TraceStatusWarn   TraceStatus = "warn"
 	TraceStatusError  TraceStatus = "error"
 	TraceStatusAbsent TraceStatus = "absent"
+)
+
+// the values of TraceNode.Kind: the page, the kinds of shape elements and one
+// match of an element with several
+const (
+	traceKindPage      = "page"
+	traceKindElement   = "element"
+	traceKindSelector  = "selector"
+	traceKindChoice    = "choice"
+	traceKindSequence  = "sequence"
+	traceKindComponent = "component"
+	traceKindLD        = "ld"
+	traceKindProp      = "prop"
+	traceKindMatch     = "match"
 )
 
 // TraceNode is a shape element evaluated in one context - the shape as a
@@ -47,23 +64,36 @@ func (r *Root) Trace(group string, htmlBytes []byte) (*Report, *TraceNode, error
 	return r.validate(group, htmlBytes, true)
 }
 
-var traceKinds = map[kind]string{
-	kindElement:  "element",
-	kindSelector: "selector",
-	kindChoice:   "choice",
-	kindSequence: "sequence",
-	kindComp:     "component",
-	kindLD:       "ld",
-	kindProp:     "prop",
+// String is the kind as a trace node carries it
+func (k kind) String() string {
+	switch k {
+	case kindElement:
+		return traceKindElement
+	case kindSelector:
+		return traceKindSelector
+	case kindChoice:
+		return traceKindChoice
+	case kindSequence:
+		return traceKindSequence
+	case kindComp:
+		return traceKindComponent
+	case kindLD:
+		return traceKindLD
+	case kindProp:
+		return traceKindProp
+	}
+	return "kind(" + strconv.Itoa(int(k)) + ")"
 }
 
-// enter adds a trace node below the current one and makes it current, leave
-// restores the parent - both do nothing while not tracing
-func (v *validator) enter(kind, label, path, source, rules string, max int) *TraceNode {
+// enter adds node to the trace below the current node and makes it current,
+// leave restores the parent - both do nothing while not tracing
+func (v *validator) enter(node TraceNode) *TraceNode {
 	if v.trace == nil {
 		return nil
 	}
-	n := &TraceNode{Kind: kind, Label: label, Path: path, Source: source, Rules: rules, Max: max}
+	// a copy: &node would move the argument to the heap on every call, also while not tracing
+	n := &TraceNode{}
+	*n = node
 	v.trace.Children = append(v.trace.Children, n)
 	v.traceStack = append(v.traceStack, v.trace)
 	v.trace = n
@@ -71,7 +101,17 @@ func (v *validator) enter(kind, label, path, source, rules string, max int) *Tra
 }
 
 func (v *validator) enterElement(e *element, path string) *TraceNode {
-	return v.enter(traceKinds[e.kind], e.label, joinPath(path, e.label), e.source, e.rules, e.max)
+	if v.trace == nil {
+		return nil
+	}
+	return v.enter(TraceNode{
+		Kind:   e.kind.String(),
+		Label:  e.label,
+		Path:   joinPath(path, e.label),
+		Source: e.source(),
+		Rules:  e.rules,
+		Max:    e.max,
+	})
 }
 
 func (v *validator) leave(n *TraceNode) {
@@ -88,18 +128,18 @@ func (n *TraceNode) match(nodes ...*html.Node) {
 		return
 	}
 	for _, node := range nodes {
-		n.Locators = append(n.Locators, locator(node))
+		n.Locators = append(n.Locators, htmlnode.Locator(node))
 	}
 	n.Found = n.Found || len(nodes) > 0
 }
 
 // via records the wildcard, if a match sits below a skipped wrapper
-func (n *TraceNode) via(ctx *html.Node, skip *wildcard, nodes []*html.Node) {
+func (n *TraceNode) via(container *html.Node, skip *wildcard, nodes []*html.Node) {
 	if n == nil || skip == nil {
 		return
 	}
 	for _, node := range nodes {
-		if node.Parent != ctx {
+		if node.Parent != container {
 			n.Via = skip.text
 			return
 		}
@@ -107,17 +147,27 @@ func (n *TraceNode) via(ctx *html.Node, skip *wildcard, nodes []*html.Node) {
 }
 
 // context points a trace node, that matched nothing, to where it is missing
-func (n *TraceNode) context(ctx *html.Node) {
-	if n == nil || n.Found || ctx == nil || ctx.Type != html.ElementNode {
+func (n *TraceNode) context(container *html.Node) {
+	if n == nil || n.Found || container == nil || container.Type != html.ElementNode {
 		return
 	}
-	n.Locators = []string{locator(ctx)}
+	n.Locators = []string{htmlnode.Locator(container)}
 }
 
 func (n *TraceNode) points(points int) {
 	if n != nil {
 		n.Points = points
 	}
+}
+
+// canBeAbsent reports the kinds of nodes that are absent when nothing matched -
+// a page, a match and a content model never are
+func (n *TraceNode) canBeAbsent() bool {
+	switch n.Kind {
+	case traceKindElement, traceKindSelector, traceKindComponent, traceKindLD, traceKindProp:
+		return true
+	}
+	return false
 }
 
 // finish computes status and penalty of the trace below n
@@ -136,7 +186,7 @@ func (n *TraceNode) finish() int {
 	switch {
 	case worst != "":
 		n.Status = TraceStatus(worst)
-	case !n.Found && (n.Kind == "element" || n.Kind == "selector" || n.Kind == "component" || n.Kind == "ld" || n.Kind == "prop"):
+	case !n.Found && n.canBeAbsent():
 		n.Status = TraceStatusAbsent
 	default:
 		n.Status = TraceStatusOK

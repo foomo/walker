@@ -37,5 +37,5 @@ func (v *Validations) Group(group string) (err func(msg string), warning func(ms
 	err = func(msg string) { v.Error(group, msg) }
 	warning = func(msg string) { v.Warning(group, msg) }
 	info = func(msg string) { v.Info(group, msg) }
-	return
+	return err, warning, info
 }

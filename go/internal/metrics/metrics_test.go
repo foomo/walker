@@ -10,6 +10,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/testutil"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func testStatus(running bool, started time.Time) *vo.Status {
@@ -47,7 +48,7 @@ func gatherScrape(t *testing.T, complete, running *vo.Status) (*prometheus.Regis
 	registry := prometheus.NewRegistry()
 	registry.MustRegister(newScrapeCollector(func() (*vo.Status, *vo.Status) { return complete, running }))
 	families, err := registry.Gather()
-	assert.NoError(t, err)
+	require.NoError(t, err)
 	names := []string{}
 	for _, f := range families {
 		names = append(names, f.GetName())

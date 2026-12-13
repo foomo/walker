@@ -36,7 +36,7 @@ func (b *browserFlags) register(fs *flag.FlagSet) {
 }
 
 // resolve returns the renderer, nil if no browser was asked for
-func (b browserFlags) resolve(insecure bool) (ci.Renderer, error) {
+func (b *browserFlags) resolve(insecure bool) (ci.Renderer, error) {
 	chrome, lightpanda := strings.TrimSpace(b.chrome) != "", strings.TrimSpace(b.lightpanda) != ""
 	var viewport render.Viewport
 	if b.viewport != "" {

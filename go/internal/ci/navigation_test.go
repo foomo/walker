@@ -20,7 +20,7 @@ type navShop struct {
 
 func newNavShop(nav string, targets map[string]http.HandlerFunc) *navShop {
 	shop := &navShop{ServeMux: http.NewServeMux(), hits: map[string]int{}, agent: map[string]string{}}
-	shop.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	shop.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		fmt.Fprintf(w, "<html><body><nav>%s</nav></body></html>", nav)
 	})
@@ -37,7 +37,7 @@ func newNavShop(nav string, targets map[string]http.HandlerFunc) *navShop {
 }
 
 func htmlWithCanonical(canonical string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+	return func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		if canonical == "" {
 			fmt.Fprint(w, "<html><head></head><body>x</body></html>")
@@ -68,7 +68,7 @@ func TestNavigationTargetsMustCanonicaliseToThemselves(t *testing.T) {
 	srv := serve(t, shop)
 	rules := loadChecks(t, "rules:\n  - {id: nav-canonical, type: subresource, select: ['nav a'], attr: href, check: canonical}\n")
 
-	results := ValidatePages(nil, []string{srv.URL + "/"}, ValidateOptions{Checks: rules})
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/"}, ValidateOptions{Checks: rules})
 	require.Len(t, results, 1)
 	assert.Equal(t, []string{srv.URL + "/b", srv.URL + "/c", srv.URL + "/d"}, findingURLs(results[0], "nav-canonical"))
 	assert.Contains(t, results[0].Ran, "nav-canonical")
@@ -79,7 +79,7 @@ func TestNavigationTargetsMustCanonicaliseToThemselves(t *testing.T) {
 }
 
 func robotsAnswer(status int, body string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+	return func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(status)
 		fmt.Fprint(w, body)
 	}
@@ -95,7 +95,7 @@ func TestNavigationTargetsAgainstRobots(t *testing.T) {
 	})
 	srv := serve(t, shop)
 
-	results := ValidatePages(nil, []string{srv.URL + "/"}, ValidateOptions{Agent: "nav-test", Checks: loadChecks(t, robotsRules)})
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/"}, ValidateOptions{Agent: "nav-test", Checks: loadChecks(t, robotsRules)})
 	require.Len(t, results, 1)
 	assert.Equal(t, []string{srv.URL + "/private/x"}, findingURLs(results[0], "nav-robots"))
 	assert.Contains(t, results[0].Ran, "nav-robots")
@@ -109,7 +109,7 @@ func TestNavigationRobotsThatCannotBeReadIsOneFindingPerHost(t *testing.T) {
 	})
 	srv := serve(t, shop)
 
-	results := ValidatePages(nil, []string{srv.URL + "/"}, ValidateOptions{Checks: loadChecks(t, robotsRules)})
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/"}, ValidateOptions{Checks: loadChecks(t, robotsRules)})
 	require.Len(t, results, 1)
 	assert.Equal(t, []string{srv.URL + "/robots.txt"}, findingURLs(results[0], "nav-robots"))
 	assert.Contains(t, results[0].Checks[0].Message, "robots.txt could not be read")
@@ -121,13 +121,13 @@ func TestNavigationRobotsMissingAllowsEverything(t *testing.T) {
 		"/robots.txt": robotsAnswer(404, "nope"),
 	})
 	srv := serve(t, shop)
-	results := ValidatePages(nil, []string{srv.URL + "/"}, ValidateOptions{Checks: loadChecks(t, robotsRules)})
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/"}, ValidateOptions{Checks: loadChecks(t, robotsRules)})
 	assert.Empty(t, results[0].Checks)
 	assert.Contains(t, results[0].Ran, "nav-robots")
 }
 
 func brokenBody(contentType string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
+	return func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", contentType)
 		w.Header().Set("Content-Length", "1000")
 		_, _ = w.Write([]byte("<html>"))
@@ -147,7 +147,7 @@ rules:
   - {id: nav-status, type: subresource, select: ['nav a'], attr: href, check: status, expect: ['200']}
   - {id: nav-canonical, type: subresource, select: ['nav a'], attr: href, check: canonical}
 `)
-	results := ValidatePages(nil, []string{srv.URL + "/"}, ValidateOptions{Checks: rules})
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/"}, ValidateOptions{Checks: rules})
 	require.Len(t, results, 1)
 	assert.Empty(t, findingURLs(results[0], "nav-status"), "the status evidence is good, a broken body does not change it")
 	assert.Equal(t, []string{srv.URL + "/page"}, findingURLs(results[0], "nav-canonical"), "only the html page is read, and its failure is reported")

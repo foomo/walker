@@ -74,7 +74,7 @@ type imageShop struct {
 func newImageShop(negotiate bool, pages map[string]string) *imageShop {
 	shop := &imageShop{ServeMux: http.NewServeMux(), negotiate: negotiate, hits: map[string]int{}}
 	for path, body := range pages {
-		shop.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+		shop.HandleFunc(path, func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "text/html")
 			_, _ = w.Write([]byte("<html><body>" + body + "</body></html>"))
 		})
@@ -104,11 +104,11 @@ func imageResults(t *testing.T, shop *imageShop, decision bool, paths ...string)
 	srv := serve(t, shop)
 	rules, err := sitecheck.Load([]byte(fmt.Sprintf(imageChecks, decision)))
 	require.NoError(t, err)
-	var targets []string
+	targets := make([]string, 0, len(paths))
 	for _, p := range paths {
 		targets = append(targets, srv.URL+p)
 	}
-	return ValidatePages(nil, targets, ValidateOptions{Checks: rules})
+	return ValidatePages(t.Context(), nil, targets, ValidateOptions{Checks: rules})
 }
 
 func findingsOf(results []PageResult) map[string]int {
@@ -178,7 +178,7 @@ func TestSubresourcesAreFetchedOncePerDistinctHeaderSet(t *testing.T) {
 	for key, n := range shop.hits {
 		assert.Equal(t, 1, n, key)
 	}
-	assert.True(t, len(results[0].Ran) > 0)
+	assert.Positive(t, len(results[0].Ran))
 	assert.Empty(t, results[1].Ran, "the first page in sorted order owns the url, the others referenced it too")
 }
 
@@ -200,8 +200,8 @@ func TestSubresourcesHonorTheSample(t *testing.T) {
 	srv := serve(t, shop)
 	rules, err := sitecheck.Load([]byte("rules:\n  - {id: s, type: subresource, select: [img], sample: 2, check: status, expect: ['404']}\n"))
 	require.NoError(t, err)
-	results := ValidatePages(nil, []string{srv.URL + "/p/1"}, ValidateOptions{Checks: rules})
-	var urls []string
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/p/1"}, ValidateOptions{Checks: rules})
+	urls := make([]string, 0, len(results[0].Checks))
 	for _, f := range results[0].Checks {
 		urls = append(urls, strings.TrimPrefix(f.URL, srv.URL))
 	}
@@ -213,7 +213,7 @@ func TestValidatePagesGroupPerTarget(t *testing.T) {
 	writeShape(t, dir, "groups/pdp.semanticshape.html", `<html><body><h1/></body></html>`)
 	writeShape(t, dir, "groups/plp.semanticshape.html", `<html><body><h2/></body></html>`)
 	writeShape(t, dir, "default.semanticshape.html", `<html><body><h3/></body></html>`)
-	srv := serve(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := serve(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		w.Header().Set("X-Group", "plp")
 		_, _ = w.Write([]byte(`<html><body><h1>x</h1></body></html>`))
@@ -223,7 +223,7 @@ func TestValidatePagesGroupPerTarget(t *testing.T) {
 	opts := ValidateOptions{GroupHeader: "X-Group", Groups: map[string]string{targets[0]: "pdp", targets[1]: "plp"}}
 
 	groups := func(o ValidateOptions) (out []string) {
-		for _, r := range ValidatePages(root, targets, o) {
+		for _, r := range ValidatePages(t.Context(), root, targets, o) {
 			out = append(out, r.Group)
 		}
 		return out
@@ -233,7 +233,7 @@ func TestValidatePagesGroupPerTarget(t *testing.T) {
 	assert.Equal(t, []string{"pdp", "plp", "pdp", "pdp"}, groups(opts), "Groups wins over Group, Group over the header")
 	assert.Equal(t, []string{"default", "default", "default", "default"}, groups(ValidateOptions{}))
 
-	results := ValidatePages(root, targets[:2], ValidateOptions{Groups: map[string]string{targets[0]: "pdp", targets[1]: "plp"}})
+	results := ValidatePages(t.Context(), root, targets[:2], ValidateOptions{Groups: map[string]string{targets[0]: "pdp", targets[1]: "plp"}})
 	assert.Empty(t, results[0].Report.Findings, "the pdp shape wants an h1")
 	assert.NotEmpty(t, results[1].Report.Findings, "the plp shape wants an h2")
 }
@@ -257,7 +257,7 @@ func crossResults(t *testing.T, pages map[string]string, targets ...string) []Pa
 	for i, p := range targets {
 		targets[i] = srv.URL + p
 	}
-	return ValidatePages(nil, targets, ValidateOptions{Checks: rules})
+	return ValidatePages(t.Context(), nil, targets, ValidateOptions{Checks: rules})
 }
 
 func TestCrossPageSameImagesPass(t *testing.T) {

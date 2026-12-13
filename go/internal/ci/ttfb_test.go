@@ -65,7 +65,7 @@ rules:
     requests: 5
     warmup: 1
 `)
-	results := ValidatePages(nil, []string{srv.URL + "/p/1"}, ValidateOptions{Checks: rules, Concurrency: 4})
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/p/1"}, ValidateOptions{Checks: rules, Concurrency: 4})
 	require.Len(t, results, 1)
 	res := results[0]
 	assert.Empty(t, messagesOf(res, "server-response"))
@@ -90,7 +90,7 @@ rules:
     requests: 5
     warmup: 0
 `)
-	res := ValidatePages(nil, []string{srv.URL + "/p/1"}, ValidateOptions{Checks: rules})[0]
+	res := ValidatePages(t.Context(), nil, []string{srv.URL + "/p/1"}, ValidateOptions{Checks: rules})[0]
 	msgs := messagesOf(res, "server-response")
 	require.Len(t, msgs, 1)
 	assert.True(t, strings.HasPrefix(msgs[0], "TTFB p75 "), msgs[0])
@@ -109,7 +109,7 @@ rules:
     requests: 5
     warmup: 1
 `)
-	res := ValidatePages(nil, []string{srv.URL + "/p/1"}, ValidateOptions{Checks: rules})[0]
+	res := ValidatePages(t.Context(), nil, []string{srv.URL + "/p/1"}, ValidateOptions{Checks: rules})[0]
 	msgs := messagesOf(res, "server-response")
 	require.Len(t, msgs, 1)
 	assert.Contains(t, msgs[0], "503")
@@ -131,7 +131,7 @@ rules:
     requests: 5
     warmup: 0
 `)
-	results := ValidatePages(nil, []string{srv.URL + "/p/1", srv.URL + "/about"}, ValidateOptions{Checks: rules})
+	results := ValidatePages(t.Context(), nil, []string{srv.URL + "/p/1", srv.URL + "/about"}, ValidateOptions{Checks: rules})
 	assert.Equal(t, 5, s.measured["/p/1"])
 	assert.Zero(t, s.measured["/about"])
 	assert.NotContains(t, results[1].Ran, "server-response")
@@ -145,7 +145,7 @@ rules:
 		}
 		http.NotFound(w, r)
 	}))
-	ValidatePages(nil, []string{gone.URL + "/p/1"}, ValidateOptions{Checks: rules})
+	ValidatePages(t.Context(), nil, []string{gone.URL + "/p/1"}, ValidateOptions{Checks: rules})
 	assert.Empty(t, missing.measured, "a page that did not load is not measured")
 }
 
@@ -164,7 +164,7 @@ rules:
     warmup: 1
 `)
 	start := time.Now()
-	ValidatePages(nil, []string{srv.URL + "/p/1"}, ValidateOptions{Checks: rules, Context: ctx})
+	ValidatePages(ctx, nil, []string{srv.URL + "/p/1"}, ValidateOptions{Checks: rules})
 	assert.Less(t, time.Since(start), time.Second)
 	assert.LessOrEqual(t, s.measured["/p/1"], 2, "the loop stops once the context is done")
 }

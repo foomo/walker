@@ -30,7 +30,7 @@ func TestWalkLoadedUsesTheGivenShapesAndRules(t *testing.T) {
 		Concurrency:  1,
 		Interval:     time.Hour,
 	}
-	chanStatus, err := w.WalkLoaded(conf, root, rules, nil, nil, nil, nil)
+	chanStatus, err := w.WalkLoaded(t.Context(), conf, root, rules, Options{})
 	require.NoError(t, err)
 	var status vo.Status
 	select {

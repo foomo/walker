@@ -67,7 +67,7 @@ func New() *Metrics {
 }
 
 // Collect derives the per scrape metrics from getStatuses on every
-// collection - usually crawler.Walker.GetStatuses. Call it once.
+// collection - usually crawler.Walker.Statuses. Call it once.
 func (m *Metrics) Collect(getStatuses func() (complete, running *vo.Status)) {
 	m.registry.MustRegister(newScrapeCollector(getStatuses))
 }

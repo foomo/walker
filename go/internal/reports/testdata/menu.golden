@@ -1,0 +1,39 @@
+
+	<p>Walker standard report handler menu</p>
+	<ul>
+		<li><a href="/reports/summary">summary of status codes and performance overview</a></li>
+		<li><a href="/reports/results">all plain results (this can be a very long doc)</a></li>
+		<li><a href="/reports/list">list of all jobs / results</a></li>
+		<li><a href="/reports/highscore">highscore - all results sorted by request duration</a></li>
+		<li><a href="/reports/broken-links">broken links</a></li>
+		<li><a href="/reports/seo">seo</a></li>
+		<li><a href="/reports/redirects">redirects</a></li>
+		<li><a href="/reports/shape">shape</a></li>
+		<li><a href="/reports/validations">validations</a></li>
+		<li><a href="/reports/errors">errors - calls that returned error status codes</a></li>
+		<li><a href="/reports/links">links where are pages being linked from</a></li>
+	</ul>
+	<p>query parameters</p>
+	<table>
+		<tr>
+			<td>url parameter</td>
+			<td>function</td>
+			<td>examples</td>
+		</tr>
+		<tr>
+			<td>status</td>
+			<td>show only given statuses in given order</td>
+			<td>?status=complete,running</td>
+		</tr>
+		<tr>
+			<td>url</td>
+			<td>filter only for that one url</td>
+			<td>?url=http...</td>
+		</tr>
+		<tr>
+			<td>prefix</td>
+			<td>filter all urls with given prefix</td>
+			<td>?prefix=http...</td>
+		</tr>
+	</table>
+	

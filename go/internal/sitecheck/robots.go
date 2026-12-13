@@ -1,6 +1,7 @@
 package sitecheck
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -9,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/andybalholm/cascadia"
 	"github.com/foomo/walker/go/internal/vo"
 	"github.com/temoto/robotstxt"
 )
@@ -40,7 +40,7 @@ func ParseRobots(status int, body []byte) (*Robots, error) {
 // by name but never says which names a file has, and FindGroup falls back to *
 func userAgents(body []byte) map[string]bool {
 	out := map[string]bool{}
-	for _, line := range strings.Split(strings.TrimPrefix(string(body), "\ufeff"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimPrefix(string(body), "\ufeff"), "\n") {
 		line, _, _ = strings.Cut(line, "#")
 		if field, value, ok := strings.Cut(line, ":"); ok && strings.EqualFold(strings.TrimSpace(field), "user-agent") {
 			out[strings.ToLower(strings.TrimSpace(value))] = true
@@ -63,7 +63,7 @@ func (r *Robots) names(agent string) bool { return r.agents[strings.ToLower(agen
 
 // IsRobots reports whether t is checked against robots.txt instead of being fetched.
 func (t SubresourceTarget) IsRobots() bool {
-	return t.rule.Type == "robots"
+	return t.rule.Type == RuleTypeRobots
 }
 
 // CheckRobots reports t if robots.txt disallows it for the agent of the rule.
@@ -96,17 +96,13 @@ func (rule *Rule) robotsAgent() string {
 	return rule.Agent
 }
 
-func lintRobots(rule *Rule, add func(string, string, ...any)) {
+func lintRobots(rule *Rule, l *linter) {
 	if len(rule.Select) == 0 {
-		add("select", "select is required")
+		l.addf("select", "select is required")
 	}
-	for _, sel := range rule.Select {
-		if _, err := cascadia.Compile(sel); err != nil || strings.TrimSpace(sel) == "" {
-			add("select", "invalid selector %q", sel)
-		}
-	}
+	rule.selectors = l.selectors("select", rule.Select)
 	if rule.Sample < 0 {
-		add("sample", "sample must not be negative")
+		l.addf("sample", "sample must not be negative")
 	}
 	if rule.Attr == "" {
 		rule.Attr = "href"
@@ -117,7 +113,7 @@ func lintRobots(rule *Rule, add func(string, string, ...any)) {
 // (forever if it is 0). A failure is kept as well, so a host that cannot be
 // read is not asked again for every page.
 type RobotsCache struct {
-	fetch   func(robotsURL string) (*Robots, error)
+	fetch   func(ctx context.Context, robotsURL string) (*Robots, error)
 	ttl     time.Duration
 	mu      sync.Mutex
 	entries map[string]*robotsEntry
@@ -130,12 +126,12 @@ type robotsEntry struct {
 	err    error
 }
 
-func NewRobotsCache(fetch func(robotsURL string) (*Robots, error), ttl time.Duration) *RobotsCache {
+func NewRobotsCache(fetch func(ctx context.Context, robotsURL string) (*Robots, error), ttl time.Duration) *RobotsCache {
 	return &RobotsCache{fetch: fetch, ttl: ttl, entries: map[string]*robotsEntry{}}
 }
 
 // For is the robots.txt that governs the page url.
-func (c *RobotsCache) For(page *url.URL) (*Robots, error) {
+func (c *RobotsCache) For(ctx context.Context, page *url.URL) (*Robots, error) {
 	key := page.Scheme + "://" + page.Host + "/robots.txt"
 	c.mu.Lock()
 	entry := c.entries[key]
@@ -145,7 +141,7 @@ func (c *RobotsCache) For(page *url.URL) (*Robots, error) {
 	}
 	c.mu.Unlock()
 	entry.once.Do(func() {
-		entry.robots, entry.err = c.fetch(key)
+		entry.robots, entry.err = c.fetch(ctx, key)
 		entry.at = time.Now()
 	})
 	return entry.robots, entry.err
@@ -172,13 +168,12 @@ func (r *Rules) CheckRobotsFile(body []byte, hop vo.Hop) Outcome {
 	var out Outcome
 	var file *Robots
 	var err error
-	for i := range r.List {
-		rule := &r.List[i]
-		if rule.Type != "robots-file" || !r.active(rule) || !isRobotsTxt(hop.URL) || !rule.When.matches(hop) {
+	for rule := range r.rules(RuleTypeRobotsFile) {
+		if !isRobotsTxt(hop.URL) || !rule.When.matches(hop) {
 			continue
 		}
 		out.Ran = append(out.Ran, rule.ID)
-		if hop.Status < 200 || hop.Status > 299 {
+		if !is2xx(hop.Status) {
 			out.Findings = append(out.Findings, rule.finding(hop.URL, "robots.txt answered %d", hop.Status))
 			continue
 		}
@@ -230,25 +225,25 @@ func (rule *Rule) checkRobotsFile(f *Robots, subject string) []vo.CheckFinding {
 	return out
 }
 
-func lintRobotsFile(rule *Rule, add func(string, string, ...any)) {
+func lintRobotsFile(rule *Rule, l *linter) {
 	var err error
 	if rule.RequireSitemap != "" {
 		if rule.sitemapRe, err = regexp.Compile(rule.RequireSitemap); err != nil {
-			add("require-sitemap", "regex: %v", err)
+			l.addf("require-sitemap", "regex: %v", err)
 		}
 	}
 	if rule.ForbidURL != "" {
 		if rule.forbidRe, err = regexp.Compile(rule.ForbidURL); err != nil {
-			add("forbid-url", "regex: %v", err)
+			l.addf("forbid-url", "regex: %v", err)
 		}
 	}
 	for _, agent := range rule.RequireAgents {
 		if strings.TrimSpace(agent) == "" {
-			add("require-agents", "require-agents must not be empty")
+			l.addf("require-agents", "require-agents must not be empty")
 			break
 		}
 	}
 	if len(rule.RequireAgents) == 0 && rule.RequireSitemap == "" && rule.ForbidURL == "" && !rule.Absolute && rule.DenyAll == nil {
-		add("", "robots-file rule needs one of require-agents, require-sitemap, forbid-url, absolute, deny-all")
+		l.addf("", "robots-file rule needs one of require-agents, require-sitemap, forbid-url, absolute, deny-all")
 	}
 }

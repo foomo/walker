@@ -20,7 +20,7 @@ func (r staticRenderer) Render(context.Context, string, http.Header) ([]byte, er
 }
 
 func TestPagesRenderedRules(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		_, _ = w.Write([]byte(`<html><body><h1>Shoes</h1></body></html>`))
 	}))
@@ -57,4 +57,16 @@ func TestChromeViewport(t *testing.T) {
 		_, err := check.ChromeViewport(bin, size[0], size[1])
 		assert.Error(t, err, size)
 	}
+}
+
+func TestRendererIsNilWhenTheBrowserIsMissing(t *testing.T) {
+	missing := filepath.Join(t.TempDir(), "missing")
+
+	chrome, err := check.Chrome(missing)
+	require.Error(t, err)
+	assert.Equal(t, chrome, nil, "Chrome returned a non-nil Renderer with an error: %#v", chrome)
+
+	lightpanda, err := check.Lightpanda(missing)
+	require.Error(t, err)
+	assert.Equal(t, lightpanda, nil, "Lightpanda returned a non-nil Renderer with an error: %#v", lightpanda)
 }

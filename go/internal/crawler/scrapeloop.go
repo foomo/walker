@@ -2,527 +2,443 @@ package crawler
 
 import (
 	"context"
-	"crypto/tls"
-	"errors"
 	"log/slog"
-	"net"
-	"net/http"
-	"net/http/cookiejar"
+	"maps"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/foomo/walker/go/internal/semanticshape"
-	"github.com/foomo/walker/go/internal/sitecheck"
 	"github.com/foomo/walker/go/internal/vo"
 	"github.com/temoto/robotstxt"
 )
 
-type poolClient struct {
-	agent  string
-	client *http.Client
-	busy   bool
-}
+const (
+	progressEvery = 10 * time.Second
+	// the loop looks at its deadlines at least this often
+	tickEvery    = time.Second
+	scrapeWindow = time.Minute
+)
 
-type clientPool struct {
-	agent       string
-	concurrency int
-	useCookies  bool
-	http2       bool
-	clients     []*poolClient
-}
+// loop is the state of the scrape loop - only its goroutine touches it
+type loop struct {
+	w *Walker
 
-type contextKeyRedirects struct{}
+	// the walk, set by configure
+	ctx              context.Context
+	cancel           context.CancelFunc
+	configured       bool
+	scraper          scraper
+	paths            []string
+	concurrency      int
+	ignoreRobots     bool
+	limits           linkLimitations
+	robotsGroup      *robotstxt.Group
+	linkListFilter   LinkListFilterFunc
+	resultModifier   ScrapeResultModifierFunc
+	pool             *clientPool
+	interval, offset time.Duration
+	chanLoopComplete chan vo.Status
 
-func getRedirectsFromRequest(r *http.Request) []vo.Redirect {
-	via := r.Context().Value(contextKeyRedirects{})
-	if via != nil {
-		return via.([]vo.Redirect)
-	}
-	return []vo.Redirect{}
-}
-
-// newClientPool builds the clients of a walk. A transport with its own dialer
-// and TLS config speaks HTTP/1.1 only, unless it is told to attempt HTTP/2.
-func newClientPool(concurrency int, agent string, useCookies, http2 bool) *clientPool {
-	clients := make([]*poolClient, concurrency)
-	for i := 0; i < concurrency; i++ {
-		client := &http.Client{
-			Timeout: time.Second * 10,
-			Transport: &http.Transport{
-				DialContext: (&net.Dialer{
-					Timeout:   5 * time.Second,
-					KeepAlive: 5 * time.Second,
-				}).DialContext,
-				MaxIdleConns:          100,
-				MaxIdleConnsPerHost:   50,
-				IdleConnTimeout:       15 * time.Second,
-				TLSHandshakeTimeout:   5 * time.Second,
-				ExpectContinueTimeout: 1 * time.Second,
-				ForceAttemptHTTP2:     http2,
-				TLSClientConfig: &tls.Config{
-					// disable SSL certificate verification
-					InsecureSkipVerify: true,
-				},
-			},
-
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				if len(via) > 9 {
-					return errors.New("stopped after 10 redirects")
-				}
-				c := req.Context()
-				vias := getRedirectsFromRequest(req)
-				newR := req.WithContext(
-					context.WithValue(
-						c,
-						contextKeyRedirects{}, append(vias, vo.Redirect{
-							Code: req.Response.StatusCode,
-							URL:  req.URL.String(),
-						})))
-				*req = *newR
-				return nil
-			},
-		}
-		client.Jar = nil
-		if useCookies {
-			cookieJar, _ := cookiejar.New(nil)
-			client.Jar = cookieJar
-		}
-		clients[i] = &poolClient{
-			client: client,
-			busy:   false,
-			agent:  agent,
-		}
-	}
-	return &clientPool{
-		agent:       agent,
-		concurrency: concurrency,
-		clients:     clients,
-		useCookies:  useCookies,
-		http2:       http2,
-	}
-}
-
-func (w *Walker) scrapeloop() {
-	defer close(w.chanDone)
-	running := 0
-	concurrency := 0
-	groupHeader := ""
-	ignoreRobots := false
-	scrapeLoopStarted := false
-	var chanLoopComplete chan vo.Status
-	var scrapeFunc ScrapeFunc
-	var validationFunc ValidationFunc
-	var linkListFilterFunc LinkListFilterFunc
-	var scrapeResultModifierFunc ScrapeResultModifierFunc
-	ll := linkLimitations{}
-	var jobs map[string]bool
-	var results map[string]vo.ScrapeResult
-	var baseURL *url.URL
-	paths := []string{}
-	var cp *clientPool
-	var robotsGroup *robotstxt.Group
-	var shapeRoot *semanticshape.Root
-	var checks *sitecheck.Rules
-	var robots *sitecheck.RobotsCache
-
-	// scheduling
-	var interval, offset time.Duration
-	var cycleStart, cycleStarted, nextCycle, completedAt time.Time
-	var waitTimer *time.Timer
-	var chanNextCycle <-chan time.Time
-	var completeStatus *vo.Status
-	deadlineLogged := false
-	cycleCompleted := false
+	// the cycle
+	jobs    map[string]bool
+	results map[string]vo.ScrapeResult
+	// running counts the requests in flight, an aborted cycle's too - their
+	// clients are busy until the results are in
+	running int
 	// cycle numbers the scrape cycles - a busy client remembers the cycle it
 	// was dispatched in, results of an aborted cycle are dropped
-	cycle := 0
-	dispatched := map[*poolClient]int{}
-	// progressLogged is when the progress of the running cycle was logged last
-	var progressLogged time.Time
-	const progressEvery = 10 * time.Second
-	isRunning := func() bool {
-		return scrapeLoopStarted && !cycleCompleted
+	cycle      int
+	dispatched map[*poolClient]int
+
+	cycleStart, cycleStarted, nextCycle, completedAt time.Time
+	cycleCompleted, deadlineLogged                   bool
+	progressLogged                                   time.Time
+	waitTimer                                        *time.Timer
+	chanNextCycle                                    <-chan time.Time
+	completeStatus                                   *vo.Status
+}
+
+func newLoop(w *Walker) *loop {
+	return &loop{
+		w:          w,
+		cancel:     func() {},
+		paths:      []string{},
+		dispatched: map[*poolClient]int{},
 	}
-	stopWaiting := func() {
-		if waitTimer != nil {
-			waitTimer.Stop()
-		}
-		waitTimer = nil
-		chanNextCycle = nil
-	}
+}
 
-	restart := func(startURL *url.URL, configPaths []string, slot time.Time) {
-		scrapeLoopStarted = false
-		stopWaiting()
-		cycleStart = slot
-		cycleStarted = time.Now()
-		cycleCompleted = false
-		completedAt = time.Time{}
-		nextCycle = time.Time{}
-		deadlineLogged = false
-		baseURL = startURL
-		paths = configPaths
-		cycle++
-		// running counts the requests in flight, an aborted cycle's too -
-		// their clients are busy until the results are in
-		baseURLString := baseURL.Scheme + "://" + baseURL.Host
-		// port := baseURL.Port()
-		// if port != "" {
-		// 	baseURLString += ":" + port
-		// }
-		baseURLString += baseURL.RawPath
-		q := ""
-		if len(baseURL.Query()) > 0 {
-			q = "?" + baseURL.RawQuery
-		}
-		jobs = map[string]bool{}
-		for _, p := range paths {
-			jobs[baseURLString+p+q] = false
-		}
-
-		results = map[string]vo.ScrapeResult{}
-		scrapeLoopStarted = true
-		progressLogged = cycleStarted
-		attrs := []any{"target", baseURLString, "paths", paths}
-		if interval > 0 {
-			attrs = append(attrs, "slot", cycleStart.Format(time.RFC3339), "deadline", cycleStart.Add(interval).Format(time.RFC3339))
-		}
-		slog.Info("scrape cycle started", attrs...)
-	}
-
-	getStatus := func() vo.Status {
-		resultsCopy := make(map[string]vo.ScrapeResult, len(results))
-		jobsCopy := make(map[string]bool, len(jobs))
-		if results != nil {
-			for targetURL, result := range results {
-				resultsCopy[targetURL] = result
-			}
-			for targetURL, active := range jobs {
-				jobsCopy[targetURL] = active
-			}
-		}
-		scrapeWindowSeconds := 60
-		scrapeWindow := time.Second * time.Duration(scrapeWindowSeconds)
-		scrapeWindowCount := int64(0)
-		// a completed cycle is frozen at its end - speeds must not decay while waiting
-		now := time.Now()
-		if cycleCompleted {
-			now = completedAt
-		}
-
-		first := now.Unix()
-		scrapeWindowFirst := now.Unix()
-		totalCount := int64(0)
-
-		for _, r := range results {
-			// the results are not sorted baby
-			totalCount++
-			if first > r.Time.Unix() {
-				first = r.Time.Unix()
-			}
-			if now.Sub(r.Time) < scrapeWindow {
-				if scrapeWindowFirst > r.Time.Unix() {
-					scrapeWindowFirst = r.Time.Unix()
-				}
-				scrapeWindowCount++
-			}
-		}
-		currentScrapeWindowSeconds := now.Unix() - scrapeWindowFirst
-		scrapeTotalSeconds := now.Unix() - first
-		status := vo.Status{
-			Results:              resultsCopy,
-			ScrapeSpeed:          perSecond(scrapeWindowCount, currentScrapeWindowSeconds),
-			ScrapeSpeedAverage:   perSecond(totalCount, scrapeTotalSeconds),
-			ScrapeWindowRequests: scrapeWindowCount,
-			ScrapeWindowSeconds:  currentScrapeWindowSeconds,
-			ScrapeTotalRequests:  totalCount,
-			ScrapeTotalSeconds:   scrapeTotalSeconds,
-			Jobs:                 jobsCopy,
-			Running:              isRunning(),
-			Started:              cycleStarted,
-			Completed:            completedAt,
-			Paths:                paths,
-		}
-		if interval > 0 {
-			status.CycleStart = cycleStart
-			status.CycleDeadline = cycleStart.Add(interval)
-			status.NextCycle = nextCycle
-		}
-		return status
-	}
-
+func (l *loop) run() {
+	defer close(l.w.chanDone)
+	defer func() { l.cancel() }()
+	ticker := time.NewTicker(tickEvery)
+	defer ticker.Stop()
 	for {
-		if scrapeLoopStarted {
-			if interval > 0 && !deadlineLogged && len(jobs) > 0 && time.Now().After(cycleStart.Add(interval)) {
-				deadlineLogged = true
-				slog.Warn("scrape cycle exceeds its interval, continuing", "started", cycleStart, "interval", interval, "open", len(jobs))
-			}
-			if !cycleCompleted && time.Since(progressLogged) >= progressEvery {
-				progressLogged = time.Now()
-				status := getStatus()
-				slog.Info("scrape progress",
-					"pages", len(results),
-					"queued", len(jobs)-running,
-					"active", running,
-					"speed", strconv.FormatFloat(status.ScrapeSpeed, 'f', 1, 64)+"/s",
-					"elapsed", time.Since(cycleStarted).Round(time.Second),
-				)
-			}
-			if len(jobs) > 0 {
-			JobLoop:
-				for jobURL, jobActive := range jobs {
-					if running >= concurrency {
-						// concurrency limit
-						break
-					}
-					if !jobActive {
-						for _, poolClient := range cp.clients {
-							if !poolClient.busy {
-								running++
-								jobs[jobURL] = true
-								poolClient.busy = true
-								dispatched[poolClient] = cycle
-								go scrape(poolClient, jobURL, baseURL, groupHeader, scrapeFunc, validationFunc, shapeRoot, checks, robots, w.chanResult)
-								continue JobLoop
-							}
-						}
-						break JobLoop
-					}
-				}
-			}
+		if l.configured {
+			l.logProgress()
+			l.dispatch()
+			l.completeCycle()
 		}
-
-		// time to restart
-		if results != nil && len(jobs) == 0 && running == 0 && baseURL != nil && !cycleCompleted {
-			cycleCompleted = true
-			completedAt = time.Now()
-			cycleDuration := completedAt.Sub(cycleStarted)
-			w.observer.CycleCompleted()
-			overrun := false
-			if interval > 0 {
-				nextCycle = cycleStart.Add(interval)
-				if !completedAt.Before(nextCycle) {
-					// the next cycle starts right away
-					overrun = true
-					nextCycle = completedAt
-				}
-			}
-			status := getStatus()
-			completeStatus = &status
-			if chanLoopComplete != nil {
-				publishLatest(chanLoopComplete, status)
-			}
-			failed, errorCodes := 0, 0
-			for _, r := range results {
-				switch {
-				case r.Error != "":
-					failed++
-				case r.Code >= 400:
-					errorCodes++
-				}
-			}
-			completed := []any{
-				"pages", len(results),
-				"failed", failed,
-				"errorCodes", errorCodes,
-				"duration", cycleDuration.Round(time.Millisecond),
-				"speed", strconv.FormatFloat(status.ScrapeSpeedAverage, 'f', 1, 64) + "/s",
-			}
-			if interval == 0 {
-				slog.Info("scrape cycle completed, restarting", completed...)
-				restart(baseURL, paths, completedAt)
-			} else if !overrun {
-				slog.Info("scrape cycle completed", append(completed, "next", nextCycle.Format(time.RFC3339))...)
-				waitTimer = time.NewTimer(nextCycle.Sub(completedAt))
-				chanNextCycle = waitTimer.C
-			} else {
-				w.observer.Overrun()
-				slog.Warn("scrape cycle took longer than its interval, restarting immediately", append(completed, "interval", interval)...)
-				restart(baseURL, paths, cycleSlot(completedAt, interval, offset))
-			}
+		var walkDone <-chan struct{}
+		if l.ctx != nil {
+			walkDone = l.ctx.Done()
 		}
-
 		select {
-		case <-time.After(time.Millisecond * 1000):
-			// make sure we do not get stuck
-		case <-chanNextCycle:
-			restart(baseURL, paths, nextCycle)
-		case st := <-w.chanStart:
-			robotsGroup = nil
-			groupHeader = st.conf.GroupHeader
-			concurrency = st.conf.Concurrency
-			scrapeFunc = st.scrapeFunc
-			validationFunc = st.validationFunc
-			linkListFilterFunc = st.linkListFilterFunc
-			ll.ignorePathPrefixes = st.conf.Ignore
-			ll.depth = st.conf.Depth
-			ll.paging = st.conf.Paging
-			shapeRoot = st.shapeRoot
-			checks = st.checks
-			robots = newChecksRobots(st.conf.Agent)
-			ll.includePathPrefixes = st.conf.Target.Paths
-			ignoreRobots = st.conf.IgnoreRobots
-			ll.ignoreQueriesWith = st.conf.IgnoreQueriesWith
-			ll.ignoreAllQueries = st.conf.IgnoreAllQueries
-			scrapeResultModifierFunc = st.scrapeResultModifierFunc
-			interval = st.conf.Interval
-			offset = st.conf.Offset
-
-			http2 := checks != nil && checks.NeedsHTTP2()
-			if cp == nil || cp.agent != st.conf.Agent || cp.concurrency != st.conf.Concurrency || cp.useCookies != st.conf.UseCookies || cp.http2 != http2 {
-				cp = newClientPool(st.conf.Concurrency, st.conf.Agent, st.conf.UseCookies, http2)
+		case <-ticker.C:
+		case <-l.chanNextCycle:
+			l.restart(l.nextCycle)
+		case st := <-l.w.chanStart:
+			st.reply <- l.configure(st)
+		case reply := <-l.w.chanStatus:
+			reply <- l.status()
+		case reply := <-l.w.chanStatuses:
+			st := statuses{complete: l.completeStatus}
+			if l.isRunning() {
+				running := l.status()
+				st.running = &running
 			}
-			slog.Info("walk configured",
-				"target", st.conf.Target.BaseURL,
-				"paths", st.conf.Target.Paths,
-				"concurrency", st.conf.Concurrency,
-				"agent", st.conf.Agent,
-				"cookies", st.conf.UseCookies,
-				"depth", st.conf.Depth,
-				"paging", st.conf.Paging,
-				"ignore", st.conf.Ignore,
-				"ignoreQueriesWith", st.conf.IgnoreQueriesWith,
-				"ignoreAllQueries", st.conf.IgnoreAllQueries,
-				"ignoreRobots", st.conf.IgnoreRobots,
-				"interval", interval,
-				"offset", offset,
-			)
-			if shapeRoot != nil {
-				slog.Info("validating with a shape root", "root", st.conf.ShapeRoot, "groups", shapeRoot.Groups(), "default", shapeRoot.HasDefault(), "groupHeader", groupHeader)
-			}
-
-			if checks != nil {
-				slog.Info("checking with rules", "file", st.conf.Checks, "rules", len(checks.List), "http2", http2)
-			}
-
-			var errStart error
-			startU, errParseStartU := url.Parse(st.conf.Target.BaseURL)
-			if errParseStartU != nil {
-				errStart = errParseStartU
-			}
-			if errStart == nil && !ignoreRobots {
-				robotsData, errRobotsGroup := getRobotsData(st.conf.Target.BaseURL)
-				if errRobotsGroup == nil {
-					robotsGroup = robotsData.FindGroup(st.conf.Agent)
-					robotForbiddenPath := []string{}
-					for _, p := range st.conf.Target.Paths {
-						if !robotsGroup.Test(p) {
-							robotForbiddenPath = append(robotForbiddenPath, p)
-						}
-					}
-					if len(robotForbiddenPath) > 0 {
-						errStart = errors.New("robots.txt does not allow access to the following path (you can either ignore robots or try as a different user agent): " + strings.Join(robotForbiddenPath, ", "))
-					} else {
-						slog.Info("following robots.txt", "agent", st.conf.Agent)
-					}
-				} else {
-					errStart = errRobotsGroup
-				}
-			}
-			if errStart != nil {
-				slog.Error("could not start the walk", "target", st.conf.Target.BaseURL, "error", errStart)
-			}
-			if errStart == nil {
-				restart(startU, st.conf.Target.Paths, cycleSlot(time.Now(), interval, offset))
-				chanLoopComplete = make(chan vo.Status, 1)
-				w.chanStarted <- started{
-					Err:              errStart,
-					ChanLoopComplete: chanLoopComplete,
-				}
-			} else {
-				chanLoopComplete = nil
-				w.chanStarted <- started{
-					Err: errStart,
-				}
-			}
-
-		case <-w.chanStatus:
-			w.chanStatus <- getStatus()
-		case <-w.chanStatuses:
-			st := statuses{complete: completeStatus}
-			if isRunning() {
-				runningStatus := getStatus()
-				st.running = &runningStatus
-			}
-			w.chanStatuses <- st
-		case <-w.chanRestart:
-			if baseURL == nil {
-				w.chanRestart <- false
+			reply <- st
+		case reply := <-l.w.chanRestart:
+			if !l.configured {
+				reply <- false
 				break
 			}
-			slog.Info("new scrape cycle requested", "aborted", isRunning(), "pages", len(results), "open", len(jobs))
-			restart(baseURL, paths, cycleSlot(time.Now(), interval, offset))
-			w.chanRestart <- true
-		case <-w.chanStop:
-			slog.Info("walker stopped", "pages", len(results), "running", isRunning())
-			w.chanStop <- getStatus()
+			slog.Info("new scrape cycle requested", "aborted", l.isRunning(), "pages", len(l.results), "open", len(l.jobs))
+			l.restart(cycleSlot(time.Now(), l.interval, l.offset))
+			reply <- true
+		case reply := <-l.w.chanStop:
+			slog.Info("walker stopped", "pages", len(l.results), "running", l.isRunning())
+			reply <- l.status()
 			return
-		case scanResult := <-w.chanResult:
-			running--
-			scanResult.poolClient.busy = false
-			resultCycle := dispatched[scanResult.poolClient]
-			delete(dispatched, scanResult.poolClient)
-			if resultCycle != cycle {
-				slog.Debug("dropping a result of an aborted cycle", "url", scanResult.result.TargetURL)
-				continue
-			}
-			delete(jobs, scanResult.result.TargetURL)
-			if scrapeResultModifierFunc != nil {
-				modifiedScrapeResult, errModify := scrapeResultModifierFunc(scanResult.result)
-				if errModify == nil {
-					scanResult.result = modifiedScrapeResult
-				} else {
-					slog.Error("could not modify scrape result", "url", scanResult.result.TargetURL, "error", errModify)
-				}
-			}
-			scanResult.result.Time = time.Now()
-			results[scanResult.result.TargetURL] = scanResult.result
-			w.observer.Request(scanResult.result.Group, scanResult.result.Code)
-
-			var linksToScrape vo.LinkList
-
-			if linkListFilterFunc != nil {
-				if scanResult.result.Error == "" && scanResult.doc != nil {
-					linksToScrapeFromFromLilterFunc, errFilterLinkList := linkListFilterFunc(baseURL, scanResult.docURL, scanResult.doc)
-					if errFilterLinkList != nil {
-						slog.Error("link list filter failed", "url", scanResult.result.TargetURL, "error", errFilterLinkList)
-					}
-					linksToScrape = linksToScrapeFromFromLilterFunc
-				}
-			} else if ignoreRobots || !strings.Contains(scanResult.result.Structure.Robots, "nofollow") {
-				linkNextNormalized := ""
-				linkPrevNormalized := ""
-				// should we follow the links
-				linkNextNormalizedURL, errNormalizeNext := NormalizeLink(baseURL, scanResult.result.Structure.LinkNext)
-				if errNormalizeNext == nil {
-					linkNextNormalized = linkNextNormalizedURL.String()
-				}
-				linkPrevNormalizedURL, errNormalizedPrev := NormalizeLink(baseURL, scanResult.result.Structure.LinkPrev)
-				if errNormalizedPrev == nil {
-					linkPrevNormalized = linkPrevNormalizedURL.String()
-				}
-
-				linksToScrape = filterScrapeLinks(scanResult.result.Links, baseURL, linkNextNormalized, linkPrevNormalized, ll, robotsGroup)
-			}
-			newJobs := 0
-			for linkToScrape := range linksToScrape {
-				_, existingResultOK := results[linkToScrape]
-				_, existingJobOK := jobs[linkToScrape]
-				if !existingResultOK && !existingJobOK {
-					jobs[linkToScrape] = false
-					newJobs++
-				}
-			}
-			result := scanResult.result
-			if result.Error != "" {
-				slog.Warn("page could not be scraped", "url", result.TargetURL, "duration", result.Duration.Round(time.Millisecond), "error", result.Error)
-			} else {
-				slog.Debug("page scraped", "url", result.TargetURL, "code", result.Code, "duration", result.Duration.Round(time.Millisecond), "group", result.Group, "links", len(result.Links), "new", newJobs)
-			}
+		case <-walkDone:
+			slog.Info("walker stopped with the context of its walk", "pages", len(l.results), "running", l.isRunning())
+			return
+		case r := <-l.w.chanResult:
+			l.handleResult(r)
 		}
 	}
+}
+
+func (l *loop) isRunning() bool {
+	return l.configured && !l.cycleCompleted
+}
+
+func (l *loop) configure(st start) <-chan vo.Status {
+	conf := st.conf
+	l.cancel()
+	l.ctx, l.cancel = context.WithCancel(st.ctx)
+	l.robotsGroup = st.robotsGroup
+	l.concurrency = conf.Concurrency
+	l.ignoreRobots = conf.IgnoreRobots
+	l.linkListFilter = st.opts.LinkListFilter
+	l.resultModifier = st.opts.ResultModifier
+	l.limits = linkLimitations{
+		depth:               conf.Depth,
+		paging:              conf.Paging,
+		ignoreAllQueries:    conf.IgnoreAllQueries,
+		ignorePathPrefixes:  conf.Ignore,
+		includePathPrefixes: conf.Target.Paths,
+		ignoreQueriesWith:   conf.IgnoreQueriesWith,
+	}
+	l.scraper = scraper{
+		baseURL:        st.baseURL,
+		groupHeader:    conf.GroupHeader,
+		scrapeFunc:     st.opts.Scrape,
+		validationFunc: st.opts.Validation,
+		shapeRoot:      st.shapeRoot,
+		checks:         st.checks,
+		robots:         newChecksRobots(conf.Agent),
+	}
+	l.paths = conf.Target.Paths
+	l.interval = conf.Interval
+	l.offset = conf.Offset
+
+	http2 := st.checks != nil && st.checks.NeedsHTTP2()
+	if l.pool == nil || l.pool.agent != conf.Agent || l.pool.concurrency != conf.Concurrency || l.pool.useCookies != conf.UseCookies || l.pool.http2 != http2 {
+		l.pool = newClientPool(conf.Concurrency, conf.Agent, conf.UseCookies, http2)
+	}
+	slog.Info("walk configured",
+		"target", conf.Target.BaseURL,
+		"paths", conf.Target.Paths,
+		"concurrency", conf.Concurrency,
+		"agent", conf.Agent,
+		"cookies", conf.UseCookies,
+		"depth", conf.Depth,
+		"paging", conf.Paging,
+		"ignore", conf.Ignore,
+		"ignoreQueriesWith", conf.IgnoreQueriesWith,
+		"ignoreAllQueries", conf.IgnoreAllQueries,
+		"ignoreRobots", conf.IgnoreRobots,
+		"interval", l.interval,
+		"offset", l.offset,
+	)
+	if st.shapeRoot != nil {
+		slog.Info("validating with a shape root", "root", conf.ShapeRoot, "groups", st.shapeRoot.Groups(), "default", st.shapeRoot.HasDefault(), "groupHeader", conf.GroupHeader)
+	}
+	if st.checks != nil {
+		slog.Info("checking with rules", "file", conf.Checks, "rules", len(st.checks.List), "http2", http2)
+	}
+	if st.robotsGroup != nil {
+		slog.Info("following robots.txt", "agent", conf.Agent)
+	}
+
+	l.configured = true
+	l.restart(cycleSlot(time.Now(), l.interval, l.offset))
+	l.chanLoopComplete = make(chan vo.Status, 1)
+	return l.chanLoopComplete
+}
+
+func (l *loop) stopWaiting() {
+	if l.waitTimer != nil {
+		l.waitTimer.Stop()
+	}
+	l.waitTimer = nil
+	l.chanNextCycle = nil
+}
+
+// restart begins the cycle of slot - the requests in flight of a cycle it
+// aborts still free their clients, their results are dropped.
+func (l *loop) restart(slot time.Time) {
+	l.stopWaiting()
+	l.cycleStart = slot
+	l.cycleStarted = time.Now()
+	l.cycleCompleted = false
+	l.completedAt = time.Time{}
+	l.nextCycle = time.Time{}
+	l.deadlineLogged = false
+	l.cycle++
+
+	baseURL := l.scraper.baseURL
+	target := baseURL.Scheme + "://" + baseURL.Host + baseURL.RawPath
+	query := ""
+	if len(baseURL.Query()) > 0 {
+		query = "?" + baseURL.RawQuery
+	}
+	l.jobs = map[string]bool{}
+	for _, p := range l.paths {
+		l.jobs[target+p+query] = false
+	}
+	l.results = map[string]vo.ScrapeResult{}
+	l.progressLogged = l.cycleStarted
+	attrs := []any{"target", target, "paths", l.paths}
+	if l.interval > 0 {
+		attrs = append(attrs, "slot", l.cycleStart.Format(time.RFC3339), "deadline", l.cycleStart.Add(l.interval).Format(time.RFC3339))
+	}
+	slog.Info("scrape cycle started", attrs...)
+}
+
+func (l *loop) status() vo.Status {
+	// a completed cycle is frozen at its end - speeds must not decay while waiting
+	now := time.Now()
+	if l.cycleCompleted {
+		now = l.completedAt
+	}
+	first := now.Unix()
+	windowFirst := now.Unix()
+	windowCount := int64(0)
+	for _, r := range l.results {
+		if first > r.Time.Unix() {
+			first = r.Time.Unix()
+		}
+		if now.Sub(r.Time) < scrapeWindow {
+			if windowFirst > r.Time.Unix() {
+				windowFirst = r.Time.Unix()
+			}
+			windowCount++
+		}
+	}
+	total := int64(len(l.results))
+	windowSeconds := now.Unix() - windowFirst
+	totalSeconds := now.Unix() - first
+	status := vo.Status{
+		Results:              make(map[string]vo.ScrapeResult, len(l.results)),
+		ScrapeSpeed:          perSecond(windowCount, windowSeconds),
+		ScrapeSpeedAverage:   perSecond(total, totalSeconds),
+		ScrapeWindowRequests: windowCount,
+		ScrapeWindowSeconds:  windowSeconds,
+		ScrapeTotalRequests:  total,
+		ScrapeTotalSeconds:   totalSeconds,
+		Jobs:                 make(map[string]bool, len(l.jobs)),
+		Running:              l.isRunning(),
+		Started:              l.cycleStarted,
+		Completed:            l.completedAt,
+		Paths:                l.paths,
+	}
+	maps.Copy(status.Results, l.results)
+	maps.Copy(status.Jobs, l.jobs)
+	if l.interval > 0 {
+		status.CycleStart = l.cycleStart
+		status.CycleDeadline = l.cycleStart.Add(l.interval)
+		status.NextCycle = l.nextCycle
+	}
+	return status
+}
+
+func (l *loop) logProgress() {
+	if l.interval > 0 && !l.deadlineLogged && len(l.jobs) > 0 && time.Now().After(l.cycleStart.Add(l.interval)) {
+		l.deadlineLogged = true
+		slog.Warn("scrape cycle exceeds its interval, continuing", "started", l.cycleStart, "interval", l.interval, "open", len(l.jobs))
+	}
+	if !l.cycleCompleted && time.Since(l.progressLogged) >= progressEvery {
+		l.progressLogged = time.Now()
+		slog.Info("scrape progress",
+			"pages", len(l.results),
+			"queued", len(l.jobs)-l.running,
+			"active", l.running,
+			"speed", formatSpeed(l.status().ScrapeSpeed),
+			"elapsed", time.Since(l.cycleStarted).Round(time.Second),
+		)
+	}
+}
+
+// dispatch hands the open jobs to the free clients, up to the concurrency
+func (l *loop) dispatch() {
+	for jobURL, active := range l.jobs {
+		if l.running >= l.concurrency {
+			return
+		}
+		if active {
+			continue
+		}
+		client := l.pool.free()
+		if client == nil {
+			return
+		}
+		l.running++
+		l.jobs[jobURL] = true
+		client.busy = true
+		l.dispatched[client] = l.cycle
+		go func(ctx context.Context, s scraper) {
+			select {
+			case l.w.chanResult <- s.scrape(ctx, client, jobURL):
+			case <-l.w.chanDone:
+			}
+		}(l.ctx, l.scraper)
+	}
+}
+
+// completeCycle ends a cycle without open jobs and requests: it idles until
+// the next slot, or starts the next cycle right away.
+func (l *loop) completeCycle() {
+	if len(l.jobs) > 0 || l.running > 0 || l.cycleCompleted {
+		return
+	}
+	l.cycleCompleted = true
+	l.completedAt = time.Now()
+	l.w.observer.CycleCompleted()
+	overrun := false
+	if l.interval > 0 {
+		l.nextCycle = l.cycleStart.Add(l.interval)
+		if !l.completedAt.Before(l.nextCycle) {
+			overrun = true
+			l.nextCycle = l.completedAt
+		}
+	}
+	status := l.status()
+	l.completeStatus = &status
+	publishLatest(l.chanLoopComplete, status)
+
+	failed, errorCodes := 0, 0
+	for _, r := range l.results {
+		switch {
+		case r.Error != "":
+			failed++
+		case r.Code >= 400:
+			errorCodes++
+		}
+	}
+	completed := []any{
+		"pages", len(l.results),
+		"failed", failed,
+		"errorCodes", errorCodes,
+		"duration", l.completedAt.Sub(l.cycleStarted).Round(time.Millisecond),
+		"speed", formatSpeed(status.ScrapeSpeedAverage),
+	}
+	switch {
+	case l.interval == 0:
+		slog.Info("scrape cycle completed, restarting", completed...)
+		l.restart(l.completedAt)
+	case overrun:
+		l.w.observer.Overrun()
+		slog.Warn("scrape cycle took longer than its interval, restarting immediately", append(completed, "interval", l.interval)...)
+		l.restart(cycleSlot(l.completedAt, l.interval, l.offset))
+	default:
+		slog.Info("scrape cycle completed", append(completed, "next", l.nextCycle.Format(time.RFC3339))...)
+		l.waitTimer = time.NewTimer(l.nextCycle.Sub(l.completedAt))
+		l.chanNextCycle = l.waitTimer.C
+	}
+}
+
+func (l *loop) handleResult(r scrapeResult) {
+	l.running--
+	r.client.busy = false
+	resultCycle := l.dispatched[r.client]
+	delete(l.dispatched, r.client)
+	if resultCycle != l.cycle {
+		slog.Debug("dropping a result of an aborted cycle", "url", r.result.TargetURL)
+		return
+	}
+	delete(l.jobs, r.result.TargetURL)
+	if l.resultModifier != nil {
+		modified, err := l.resultModifier(r.result)
+		if err != nil {
+			slog.Error("could not modify scrape result", "url", r.result.TargetURL, "error", err)
+		} else {
+			r.result = modified
+		}
+	}
+	r.result.Time = time.Now()
+	l.results[r.result.TargetURL] = r.result
+	l.w.observer.Request(r.result.Group, r.result.Code)
+
+	newJobs := 0
+	for link := range l.linksToScrape(r) {
+		_, done := l.results[link]
+		_, queued := l.jobs[link]
+		if !done && !queued {
+			l.jobs[link] = false
+			newJobs++
+		}
+	}
+	result := r.result
+	if result.Error != "" {
+		slog.Warn("page could not be scraped", "url", result.TargetURL, "duration", result.Duration.Round(time.Millisecond), "error", result.Error)
+		return
+	}
+	slog.Debug("page scraped", "url", result.TargetURL, "code", result.Code, "duration", result.Duration.Round(time.Millisecond), "group", result.Group, "links", len(result.Links), "new", newJobs)
+}
+
+func (l *loop) linksToScrape(r scrapeResult) vo.LinkList {
+	baseURL := l.scraper.baseURL
+	if l.linkListFilter != nil {
+		if r.result.Error != "" || r.doc == nil {
+			return nil
+		}
+		links, err := l.linkListFilter(baseURL, r.docURL, r.doc)
+		if err != nil {
+			slog.Error("link list filter failed", "url", r.result.TargetURL, "error", err)
+		}
+		return links
+	}
+	if !l.ignoreRobots && strings.Contains(r.result.Structure.Robots, "nofollow") {
+		return nil
+	}
+	return filterScrapeLinks(
+		r.result.Links,
+		baseURL,
+		normalizedOrEmpty(baseURL, r.result.Structure.LinkNext),
+		normalizedOrEmpty(baseURL, r.result.Structure.LinkPrev),
+		l.limits,
+		l.robotsGroup,
+	)
+}
+
+func normalizedOrEmpty(baseURL *url.URL, link string) string {
+	normalized, err := NormalizeLink(baseURL, link)
+	if err != nil {
+		return ""
+	}
+	return normalized.String()
 }
 
 // publishLatest never blocks the scrape loop - if nobody has received the
@@ -545,4 +461,8 @@ func perSecond(count, seconds int64) float64 {
 		return 0
 	}
 	return float64(count) / float64(seconds)
+}
+
+func formatSpeed(speed float64) string {
+	return strconv.FormatFloat(speed, 'f', 1, 64) + "/s"
 }

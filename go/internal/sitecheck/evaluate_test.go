@@ -116,8 +116,8 @@ func TestWhen_HopSelection(t *testing.T) {
 	final := mustLoad(t, "rules:\n  - id: a\n    type: header\n    name: Strict-Transport-Security\n    count: 1\n")
 	assert.Empty(t, final.EvaluateResponse(chain, "page"), "default is the final hop")
 
-	any := mustLoad(t, "rules:\n  - id: a\n    type: header\n    name: Strict-Transport-Security\n    count: 1\n    when: {hop: any}\n")
-	findings := any.EvaluateResponse(chain, "page")
+	anyHop := mustLoad(t, "rules:\n  - id: a\n    type: header\n    name: Strict-Transport-Security\n    count: 1\n    when: {hop: any}\n")
+	findings := anyHop.EvaluateResponse(chain, "page")
 	require.Len(t, findings, 1)
 	assert.Equal(t, "https://example.com/", findings[0].URL)
 

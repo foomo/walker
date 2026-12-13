@@ -15,7 +15,7 @@ func navPage(n int) string {
 	rnd := rand.New(rand.NewSource(1))
 	var b strings.Builder
 	b.WriteString("<html><body><nav><ul>")
-	for i := 0; i < n; i++ {
+	for range n {
 		v := rnd.Int63()
 		fmt.Fprintf(&b, `<li><a href="/c/%x">%x</a></li>`, v, v)
 	}
@@ -29,7 +29,7 @@ func sizeFindings(t *testing.T, rule, html string) ([]string, bool) {
 	pageURL, err := url.Parse("https://www.example.com/de")
 	require.NoError(t, err)
 	findings, ran := r.List[0].checkSize(parseDoc(t, html), pageURL)
-	var msgs []string
+	msgs := make([]string, 0, len(findings))
 	for _, f := range findings {
 		msgs = append(msgs, f.Message)
 	}

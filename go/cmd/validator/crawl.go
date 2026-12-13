@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"time"
@@ -11,7 +12,7 @@ import (
 	"github.com/foomo/walker/go/internal/sitecheck"
 )
 
-func (c *cli) crawl(args []string) int {
+func (c *cli) crawl(ctx context.Context, args []string) error {
 	var (
 		out                   outputFlags
 		baseURL               string
@@ -35,36 +36,31 @@ func (c *cli) crawl(args []string) int {
 	out.register(fs)
 	positional, err := parseInterspersed(fs, args)
 	if err != nil {
-		return 1
+		return errFlags
 	}
 	if len(positional) != 1 {
-		fmt.Fprintln(c.stderr, "crawl: expected one config file")
-		return 1
+		return errors.New("expected one config file")
 	}
-	policy, formatter, err := out.resolve()
+	rep, err := out.resolve()
 	if err != nil {
-		fmt.Fprintln(c.stderr, "crawl:", err)
-		return 1
+		return err
 	}
 
 	if baseURL != "" {
 		if err := checkBaseURL(baseURL); err != nil {
-			fmt.Fprintln(c.stderr, "crawl:", err)
-			return 1
+			return err
 		}
 	}
 	conf, err := config.Get(positional[0])
 	if err != nil {
-		c.log.Error("could not load the config", "config", positional[0], "error", err)
-		return 1
+		return &exitError{code: exitUsage, err: err, msg: "could not load the config", attrs: []any{"config", positional[0]}}
 	}
 	if baseURL != "" {
 		conf.Target.BaseURL = baseURL
 	}
 	shapeRoot, checksFile, err := spec.resolve()
 	if err != nil {
-		fmt.Fprintln(c.stderr, "crawl:", err)
-		return 1
+		return err
 	}
 	if shapeRoot != "" {
 		conf.ShapeRoot = shapeRoot
@@ -79,36 +75,31 @@ func (c *cli) crawl(args []string) int {
 		conf.Concurrency = concurrency
 	}
 	if conf.ShapeRoot == "" && conf.Checks == "" {
-		fmt.Fprintln(c.stderr, "crawl: the config has no shaperoot or checks, pass --spec, --shape-root or --checks")
-		return 1
+		return errors.New("the config has no shaperoot or checks, pass --spec, --shape-root or --checks")
 	}
-	root, rules, ok := c.loadSpec("crawl", conf.ShapeRoot, conf.Checks)
-	if !ok {
-		return 1
+	root, rules, err := loadSpec(conf.ShapeRoot, conf.Checks)
+	if err != nil {
+		return err
 	}
-	if root, rules, ok = c.selectTags("crawl", tags, root, rules); !ok {
-		return 1
+	if root, rules, err = c.selectTags(&tags, root, rules); err != nil {
+		return err
 	}
 
 	// like the walker, the crawl does not verify TLS, and neither do its probes
 	probe := ci.ValidateOptions{Agent: conf.Agent, Insecure: true, Concurrency: conf.Concurrency}
 	if probe.Renderer, err = browser.resolve(true); err != nil {
-		fmt.Fprintln(c.stderr, "crawl:", err)
-		return 1
+		return err
 	}
-	if probe.Auditor, err = lighthouse.resolve(browser, true); err != nil {
-		fmt.Fprintln(c.stderr, "crawl:", err)
-		return 1
+	if probe.Auditor, err = lighthouse.resolve(&browser, true); err != nil {
+		return err
 	}
 	started := time.Now()
-	results, truncated, err := ci.Crawl(context.Background(), conf, ci.CrawlOptions{MaxPages: maxPages, ShapeRoot: root, Checks: rules, Probe: probe})
+	results, truncated, err := ci.Crawl(ctx, conf, ci.CrawlOptions{MaxPages: maxPages, ShapeRoot: root, Checks: rules, Probe: probe})
 	if err != nil {
-		c.log.Error("could not crawl", "target", conf.Target.BaseURL, "error", err)
-		return 2
+		return &exitError{code: exitRun, err: err, msg: "could not crawl", attrs: []any{"target", conf.Target.BaseURL}}
 	}
-	hosts := ci.CheckHosts(context.Background(), rules, results, sitecheck.HostProber{})
-	run := ci.Run{Results: results, Hosts: hosts, Policy: policy, ShapeRoot: conf.ShapeRoot, Truncated: truncated, Rules: activeRules(rules), Started: started, Duration: time.Since(started)}
-	return c.finish(out, formatter, run)
+	hosts := ci.CheckHosts(ctx, rules, results, sitecheck.HostProber{})
+	return c.finish(rep, ci.Run{Results: results, Hosts: hosts, Policy: rep.policy, ShapeRoot: conf.ShapeRoot, Truncated: truncated, Rules: activeRules(rules), Started: started, Duration: time.Since(started)})
 }
 
 // checkBaseURL rejects what the crawler would silently drop: it builds its

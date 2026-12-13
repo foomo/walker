@@ -336,8 +336,7 @@ func (v *validator) checks(values map[string]*yaml.Node, base string) {
 		return
 	}
 	_, errLoad := sitecheck.Load(data)
-	var lint sitecheck.LintErrors
-	if errors.As(errLoad, &lint) {
+	if lint, ok := errors.AsType[sitecheck.LintErrors](errLoad); ok {
 		for _, e := range lint {
 			v.add(SeverityError, "checks", n, fmt.Sprintf("checks %s:%d: %s", n.Value, e.Line, e.Message))
 		}

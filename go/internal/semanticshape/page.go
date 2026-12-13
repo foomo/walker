@@ -3,10 +3,11 @@ package semanticshape
 import (
 	"bytes"
 	"encoding/json"
-	"strconv"
+	"slices"
 	"strings"
 
 	"github.com/andybalholm/cascadia"
+	"github.com/foomo/walker/go/internal/htmlnode"
 	"golang.org/x/net/html"
 )
 
@@ -57,9 +58,8 @@ func (p *page) prepare(n *html.Node, excluded bool, enclosing []*component, r *R
 			p.readLD(n)
 		}
 		if !excluded {
-			_, hidden := attr(n, "hidden")
 			switch {
-			case hidden, n.Data == "script", n.Data == "style", n.Data == "template", n.Data == "noscript":
+			case htmlnode.HasAttr(n, "hidden"), n.Data == "script", n.Data == "style", n.Data == "template", n.Data == "noscript":
 				excluded = true
 			case set.exclude != nil && set.exclude.Match(n):
 				excluded = true
@@ -84,22 +84,19 @@ func (p *page) prepare(n *html.Node, excluded bool, enclosing []*component, r *R
 
 func (p *page) recognize(n *html.Node, enclosing []*component, r *Root, set settings) *instance {
 	// a marker without a component shape is ignored, as if it was not there
-	if marker, _ := attr(n, set.markerAttribute); marker != "" {
+	if marker := htmlnode.Attr(n, set.markerAttribute); marker != "" {
 		if comp, ok := r.markers[marker]; ok {
 			return &instance{node: n, comp: comp}
 		}
 	}
 	var matches []*component
-CompLoop:
 	for _, comp := range r.componentList {
 		if comp.selector == nil || !comp.selector.Match(n) {
 			continue
 		}
 		// a selector match inside an instance of the same component is part of it
-		for _, e := range enclosing {
-			if e == comp {
-				continue CompLoop
-			}
+		if slices.Contains(enclosing, comp) {
+			continue
 		}
 		matches = append(matches, comp)
 	}
@@ -152,7 +149,7 @@ func (o ldObject) hasType(t string) bool {
 
 // text is the normalized text content of n without excluded subtrees
 func (p *page) text(n *html.Node) string {
-	return normalizeText(textOf(n, p.excluded))
+	return htmlnode.NormalizeSpace(textOf(n, p.excluded))
 }
 
 func textOf(n *html.Node, excluded map[*html.Node]bool) string {
@@ -174,37 +171,6 @@ func textOf(n *html.Node, excluded map[*html.Node]bool) string {
 		walk(c)
 	}
 	return sb.String()
-}
-
-// locator is a CSS path to n, usable with document.querySelector
-func locator(n *html.Node) string {
-	var parts []string
-	for ; n != nil && n.Type == html.ElementNode; n = n.Parent {
-		part := n.Data
-		index, count := 0, 0
-		for s := n.Parent.FirstChild; s != nil; s = s.NextSibling {
-			if s.Type == html.ElementNode && s.Data == n.Data {
-				count++
-				if s == n {
-					index = count
-				}
-			}
-		}
-		if count > 1 {
-			part += ":nth-of-type(" + strconv.Itoa(index) + ")"
-		}
-		parts = append([]string{part}, parts...)
-	}
-	return strings.Join(parts, " > ")
-}
-
-func attr(n *html.Node, key string) (string, bool) {
-	for _, a := range n.Attr {
-		if a.Key == key {
-			return a.Val, true
-		}
-	}
-	return "", false
 }
 
 // isInside reports whether n is root or one of its descendants

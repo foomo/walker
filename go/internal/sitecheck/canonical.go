@@ -13,14 +13,8 @@ import (
 // link, resolved against the url that answered, has to be the url that was
 // asked for. Responses that are not 2xx html are not its business.
 func (rule *Rule) checkCanonical(requested string, ev vo.ResponseEvidence, body []byte) []vo.CheckFinding {
-	if len(ev.Hops) == 0 {
-		return nil
-	}
-	if len(rule.hops(ev)) == 0 {
-		return nil
-	}
-	final := ev.Hops[len(ev.Hops)-1]
-	if final.Status < 200 || final.Status > 299 || !strings.Contains(strings.ToLower(first(final.Headers["Content-Type"])), "html") {
+	final, ok := rule.answered(ev)
+	if !ok || !strings.Contains(strings.ToLower(contentTypeOf(final)), "html") {
 		return nil
 	}
 	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))

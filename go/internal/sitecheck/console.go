@@ -34,16 +34,16 @@ func (t PageTarget) CheckConsole(messages []ConsoleMessage) []vo.CheckFinding {
 	return out
 }
 
-func lintConsole(rule *Rule, add func(string, string, ...any)) {
-	lintSelection(rule, add)
+func lintConsole(rule *Rule, l *linter) {
+	lintSelection(rule, l)
 	rule.forbidTextRe = nil
 	if rule.Forbid == "" {
-		add("forbid", "forbid is required: a regex for the console messages that fail the rule")
+		l.addf("forbid", "forbid is required: a regex for the console messages that fail the rule")
 		return
 	}
 	re, err := regexp.Compile(rule.Forbid)
 	if err != nil {
-		add("forbid", "regex: %v", err)
+		l.addf("forbid", "regex: %v", err)
 		return
 	}
 	rule.forbidTextRe = re

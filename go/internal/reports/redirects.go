@@ -1,26 +1,18 @@
 package reports
 
 import (
-	"io"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
-
-	"github.com/foomo/walker/go/internal/vo"
 )
 
-func reportRedirects(status vo.Status, w io.Writer, filter scrapeResultFilter) {
-	printh, println, _ := printers(w)
-	printh("redirects")
+func reportRedirects(p printer, s selection) {
+	p.header("redirects")
 	redirects := map[int]map[string][]string{}
-	for _, r := range status.Results {
-		if filter != nil && filter(r) == false {
-			continue
-		}
+	for _, r := range s.results {
 		code := 0
 		for _, red := range r.Redirects {
-			if red.Code > code {
-				code = red.Code
-			}
+			code = max(code, red.Code)
 		}
 		if code == 0 {
 			continue
@@ -32,21 +24,11 @@ func reportRedirects(status vo.Status, w io.Writer, filter scrapeResultFilter) {
 			redirects[code][r.TargetURL] = append(redirects[code][r.TargetURL], red.URL)
 		}
 	}
-	codes := sort.IntSlice{}
-	for code := range redirects {
-		codes = append(codes, code)
-	}
-	sort.Sort(codes)
-	for _, code := range codes {
-		println(code)
+	for _, code := range slices.Sorted(maps.Keys(redirects)) {
+		p.line(code)
 		redirectMap := redirects[code]
-		targetURLs := []string{}
-		for targetURL := range redirectMap {
-			targetURLs = append(targetURLs, targetURL)
-		}
-		sort.Strings(targetURLs)
-		for _, targetURL := range targetURLs {
-			println("	", targetURL, " => ", strings.Join(redirectMap[targetURL], " => "))
+		for _, targetURL := range slices.Sorted(maps.Keys(redirectMap)) {
+			p.line("\t", targetURL, " => ", strings.Join(redirectMap[targetURL], " => "))
 		}
 	}
 }

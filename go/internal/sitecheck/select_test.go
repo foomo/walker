@@ -60,6 +60,7 @@ func TestSelectNeedsTagsThatExist(t *testing.T) {
 	_, err := r.Select([]string{"securty"}, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), `no rule has the tag "securty"`)
+	require.ErrorIs(t, err, ErrUnknownTag)
 	assert.Contains(t, err.Error(), "security", "it names the tags there are")
 
 	_, err = r.Select([]string{"security", "nope"}, nil)
@@ -74,6 +75,7 @@ func TestSelectNeverLeavesNothing(t *testing.T) {
 	_, err := r.Select([]string{"performance"}, []string{"performance"})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "no rule is left")
+	assert.ErrorIs(t, err, ErrNoRuleLeft)
 }
 
 func TestSelectKeepsTheRestOfTheFileAndTheOriginal(t *testing.T) {

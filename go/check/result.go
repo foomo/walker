@@ -3,8 +3,6 @@ package check
 import (
 	"fmt"
 	"io"
-	"sort"
-	"strings"
 	"time"
 
 	"github.com/foomo/walker/go/internal/ci"
@@ -110,7 +108,10 @@ type Summary struct {
 	Hosts, HostsFailed, HostsSkipped int
 }
 
-// Result is what Pages and Crawl return.
+// Result is what Pages and Crawl return. Pages, Hosts and Truncated are for the
+// caller to read; the methods describe the run as it was, so a caller that
+// filters or changes the fields still gets the exit code, summary, failures and
+// report of the whole run.
 type Result struct {
 	Pages     []Page
 	Hosts     []Host
@@ -146,9 +147,9 @@ func passedChecks(ids []string, tags map[string][]string) (checks []Check) {
 }
 
 func convertHost(h ci.HostResult, policy ci.Policy, tags map[string][]string) Host {
-	host := Host{Host: h.Host, Skipped: h.Skipped, Reason: h.Reason, Reasons: policy.BreaksHost(h), Passed: sitecheck.Outcome{Findings: h.Checks, Ran: h.Ran}.Passed()}
+	host := Host{Host: h.Host, Skipped: h.Skipped, Reason: h.Reason, Reasons: ci.ReasonTexts(policy.BreaksHost(h)), Passed: sitecheck.Outcome{Findings: h.Checks, Ran: h.Ran}.Passed()}
 	for _, f := range h.Checks {
-		host.Findings = append(host.Findings, Finding{Kind: "check", Level: checkLevel(f.Level), Rule: f.Rule, Tags: f.Tags, Message: f.Message, Source: f.Source, URL: f.URL})
+		host.Findings = append(host.Findings, checkFinding(f))
 	}
 	host.PassedChecks = passedChecks(host.Passed, tags)
 	host.Failed = len(host.Reasons) > 0
@@ -169,25 +170,22 @@ func convertPage(r ci.PageResult, policy ci.Policy, tags map[string][]string) Pa
 			p.Score = &Score{Points: r.Report.Score.Points, Max: r.Report.Score.Max, Percent: r.Report.Percent()}
 		}
 		for _, f := range r.Report.Findings {
-			p.Findings = append(p.Findings, Finding{Kind: "shape", Level: string(f.Severity), Rule: f.Rule, Tags: f.Tags, Message: f.Message, Source: f.Source, URL: r.URL})
+			p.Findings = append(p.Findings, Finding{Kind: "shape", Level: string(ci.LevelOf(f.Severity)), Rule: f.Rule, Tags: f.Tags, Message: f.Message, Source: f.Source, URL: r.URL})
 		}
 	}
 	for _, f := range r.Checks {
-		p.Findings = append(p.Findings, Finding{Kind: "check", Level: checkLevel(f.Level), Rule: f.Rule, Tags: f.Tags, Message: f.Message, Source: f.Source, URL: f.URL})
+		p.Findings = append(p.Findings, checkFinding(f))
 	}
 	p.Passed = sitecheck.Outcome{Findings: r.Checks, Ran: r.Ran}.Passed()
 	p.PassedChecks = passedChecks(p.Passed, tags)
 	p.Vitals = vitalsFromInternal(r.Vitals)
-	p.Reasons = policy.Breaks(r)
+	p.Reasons = ci.ReasonTexts(policy.Breaks(r))
 	p.Failed = state == StateError || len(p.Reasons) > 0
 	return p
 }
 
-func checkLevel(l vo.ValidationLevel) string {
-	if l == vo.ValidationLevelWarning {
-		return "warn"
-	}
-	return string(l)
+func checkFinding(f vo.CheckFinding) Finding {
+	return Finding{Kind: "check", Level: string(ci.LevelOf(f.Level)), Rule: f.Rule, Tags: f.Tags, Message: f.Message, Source: f.Source, URL: f.URL}
 }
 
 // Duration is how long the run took: loading, crawling and the host checks.
@@ -212,28 +210,36 @@ func (r *Result) Summary() Summary {
 // not be checked, a finding that breaks the policy, a score below the minimum,
 // a truncated crawl. Ready for t.Error.
 func (r *Result) Failures() []string {
-	var lines []string
-	for _, p := range r.Pages {
-		if p.State == StateError {
-			lines = append(lines, fmt.Sprintf("%s: %s", p.URL, p.Reason))
-		}
-		for _, f := range p.Findings {
-			if r.run.Policy.FailOn != "none" && (f.Level == "error" || (f.Level == "warn" && r.run.Policy.FailOn == "warn")) {
+	policy := r.run.Policy
+	checkFailures := func(lines []string, checks []vo.CheckFinding) []string {
+		for _, f := range checks {
+			if policy.Fails(ci.LevelOf(f.Level)) {
 				lines = append(lines, fmt.Sprintf("%s: %s: %s", f.URL, f.Rule, f.Message))
 			}
 		}
-		for _, reason := range p.Reasons {
-			if strings.HasPrefix(reason, "score ") {
-				lines = append(lines, fmt.Sprintf("%s: %s", p.URL, reason))
+		return lines
+	}
+	var lines []string
+	for _, res := range r.run.Results {
+		if res.State == ci.StateError {
+			lines = append(lines, fmt.Sprintf("%s: %s", res.URL, res.Reason))
+		}
+		if res.Report != nil {
+			for _, f := range res.Report.Findings {
+				if policy.Fails(ci.LevelOf(f.Severity)) {
+					lines = append(lines, fmt.Sprintf("%s: %s: %s", res.URL, f.Rule, f.Message))
+				}
+			}
+		}
+		lines = checkFailures(lines, res.Checks)
+		for _, reason := range policy.Breaks(res) {
+			if reason.Kind == ci.ReasonScore {
+				lines = append(lines, fmt.Sprintf("%s: %s", res.URL, reason.Text))
 			}
 		}
 	}
-	for _, h := range r.Hosts {
-		for _, f := range h.Findings {
-			if r.run.Policy.FailOn != "none" && (f.Level == "error" || (f.Level == "warn" && r.run.Policy.FailOn == "warn")) {
-				lines = append(lines, fmt.Sprintf("%s: %s: %s", f.URL, f.Rule, f.Message))
-			}
-		}
+	for _, h := range r.run.Hosts {
+		lines = checkFailures(lines, h.Checks)
 	}
 	return append(lines, r.run.Problems()...)
 }
@@ -248,14 +254,9 @@ func (r *Result) WriteColor(w io.Writer) error {
 
 // Write prints the result as text, json, junit or github (workflow commands).
 func (r *Result) Write(w io.Writer, format string) error {
-	f, ok := ci.Formats[format]
-	if !ok {
-		names := make([]string, 0, len(ci.Formats))
-		for name := range ci.Formats {
-			names = append(names, name)
-		}
-		sort.Strings(names)
-		return fmt.Errorf("unknown format %q, want %s", format, strings.Join(names, ", "))
+	formatter, err := ci.FormatterFor(format)
+	if err != nil {
+		return err
 	}
-	return f(w, r.run)
+	return formatter(w, r.run)
 }

@@ -37,7 +37,8 @@ type Source struct {
 	// Map replaces a value, after regex, that equals a key
 	Map map[string]string `yaml:"map"`
 
-	re *regexp.Regexp
+	re  *regexp.Regexp
+	sel cascadia.Selector
 }
 
 const jsonldSelector = `script[type="application/ld+json"]`
@@ -67,7 +68,7 @@ func (s Source) valuesIn(doc *goquery.Document, scalars bool, headers http.Heade
 		}
 		return s.refine(out)
 	}
-	doc.Find(selector).Each(func(_ int, el *goquery.Selection) {
+	doc.FindMatcher(s.sel).Each(func(_ int, el *goquery.Selection) {
 		switch {
 		case len(s.JSONLD) > 0:
 			var data any
@@ -173,12 +174,7 @@ func ldTypeMatches(t any, types StringList) bool {
 }
 
 func (s StringList) contains(v string) bool {
-	for _, x := range s {
-		if x == v {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(s, v)
 }
 
 // checkReference runs a reference rule on a page. Relative values resolve
@@ -255,51 +251,53 @@ func (rule *Rule) checkParams(subject, label, raw string, resolved *url.URL) []v
 	return out
 }
 
-func lintURLPatterns(rule *Rule, add func(string, string, ...any)) {
+func lintURLPatterns(rule *Rule, l *linter) {
 	var err error
 	if rule.ForbidURL != "" {
 		if rule.forbidRe, err = regexp.Compile(rule.ForbidURL); err != nil {
-			add("forbid-url", "regex: %v", err)
+			l.addf("forbid-url", "regex: %v", err)
 		}
 	}
 	if rule.RequireURL != "" {
 		if rule.requireRe, err = regexp.Compile(rule.RequireURL); err != nil {
-			add("require-url", "regex: %v", err)
+			l.addf("require-url", "regex: %v", err)
 		}
 	}
 	if rule.ForbidURL == "" && rule.RequireURL == "" && rule.AllowFile == "" && rule.RequireFile == "" && !rule.Absolute && !rule.paramPolicy {
-		add("", "needs forbid-url, require-url, allow-file, allow-params, require-file or absolute")
+		l.addf("", "needs forbid-url, require-url, allow-file, allow-params, require-file or absolute")
 	}
 }
 
-func lintReference(rule *Rule, add func(string, string, ...any)) {
+func lintReference(rule *Rule, l *linter) {
 	if !rule.Self {
-		lintURLPatterns(rule, add)
+		lintURLPatterns(rule, l)
 	} else if rule.ForbidURL != "" || rule.RequireURL != "" {
-		add("self", "self is exclusive with forbid-url and require-url")
+		l.addf("self", "self is exclusive with forbid-url and require-url")
 	}
 	if rule.Self && (rule.AllowFile != "" || rule.paramPolicy) {
-		add("self", "self is exclusive with allow-file and allow-params")
+		l.addf("self", "self is exclusive with allow-file and allow-params")
 	}
 	if len(rule.Sources) == 0 {
-		add("sources", "sources is required")
+		l.addf("sources", "sources is required")
 	}
-	for _, s := range rule.Sources {
+	for i := range rule.Sources {
+		s := &rule.Sources[i]
 		if s.Header != "" {
-			add("sources", "a header source is for equal and text rules, not reference")
+			l.addf("sources", "a header source is for equal and text rules, not reference")
 			continue
 		}
-		if _, err := cascadia.Compile(s.Select); err != nil || strings.TrimSpace(s.Select) == "" {
-			add("sources", "invalid selector %q", s.Select)
+		var ok bool
+		if s.sel, ok = compileSelector(s.Select); !ok {
+			l.addf("sources", "invalid selector %q", s.Select)
 		}
 		if s.Text || s.Regex != "" || len(s.InType) > 0 {
-			add("sources", "%q: text, regex and in-type are not for reference rules", s.Select)
+			l.addf("sources", "%q: text, regex and in-type are not for reference rules", s.Select)
 		}
 		switch {
 		case s.Attr != "" && len(s.JSONLD) > 0:
-			add("sources", "%q takes attr or jsonld, not both", s.Select)
+			l.addf("sources", "%q takes attr or jsonld, not both", s.Select)
 		case s.Attr == "" && len(s.JSONLD) == 0:
-			add("sources", "%q needs attr or jsonld", s.Select)
+			l.addf("sources", "%q needs attr or jsonld", s.Select)
 		}
 	}
 }

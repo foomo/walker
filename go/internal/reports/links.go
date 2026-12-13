@@ -1,33 +1,20 @@
 package reports
 
-import (
-	"io"
-	"sort"
+import "slices"
 
-	"github.com/foomo/walker/go/internal/vo"
-)
-
-func reportLinks(status vo.Status, w io.Writer, filter scrapeResultFilter) {
-	printh, println, _ := printers(w)
-	printh("links", len(status.Results))
-	for _, res := range status.Results {
-		if filter != nil && filter(res) == false {
-			continue
-		}
-		println(res.TargetURL)
+func reportLinks(p printer, s selection) {
+	p.header("links", len(s.status.Results))
+	for _, res := range s.results {
+		p.line(res.TargetURL)
 		links := []string{}
-		for _, r := range status.Results {
-		LinkLoop:
-			for l := range r.NormalizedLinks {
-				if l == res.TargetURL {
-					links = append(links, r.TargetURL)
-					break LinkLoop
-				}
+		for _, r := range s.status.Results {
+			if _, ok := r.NormalizedLinks[res.TargetURL]; ok {
+				links = append(links, r.TargetURL)
 			}
 		}
-		sort.Strings(links)
+		slices.Sort(links)
 		for _, l := range links {
-			println("	", l)
+			p.line("\t", l)
 		}
 	}
 }

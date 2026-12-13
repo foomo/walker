@@ -3,11 +3,8 @@ package ci
 import (
 	"bytes"
 	"context"
-	"errors"
-	"io"
 	"net/http"
 	"slices"
-	"sync"
 
 	"github.com/PuerkitoBio/goquery"
 	"github.com/foomo/walker/go/internal/sitecheck"
@@ -120,144 +117,133 @@ func checkClickDepth(rules *sitecheck.Rules, results []PageResult) {
 
 // checkParity requests the selected pages again as each variant of the rule and
 // compares the responses with the default request.
-func checkParity(rules *sitecheck.Rules, results []PageResult, opts ValidateOptions) {
+func (s *session) checkParity(ctx context.Context, results []PageResult) {
 	urls, byPage := loadedURLs(results)
-	targets := rules.SelectPages("parity", urls)
+	targets := s.opts.Checks.SelectPages(sitecheck.RuleTypeParity, urls)
 	if len(targets) == 0 {
 		return
 	}
-	type outcome struct {
-		baseline sitecheck.VariantResponse
-		variants map[string]sitecheck.VariantResponse
+	type request struct {
+		target   int
+		baseline bool
+		name     string
+		header   http.Header
 	}
-	client := opts.httpClient()
-	outcomes := make([]outcome, len(targets))
-	sem := make(chan struct{}, opts.Concurrency)
-	var wg sync.WaitGroup
+	var requests []request
 	for i, t := range targets {
-		outcomes[i].variants = map[string]sitecheck.VariantResponse{}
-		var mu sync.Mutex
-		fetchInto := func(name string, header http.Header) {
-			sem <- struct{}{}
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				defer func() { <-sem }()
-				resp := fetchVariant(client, t.URL, opts, header)
-				mu.Lock()
-				defer mu.Unlock()
-				if name == "" {
-					outcomes[i].baseline = resp
-				} else {
-					outcomes[i].variants[name] = resp
-				}
-			}()
-		}
-		fetchInto("", nil)
+		requests = append(requests, request{target: i, baseline: true})
 		for _, v := range t.Variants() {
-			fetchInto(v.Name, v.Header())
+			requests = append(requests, request{target: i, name: v.Name, header: v.Header()})
 		}
 	}
-	wg.Wait()
+	responses := make([]sitecheck.VariantResponse, len(requests))
+	forEach(s.opts.Concurrency, requests, func(i int, r request) {
+		responses[i] = s.fetchVariant(ctx, targets[r.target].URL, r.header)
+	})
+	baselines := make([]sitecheck.VariantResponse, len(targets))
+	variants := make([]map[string]sitecheck.VariantResponse, len(targets))
+	for i, r := range requests {
+		if r.baseline {
+			baselines[r.target], variants[r.target] = responses[i], map[string]sitecheck.VariantResponse{}
+			continue
+		}
+		variants[r.target][r.name] = responses[i]
+	}
 	for i, t := range targets {
 		res := &results[byPage[t.URL]]
-		if err := outcomes[i].baseline.Err; err != nil {
+		if err := baselines[i].Err; err != nil {
 			addFindings(res, t.Rule, t.Failed("default request", err))
 			continue
 		}
-		addFindings(res, t.Rule, t.CheckParity(outcomes[i].baseline, outcomes[i].variants)...)
+		addFindings(res, t.Rule, t.CheckParity(baselines[i], variants[i])...)
 	}
 }
 
-func fetchVariant(client *http.Client, target string, opts ValidateOptions, header http.Header) sitecheck.VariantResponse {
-	resp, err := getWith(client, target, opts, header)
+func (s *session) fetchVariant(ctx context.Context, target string, header http.Header) sitecheck.VariantResponse {
+	resp, err := s.getWith(ctx, target, header)
 	if err != nil {
 		return sitecheck.VariantResponse{Err: err}
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	body, err := readBody(resp.Body)
 	return sitecheck.VariantResponse{Status: resp.StatusCode, Body: body, Err: err}
 }
 
-var errNoRenderer = errors.New("the rule compares the raw html with the rendered page, which takes a browser (--chrome)")
+// Why a rule cannot run: what it needs was not passed to the run.
+const (
+	noRenderer = "the rule compares the raw html with the rendered page, which takes a browser (--chrome)"
+	noConsole  = "the rule reads the browser console, which takes Chrome (--chrome); Lightpanda does not log it"
+	noAuditor  = "the rule measures with Lighthouse, which takes --lighthouse"
+)
+
+// failUnavailable fails each rule of the targets once, on its first page: a
+// rule that cannot run must not pass unchecked.
+func failUnavailable(results []PageResult, byPage map[string]int, targets []sitecheck.PageTarget, why string) {
+	reported := map[string]bool{}
+	for _, t := range targets {
+		if !reported[t.Rule] {
+			reported[t.Rule] = true
+			addFindings(&results[byPage[t.URL]], t.Rule, t.Unavailable(why))
+		}
+	}
+}
+
+// distinctURLs are the urls of the targets, each once, in their order, and
+// where each is in that list
+func distinctURLs(targets []sitecheck.PageTarget) (urls []string, index map[string]int) {
+	index = map[string]int{}
+	for _, t := range targets {
+		if _, ok := index[t.URL]; !ok {
+			index[t.URL] = len(urls)
+			urls = append(urls, t.URL)
+		}
+	}
+	return urls, index
+}
 
 // checkRendered loads the selected pages in the browser and compares the values
 // of the rule's sources with those of the raw html. Without a browser each
 // rendered rule fails once, on its first page.
-func checkRendered(rules *sitecheck.Rules, results []PageResult, opts ValidateOptions) {
+func (s *session) checkRendered(ctx context.Context, results []PageResult) {
 	urls, byPage := loadedURLs(results)
-	targets := rules.SelectPages("rendered", urls)
+	targets := s.opts.Checks.SelectPages(sitecheck.RuleTypeRendered, urls)
 	if len(targets) == 0 {
 		return
 	}
-	if opts.Renderer == nil {
-		reported := map[string]bool{}
-		for _, t := range targets {
-			if !reported[t.Rule] {
-				reported[t.Rule] = true
-				addFindings(&results[byPage[t.URL]], t.Rule, t.Unavailable(errNoRenderer.Error()))
-			}
-		}
+	if s.opts.Renderer == nil {
+		failUnavailable(results, byPage, targets, noRenderer)
 		return
 	}
-	client := opts.httpClient()
 	type pair struct {
 		raw, rendered *goquery.Document
 		err           error
 	}
-	pairs := map[string]*pair{}
-	var distinct []string
-	for _, t := range targets {
-		if pairs[t.URL] == nil {
-			pairs[t.URL] = &pair{}
-			distinct = append(distinct, t.URL)
+	header := s.browserHeader(true)
+	load := func(u string) pair {
+		raw := s.fetchVariant(ctx, u, nil)
+		if raw.Err != nil {
+			return pair{err: raw.Err}
 		}
+		rendered, err := s.opts.Renderer.Render(ctx, u, header)
+		if err != nil {
+			return pair{err: err}
+		}
+		rawDoc, err := goquery.NewDocumentFromReader(bytes.NewReader(raw.Body))
+		if err != nil {
+			return pair{err: err}
+		}
+		renderedDoc, err := goquery.NewDocumentFromReader(bytes.NewReader(rendered))
+		return pair{raw: rawDoc, rendered: renderedDoc, err: err}
 	}
-	header := http.Header{"User-Agent": {opts.Agent}}
-	for k, v := range opts.Headers {
-		header[http.CanonicalHeaderKey(k)] = v
-	}
-	sem := make(chan struct{}, opts.Concurrency)
-	var wg sync.WaitGroup
-	for _, u := range distinct {
-		p := pairs[u]
-		sem <- struct{}{}
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer func() { <-sem }()
-			raw := fetchVariant(client, u, opts, nil)
-			if p.err = raw.Err; p.err != nil {
-				return
-			}
-			rendered, err := opts.Renderer.Render(contextOf(opts), u, header)
-			if p.err = err; err != nil {
-				return
-			}
-			if p.raw, p.err = goquery.NewDocumentFromReader(bytes.NewReader(raw.Body)); p.err != nil {
-				return
-			}
-			p.rendered, p.err = goquery.NewDocumentFromReader(bytes.NewReader(rendered))
-		}()
-	}
-	wg.Wait()
+	distinct, index := distinctURLs(targets)
+	pairs := make([]pair, len(distinct))
+	forEach(s.opts.Concurrency, distinct, func(i int, u string) { pairs[i] = load(u) })
 	for _, t := range targets {
-		p, res := pairs[t.URL], &results[byPage[t.URL]]
+		p, res := pairs[index[t.URL]], &results[byPage[t.URL]]
 		if p.err != nil {
 			addFindings(res, t.Rule, t.Failed("rendered page", p.err))
 			continue
 		}
 		addFindings(res, t.Rule, t.CheckRendered(p.raw, p.rendered)...)
 	}
-}
-
-func contextOf(opts ValidateOptions) context.Context {
-	if opts.Context != nil {
-		return opts.Context
-	}
-	return context.Background()
-}
-
-func readBody(r io.Reader) ([]byte, error) {
-	return io.ReadAll(io.LimitReader(r, maxBodyBytes))
 }

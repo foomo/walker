@@ -19,7 +19,21 @@ type USP struct {
 	Within    int    `yaml:"within"`
 }
 
-var defaultSeparators = []string{"|", "-", "–", "—", ":"}
+type separator struct {
+	text    string
+	doubled *regexp.Regexp
+}
+
+func newSeparators(texts []string) []separator {
+	out := make([]separator, len(texts))
+	for i, text := range texts {
+		quoted := regexp.QuoteMeta(text)
+		out[i] = separator{text, regexp.MustCompile(quoted + `\s*` + quoted)}
+	}
+	return out
+}
+
+var defaultSeparators = newSeparators([]string{"|", "-", "–", "—", ":"})
 
 var artefactWords = regexp.MustCompile(`\b(?:undefined|null|NaN)\b`)
 
@@ -84,7 +98,7 @@ func (rule *Rule) checkText(doc *goquery.Document, pageURL *url.URL, headers htt
 			add("%s is %d characters, at most %d: %q", what, length, *rule.MaxLength, shorten(value))
 		}
 		if rule.Artefacts {
-			for _, problem := range artefacts(v.raw, rule.separators()) {
+			for _, problem := range artefacts(v.raw, rule.separators) {
 				add("%s %q has %s", what, shorten(value), problem)
 			}
 		}
@@ -100,15 +114,8 @@ func (rule *Rule) checkText(doc *goquery.Document, pageURL *url.URL, headers htt
 	return out, true
 }
 
-func (rule *Rule) separators() []string {
-	if len(rule.Separators) > 0 {
-		return rule.Separators
-	}
-	return defaultSeparators
-}
-
 // artefacts names what in a generated value is left over from its template
-func artefacts(raw string, separators []string) []string {
+func artefacts(raw string, separators []separator) []string {
 	var out []string
 	if w := artefactWords.FindString(raw); w != "" {
 		out = append(out, "the word "+w)
@@ -120,15 +127,14 @@ func artefacts(raw string, separators []string) []string {
 	}
 	trimmed := strings.TrimSpace(raw)
 	for _, sep := range separators {
-		quoted := regexp.QuoteMeta(sep)
-		if regexp.MustCompile(quoted + `\s*` + quoted).MatchString(trimmed) {
-			out = append(out, "a doubled "+sep)
+		if sep.doubled.MatchString(trimmed) {
+			out = append(out, "a doubled "+sep.text)
 		}
-		if strings.HasPrefix(trimmed, sep) {
-			out = append(out, "a leading "+sep)
+		if strings.HasPrefix(trimmed, sep.text) {
+			out = append(out, "a leading "+sep.text)
 		}
-		if strings.HasSuffix(trimmed, sep) {
-			out = append(out, "a trailing "+sep)
+		if strings.HasSuffix(trimmed, sep.text) {
+			out = append(out, "a trailing "+sep.text)
 		}
 	}
 	if doubledSpace.MatchString(trimmed) {
@@ -146,82 +152,62 @@ func uspEnd(text, separator string) (int, bool) {
 	return utf8.RuneCountInString(strings.TrimRight(strings.Join(parts[:2], separator), " ")), true
 }
 
-var textOnlyKeys = []struct {
-	key string
-	set func(*Rule) bool
-}{
-	{"one", func(r *Rule) bool { return r.One }},
-	{"non-empty", func(r *Rule) bool { return r.NonEmpty }},
-	{"distinct", func(r *Rule) bool { return r.Distinct }},
-	{"equals", func(r *Rule) bool { return len(r.Equals) > 0 }},
-	{"starts-with", func(r *Rule) bool { return len(r.StartsWith) > 0 }},
-	{"ends-with", func(r *Rule) bool { return len(r.EndsWith) > 0 }},
-	{"min-length", func(r *Rule) bool { return r.MinLength != nil }},
-	{"artefacts", func(r *Rule) bool { return r.Artefacts }},
-	{"separators", func(r *Rule) bool { return len(r.Separators) > 0 }},
-	{"usp", func(r *Rule) bool { return r.USP != nil }},
-}
-
-func lintTemplateKeys(rule *Rule, add func(string, string, ...any)) {
-	if rule.Type != "template" {
-		for _, k := range []struct {
-			key string
-			set bool
-		}{
-			{"template", rule.Template != ""}, {"actual", rule.Actual != nil}, {"slots", len(rule.Slots) > 0},
-			{"shorten", rule.Shorten != ""}, {"shorten-slots", len(rule.ShortenSlots) > 0},
-			{"separator", rule.Separator != ""}, {"keep-segments", rule.KeepSegments != nil},
-		} {
-			if k.set {
-				add(k.key, "%s is only for template rules", k.key)
-			}
-		}
+func lintTemplateKeys(rule *Rule, l *linter) {
+	if rule.Type != RuleTypeTemplate {
+		l.onlyFor("template rules",
+			keySet{"template", rule.Template != ""}, keySet{"actual", rule.Actual != nil}, keySet{"slots", len(rule.Slots) > 0},
+			keySet{"shorten", rule.Shorten != ""}, keySet{"shorten-slots", len(rule.ShortenSlots) > 0},
+			keySet{"separator", rule.Separator != ""}, keySet{"keep-segments", rule.KeepSegments != nil})
 	}
 	if rule.MaxLength != nil && *rule.MaxLength < 1 {
-		add("max-length", "max-length must be positive")
+		l.addf("max-length", "max-length must be positive")
 	}
 	if rule.MinLength != nil && *rule.MinLength < 0 {
-		add("min-length", "min-length must not be negative")
+		l.addf("min-length", "min-length must not be negative")
 	}
 }
 
-func lintTextKeys(rule *Rule, add func(string, string, ...any)) {
-	if rule.Type != "text" {
-		for _, k := range textOnlyKeys {
-			if k.set(rule) {
-				add(k.key, "%s is only for text rules", k.key)
-			}
-		}
+func lintTextKeys(rule *Rule, l *linter) {
+	if rule.Type != RuleTypeText {
+		l.onlyFor("text rules",
+			keySet{"one", rule.One}, keySet{"non-empty", rule.NonEmpty}, keySet{"distinct", rule.Distinct},
+			keySet{"equals", len(rule.Equals) > 0}, keySet{"starts-with", len(rule.StartsWith) > 0}, keySet{"ends-with", len(rule.EndsWith) > 0},
+			keySet{"min-length", rule.MinLength != nil}, keySet{"artefacts", rule.Artefacts},
+			keySet{"separators", len(rule.Separators) > 0}, keySet{"usp", rule.USP != nil})
 	}
-	if rule.Type != "text" && rule.Type != "template" && rule.MaxLength != nil {
-		add("max-length", "max-length is only for text and template rules")
+	if rule.Type != RuleTypeText && rule.Type != RuleTypeTemplate && rule.MaxLength != nil {
+		l.addf("max-length", "max-length is only for text and template rules")
 	}
 }
 
-func lintText(rule *Rule, add func(string, string, ...any)) {
+func lintText(rule *Rule, l *linter) {
 	if len(rule.Sources) != 1 {
-		add("sources", "text takes exactly one source")
+		l.addf("sources", "text takes exactly one source")
 	}
 	for _, s := range rule.Sources {
 		if rule.Artefacts && s.Text && !s.Raw {
-			add("sources", "artefacts reads the text as is, set raw: true on the source of %q", s.selector())
+			l.addf("sources", "artefacts reads the text as is, set raw: true on the source of %q", s.selector())
 		}
 	}
 	if rule.MinLength != nil && rule.MaxLength != nil && *rule.MinLength > *rule.MaxLength {
-		add("min-length", "min-length is above max-length")
+		l.addf("min-length", "min-length is above max-length")
 	}
 	if rule.USP != nil && (rule.USP.Separator == "" || rule.USP.Within <= 0) {
-		add("usp", "usp needs a separator and a positive within")
+		l.addf("usp", "usp needs a separator and a positive within")
+	}
+	rule.separators = defaultSeparators
+	if len(rule.Separators) > 0 {
+		rule.separators = newSeparators(rule.Separators)
 	}
 	var err error
 	if rule.Match != "" {
 		if rule.matchRe, err = regexp.Compile(rule.Match); err != nil {
-			add("match", "regex: %v", err)
+			l.addf("match", "regex: %v", err)
 		}
 	}
 	if rule.Forbid != "" {
 		if rule.forbidTextRe, err = regexp.Compile(rule.Forbid); err != nil {
-			add("forbid", "regex: %v", err)
+			l.addf("forbid", "regex: %v", err)
 		}
 	}
 }

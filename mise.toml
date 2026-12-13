@@ -13,6 +13,11 @@ description = "Run all tests"
 dir = "go"
 run = "go test ./..."
 
+[tasks.t]
+description = "Run tests with colored output, e.g. mise run t crawler ci -run Robots -race (names: mise run t -list)"
+dir = "go"
+run = "go run scripts/test.go"
+
 [tasks.walker]
 description = "Run the crawler + web UI, e.g. mise run walker cmd/walker/config-example.yaml (paths relative to go/)"
 dir = "go"

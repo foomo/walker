@@ -35,7 +35,7 @@ type parsedSuite struct {
 
 func TestFormatsRegistered(t *testing.T) {
 	for _, name := range []string{"text", "json", "junit", "github"} {
-		assert.Contains(t, Formats, name)
+		assert.Contains(t, FormatNames(), name)
 	}
 }
 

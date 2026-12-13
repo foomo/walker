@@ -77,16 +77,16 @@ func scoreNode(t *testing.T, report *Report, path string) *ScoreNode {
 	return s
 }
 
-func assertScore(t *testing.T, report *Report, path string, points, max int) {
+func assertScore(t *testing.T, report *Report, path string, points, maximum int) {
 	t.Helper()
 	s := scoreNode(t, report, path)
-	assert.Equal(t, [2]int{points, max}, [2]int{s.Points, s.Max}, path)
+	assert.Equal(t, [2]int{points, maximum}, [2]int{s.Points, s.Max}, path)
 }
 
-func assertResult(t *testing.T, report *Report, shape string, points, max, penalty int) {
+func assertResult(t *testing.T, report *Report, shape string, points, maximum, penalty int) {
 	t.Helper()
 	assert.Equal(t, shape, report.Shape)
-	assert.Equal(t, [3]int{points, max, penalty}, [3]int{report.Score.Points, report.Score.Max, report.Penalty})
+	assert.Equal(t, [3]int{points, maximum, penalty}, [3]int{report.Score.Points, report.Score.Max, report.Penalty})
 }
 
 // the worked examples of SPEC.md section 14

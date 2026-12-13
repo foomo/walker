@@ -86,7 +86,7 @@ func TestUniqueNormalize(t *testing.T) {
 
 func TestUniqueNamesAtMostFivePages(t *testing.T) {
 	pages := map[string]string{}
-	for i := 0; i < 9; i++ {
+	for i := range 9 {
 		pages[fmt.Sprintf("https://x/de/%d", i)] = titlePage("Same")
 	}
 	got := checkUnique(t, uniqueRule, pages)

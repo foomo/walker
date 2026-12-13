@@ -59,7 +59,7 @@ func splitRobotsTag(line string) (agent, directives string) {
 }
 
 func blocksIndexing(directives string) bool {
-	for _, d := range strings.Split(directives, ",") {
+	for d := range strings.SplitSeq(directives, ",") {
 		switch strings.ToLower(strings.TrimSpace(d)) {
 		case "noindex", "none":
 			return true
@@ -70,7 +70,7 @@ func blocksIndexing(directives string) bool {
 
 // responseDocument parses the body of an html response, nil for anything else
 func responseDocument(h vo.Hop, body []byte) *goquery.Document {
-	if !strings.Contains(strings.ToLower(first(h.Headers["Content-Type"])), "html") || len(body) == 0 {
+	if !strings.Contains(strings.ToLower(contentTypeOf(h)), "html") || len(body) == 0 {
 		return nil
 	}
 	doc, err := goquery.NewDocumentFromReader(bytes.NewReader(body))
@@ -83,11 +83,8 @@ func responseDocument(h vo.Hop, body []byte) *goquery.Document {
 // checkIndexable judges the final response of a request: a 2xx that is kept
 // out of the index is a finding. Other responses are not its business.
 func (rule *Rule) checkIndexable(requested string, ev vo.ResponseEvidence, body []byte) []vo.CheckFinding {
-	if len(ev.Hops) == 0 || len(rule.hops(ev)) == 0 {
-		return nil
-	}
-	final := ev.Hops[len(ev.Hops)-1]
-	if final.Status < 200 || final.Status > 299 {
+	final, ok := rule.answered(ev)
+	if !ok {
 		return nil
 	}
 	if reason := noindexReason(final.Headers[http.CanonicalHeaderKey("X-Robots-Tag")], responseDocument(final, body), rule.Agent); reason != "" {
