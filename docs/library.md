@@ -32,11 +32,12 @@ The API is **v0**: it can still change, release notes say how.
 In your project (any Go module):
 
 ```sh
-go get github.com/foomo/walker/go@v0.1.0-alpha.1   # planned: the first alpha, tag go/v0.1.0-alpha.1
+go get github.com/foomo/walker/go@v0.1.0-alpha.14
 ```
 
-Releases are alphas for now: `@latest` skips pre-releases, so name the version.
-Until the first alpha is tagged, point the module at a checkout of walker:
+Releases are alphas for now: `@latest` skips pre-releases, so name the version
+(tags are `go/v0.1.0-alpha.N`, the newest is `alpha.14`). To follow a checkout of
+walker instead, point the module at it:
 
 ```sh
 go mod edit -replace github.com/foomo/walker/go=../walker/go
@@ -46,12 +47,12 @@ go mod tidy
 For the command line only, no Go project needed:
 
 ```sh
-go install github.com/foomo/walker/go/cmd/validator@v0.1.0-alpha.1   # planned, see above
+go install github.com/foomo/walker/go/cmd/validator@v0.1.0-alpha.14
 validator -h
 ```
 
-Until the first alpha is tagged, `go install ./cmd/validator` inside a checkout of
-walker puts the same binary in `$(go env GOPATH)/bin`.
+`go install ./cmd/validator` inside a checkout of walker puts the same binary in
+`$(go env GOPATH)/bin`.
 
 If you see `use of internal package ... not allowed`, you imported something other
 than `github.com/foomo/walker/go/check`.
@@ -358,7 +359,7 @@ Reports, exit codes and the failing flags are the ones described above.
   with: {go-version-file: go.mod}
 - name: check the preview
   run: |
-    go install github.com/foomo/walker/go/cmd/validator@v0.1.0-alpha.1
+    go install github.com/foomo/walker/go/cmd/validator@v0.1.0-alpha.14
     validator validate --spec spec --group-header x-next-js-app --format github "$PREVIEW_URL/" "$PREVIEW_URL/product/1"
 # or, with your own program: go run ./cmd/sitecheck -spec spec -format github ...
 ```
@@ -414,7 +415,5 @@ prints. Silence or redirect it with `slog.SetDefault`.
 ## Planned
 
 - **`check.LoadFS`** for a spec compiled into the program with `//go:embed`.
-- A release workflow entry for the `validator` binary with the new flags, and the
-  first alpha tag (`go/v0.1.0-alpha.1`).
 - An automatic `http://` probe per host, so the redirect rule needs no listed
   `http://` url.
