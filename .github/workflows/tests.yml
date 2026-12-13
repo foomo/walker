@@ -1,0 +1,111 @@
+name: tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      packages:
+        description: "Packages by name (crawler ci sitecheck), a ./path, or all - go run scripts/test.go -list shows the names"
+        default: all
+        type: string
+      run:
+        description: "Only tests whose name matches this regexp (go test -run)"
+        default: ""
+        type: string
+      race:
+        description: "Race detector"
+        default: false
+        type: boolean
+      real_tools:
+        description: "Install Chrome, Lightpanda and Lighthouse and run the tests that use the real programs"
+        default: true
+        type: boolean
+      lighthouse_version:
+        description: "Lighthouse version, the parser is shaped from 13.7.0"
+        default: "13.7.0"
+        type: string
+      lightpanda_release:
+        description: "Tag of the lightpanda-io/browser release to download"
+        default: nightly
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go/go.mod
+          cache-dependency-path: go/go.sum
+
+      - name: Chrome
+        if: ${{ inputs.real_tools }}
+        id: chrome
+        uses: browser-actions/setup-chrome@v1
+        with:
+          chrome-version: stable
+
+      - name: Chrome without sandbox
+        if: ${{ inputs.real_tools }}
+        env:
+          CHROME_PATH_FOUND: ${{ steps.chrome.outputs.chrome-path }}
+        # the runner's user namespaces are restricted, Chrome only starts without its sandbox
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          printf '#!/bin/sh\nexec "%s" --no-sandbox "$@"\n' "$CHROME_PATH_FOUND" > "$RUNNER_TEMP/bin/chrome-nosandbox"
+          chmod +x "$RUNNER_TEMP/bin/chrome-nosandbox"
+          echo "CHROME_BIN=$RUNNER_TEMP/bin/chrome-nosandbox" >> "$GITHUB_ENV"
+          echo "CHROME_PATH=$RUNNER_TEMP/bin/chrome-nosandbox" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/bin/chrome-nosandbox" --version
+
+      - uses: actions/setup-node@v4
+        if: ${{ inputs.real_tools }}
+        with:
+          node-version: 22
+
+      - name: Lighthouse
+        if: ${{ inputs.real_tools }}
+        env:
+          LIGHTHOUSE_VERSION: ${{ inputs.lighthouse_version }}
+        run: |
+          npm install --global "lighthouse@$LIGHTHOUSE_VERSION"
+          echo "LIGHTHOUSE_BIN=$(command -v lighthouse)" >> "$GITHUB_ENV"
+          lighthouse --version
+
+      - name: Lightpanda
+        if: ${{ inputs.real_tools }}
+        env:
+          LIGHTPANDA_RELEASE: ${{ inputs.lightpanda_release }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          gh release download "$LIGHTPANDA_RELEASE" --repo lightpanda-io/browser \
+            --pattern lightpanda-x86_64-linux --output "$RUNNER_TEMP/bin/lightpanda" --clobber \
+            || { echo "::error::no lightpanda-x86_64-linux asset in lightpanda-io/browser release $LIGHTPANDA_RELEASE"; exit 1; }
+          chmod +x "$RUNNER_TEMP/bin/lightpanda"
+          echo "LIGHTPANDA_BIN=$RUNNER_TEMP/bin/lightpanda" >> "$GITHUB_ENV"
+          LIGHTPANDA_DISABLE_TELEMETRY=true "$RUNNER_TEMP/bin/lightpanda" version || true
+
+      - name: Tests
+        working-directory: go
+        env:
+          PACKAGES: ${{ inputs.packages }}
+          TEST_RUN: ${{ inputs.run }}
+          RACE: ${{ inputs.race }}
+          REAL_TOOLS: ${{ inputs.real_tools }}
+        run: |
+          args=(-color always)
+          if [ "$RACE" = true ]; then args+=(-race); fi
+          if [ -n "$TEST_RUN" ]; then args+=(-run "$TEST_RUN"); fi
+          if [ "$REAL_TOOLS" = true ]; then
+            export WALKER_TEST_CHROME=1 WALKER_TEST_LIGHTPANDA=1 WALKER_TEST_LIGHTHOUSE=1
+            export WALKER_TEST_LIGHTHOUSE_CHROME_FLAGS=--no-sandbox
+          fi
+          # the package list is split on purpose: names and paths are plain words
+          read -r -a pkgs <<< "${PACKAGES:-all}"
+          go run scripts/test.go "${args[@]}" "${pkgs[@]}"
