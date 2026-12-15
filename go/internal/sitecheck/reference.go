@@ -23,7 +23,10 @@ import (
 type Source struct {
 	// Header reads the lines of a response header of the page, in equal and
 	// text rules: a source that needs no select
-	Header string     `yaml:"header"`
+	Header string `yaml:"header"`
+	// URL reads the url of the page itself, in equal and text rules; regex and
+	// map pick and rename parts of it
+	URL    bool       `yaml:"url"`
 	Select string     `yaml:"select"`
 	Attr   string     `yaml:"attr"`
 	Text   bool       `yaml:"text"`
@@ -55,13 +58,20 @@ func (s Source) selector() string {
 // values reads the values of the source; numbers and booleans of JSON-LD only
 // count with scalars, the url rules read strings.
 func (s Source) values(doc *goquery.Document, scalars bool) []referenceValue {
-	return s.valuesIn(doc, scalars, nil)
+	return s.valuesIn(doc, scalars, nil, nil)
 }
 
-// valuesIn is values for a source that may read the response headers of the page
-func (s Source) valuesIn(doc *goquery.Document, scalars bool, headers http.Header) []referenceValue {
+// valuesIn is values for a source that may read the response headers and the
+// url of the page
+func (s Source) valuesIn(doc *goquery.Document, scalars bool, headers http.Header, page *url.URL) []referenceValue {
 	var out []referenceValue
 	selector := s.selector()
+	if s.URL {
+		if page != nil {
+			out = append(out, referenceValue{"url", page.String()})
+		}
+		return s.refine(out)
+	}
 	if s.Header != "" {
 		for _, line := range headers[http.CanonicalHeaderKey(s.Header)] {
 			out = append(out, referenceValue{"header " + s.Header, line})
@@ -282,8 +292,8 @@ func lintReference(rule *Rule, l *linter) {
 	}
 	for i := range rule.Sources {
 		s := &rule.Sources[i]
-		if s.Header != "" {
-			l.addf("sources", "a header source is for equal and text rules, not reference")
+		if s.Header != "" || s.URL {
+			l.addf("sources", "a header or url source is for equal and text rules, not reference")
 			continue
 		}
 		var ok bool

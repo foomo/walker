@@ -109,6 +109,7 @@ type Rule struct {
 	One             bool            `yaml:"one"`
 	NonEmpty        bool            `yaml:"non-empty"`
 	Distinct        bool            `yaml:"distinct"`
+	DistinctWords   bool            `yaml:"distinct-words"`
 	Equals          StringList      `yaml:"equals"`
 	StartsWith      StringList      `yaml:"starts-with"`
 	EndsWith        StringList      `yaml:"ends-with"`

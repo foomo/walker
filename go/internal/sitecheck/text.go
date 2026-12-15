@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/PuerkitoBio/goquery"
@@ -44,7 +45,7 @@ var doubledSpace = regexp.MustCompile(`\s{2,}`)
 func (rule *Rule) checkText(doc *goquery.Document, pageURL *url.URL, headers http.Header) ([]vo.CheckFinding, bool) {
 	page := pageURL.String()
 	source := rule.Sources[0]
-	values := source.valuesIn(doc, true, headers)
+	values := source.valuesIn(doc, true, headers, pageURL)
 	if len(values) == 0 {
 		if rule.Optional {
 			return nil, false
@@ -97,6 +98,11 @@ func (rule *Rule) checkText(doc *goquery.Document, pageURL *url.URL, headers htt
 		if rule.MaxLength != nil && length > *rule.MaxLength {
 			add("%s is %d characters, at most %d: %q", what, length, *rule.MaxLength, shorten(value))
 		}
+		if rule.DistinctWords {
+			for _, word := range repeatedWords(value) {
+				add("%s %q repeats the word %q", what, shorten(value), word)
+			}
+		}
 		if rule.Artefacts {
 			for _, problem := range artefacts(v.raw, rule.separators) {
 				add("%s %q has %s", what, shorten(value), problem)
@@ -143,6 +149,22 @@ func artefacts(raw string, separators []separator) []string {
 	return out
 }
 
+// repeatedWords are the words of three or more characters that a value has more
+// than once, ignoring case: "Air Max Schwarz in Schwarz" repeats "schwarz"
+func repeatedWords(value string) []string {
+	counts := map[string]int{}
+	var out []string
+	for _, word := range strings.FieldsFunc(strings.ToLower(value), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if utf8.RuneCountInString(word) < 3 {
+			continue
+		}
+		if counts[word]++; counts[word] == 2 {
+			out = append(out, word)
+		}
+	}
+	return out
+}
+
 // uspEnd is the length in characters of the text up to the end of its first USP
 func uspEnd(text, separator string) (int, bool) {
 	parts := strings.Split(text, separator)
@@ -170,7 +192,7 @@ func lintTemplateKeys(rule *Rule, l *linter) {
 func lintTextKeys(rule *Rule, l *linter) {
 	if rule.Type != RuleTypeText {
 		l.onlyFor("text rules",
-			keySet{"one", rule.One}, keySet{"non-empty", rule.NonEmpty}, keySet{"distinct", rule.Distinct},
+			keySet{"one", rule.One}, keySet{"non-empty", rule.NonEmpty}, keySet{"distinct", rule.Distinct}, keySet{"distinct-words", rule.DistinctWords},
 			keySet{"equals", len(rule.Equals) > 0}, keySet{"starts-with", len(rule.StartsWith) > 0}, keySet{"ends-with", len(rule.EndsWith) > 0},
 			keySet{"min-length", rule.MinLength != nil}, keySet{"artefacts", rule.Artefacts},
 			keySet{"separators", len(rule.Separators) > 0}, keySet{"usp", rule.USP != nil})

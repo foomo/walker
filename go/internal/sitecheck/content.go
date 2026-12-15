@@ -58,6 +58,8 @@ func (s Source) describe() string {
 		return d
 	case s.Header != "":
 		return "header " + s.Header
+	case s.URL:
+		return "url"
 	case s.Text:
 		return s.selector() + " text"
 	}
@@ -74,11 +76,11 @@ func (rule *Rule) modes(s Source) StringList {
 
 // sourceValues are the distinct normalized values of a source.
 func (rule *Rule) sourceValues(doc *goquery.Document, s Source) []string {
-	return rule.sourceValuesIn(doc, s, nil)
+	return rule.sourceValuesIn(doc, s, nil, nil)
 }
 
-func (rule *Rule) sourceValuesIn(doc *goquery.Document, s Source, headers http.Header) []string {
-	return distinctSorted(normalizeAll(s.valuesIn(doc, true, headers), rule.modes(s)))
+func (rule *Rule) sourceValuesIn(doc *goquery.Document, s Source, headers http.Header, page *url.URL) []string {
+	return distinctSorted(normalizeAll(s.valuesIn(doc, true, headers, page), rule.modes(s)))
 }
 
 func (rule *Rule) checkEqual(doc *goquery.Document, pageURL *url.URL, headers http.Header) ([]vo.CheckFinding, bool) {
@@ -86,7 +88,7 @@ func (rule *Rule) checkEqual(doc *goquery.Document, pageURL *url.URL, headers ht
 	values := make([][]string, len(rule.Sources))
 	missing := false
 	for i, s := range rule.Sources {
-		values[i] = rule.sourceValuesIn(doc, s, headers)
+		values[i] = rule.sourceValuesIn(doc, s, headers, pageURL)
 		missing = missing || len(values[i]) == 0
 	}
 	var out []vo.CheckFinding
@@ -281,8 +283,8 @@ func lintContent(rule *Rule, l *linter) {
 	lintNormalize(rule.Normalize, l)
 	for i := range rule.Sources {
 		lintValueSource(&rule.Sources[i], l)
-		if rule.Sources[i].Header != "" && rule.Type != RuleTypeEqual && rule.Type != RuleTypeText {
-			l.addf("sources", "a header source is for equal and text rules, not %s", rule.Type)
+		if (rule.Sources[i].Header != "" || rule.Sources[i].URL) && rule.Type != RuleTypeEqual && rule.Type != RuleTypeText {
+			l.addf("sources", "a header or url source is for equal and text rules, not %s", rule.Type)
 		}
 	}
 	rule.selectors = l.selectors("select", rule.Select)
@@ -387,9 +389,9 @@ func lintValueSource(s *Source, l *linter) {
 	lintNormalize(s.Normalize, l)
 	selector := s.selector()
 	switch compiled, ok := compileSelector(selector); {
-	case s.Header != "":
+	case s.Header != "" || s.URL:
 		if s.Select != "" {
-			l.addf("sources", "header takes no select")
+			l.addf("sources", "%s takes no select", map[bool]string{true: "url", false: "header"}[s.URL])
 		}
 	case !ok:
 		l.addf("sources", "invalid or missing selector %q", selector)
@@ -397,16 +399,16 @@ func lintValueSource(s *Source, l *linter) {
 		s.sel = compiled
 	}
 	modes := 0
-	for _, set := range []bool{s.Attr != "", s.Text, len(s.JSONLD) > 0, s.Header != ""} {
+	for _, set := range []bool{s.Attr != "", s.Text, len(s.JSONLD) > 0, s.Header != "", s.URL} {
 		if set {
 			modes++
 		}
 	}
 	if modes != 1 {
-		l.addf("sources", "%q takes exactly one of attr, text, jsonld, header", selector)
+		l.addf("sources", "%q takes exactly one of attr, text, jsonld, header, url", selector)
 	}
-	if s.Header != "" && (s.Raw || len(s.InType) > 0) {
-		l.addf("sources", "header takes neither raw nor in-type")
+	if (s.Header != "" || s.URL) && (s.Raw || len(s.InType) > 0) {
+		l.addf("sources", "header and url sources take neither raw nor in-type")
 	}
 	if s.Raw && !s.Text {
 		l.addf("sources", "raw is only for text sources")

@@ -1,0 +1,239 @@
+# Crawling and indexing rules of a catalogue: product variants, filters and
+# sorting, pagination, and categories that are out of stock or removed. Urls,
+# selectors and markers (`data-availability`, `data-testid`) are examples,
+# adapt them; every rule reads the raw html, as a crawler gets it.
+#
+#   validator validate --checks catalogue.checks.yaml --list urls.txt
+#   validator validate --checks catalogue.checks.yaml --tag pagination --list urls.txt
+#
+# What a crawl of urls cannot show: the PRG pattern itself (a POST that answers
+# 303), the stable choice of a master variant between requests, and gaps between
+# the pages of a listing; the rules here check what is left behind in the html.
+ownhosts: ["example.com", "*.example.com"]
+
+rules:
+  # variants: /product/{product-slug}--{variant-slug}-{base-id}
+  - id: variant-url-scheme
+    tags: [variants]
+    type: text
+    when: {url: '^https://www\.example\.com/product/'}
+    sources: [{url: true, regex: '^https://[^/]+(/[^?#]*)'}]
+    match: '^/product/[a-z0-9]+(?:-[a-z0-9]+)*(?:--[a-z0-9]+(?:-[a-z0-9]+)*)?-\d+$'
+
+  - id: size-fit-bundle-have-no-url
+    tags: [variants]
+    type: reference
+    own: true
+    sources: [{select: 'a[href]', attr: href}]
+    forbid-url: '[?&/-](?:size|groesse|fit|bundle)[=-]'
+
+  - id: variant-is-self-canonical
+    tags: [variants]
+    type: reference
+    self: true
+    when: {url: '^https://www\.example\.com/product/'}
+    sources: [{select: 'link[rel=canonical]', attr: href}]
+
+  - id: edge-case-variant-is-noindex-follow
+    tags: [variants]
+    type: text
+    when: {url: '--(?:leopard|zebra)-'}
+    sources: [{select: 'meta[name=robots]', attr: content}]
+    one: true
+    match: '(?i)^\s*noindex\s*,\s*follow\s*$'
+
+  - id: variant-titles-differ
+    tags: [variants]
+    type: unique
+    group-by: '^/product/.*-(\d+)$'
+    sources: [{select: title, text: true}]
+
+  - id: variant-headings-differ
+    tags: [variants]
+    type: unique
+    group-by: '^/product/.*-(\d+)$'
+    sources: [{select: h1, text: true}]
+
+  - id: variant-descriptions-differ
+    tags: [variants]
+    type: unique
+    group-by: '^/product/.*-(\d+)$'
+    sources: [{select: 'meta[name=description]', attr: content}]
+
+  - id: variant-markup-differs
+    tags: [variants]
+    type: unique
+    group-by: '^/product/.*-(\d+)$'
+    sources: [{select: 'script[type="application/ld+json"]', jsonld: [name], in-type: [Product]}]
+
+  - id: variant-attribute-is-not-doubled
+    tags: [variants]
+    type: text
+    when: {url: '^https://www\.example\.com/product/'}
+    sources: [{select: h1, text: true}]
+    normalize: [fold]
+    distinct-words: true
+
+  - id: variant-swatcher-is-links
+    tags: [variants]
+    type: count
+    when: {url: '^https://www\.example\.com/product/', has: ['[data-swatch]']}
+    select: ['[data-swatch]:not(a[href])']
+    max: 0
+
+  - id: variants-are-listed
+    tags: [variants]
+    type: linked-from
+    match: '^https://www\.example\.com/product/.*--'
+    select: ['[data-testid=product-tile] a[href]']
+
+  # a url that is blocked in robots.txt is not fetched, so its noindex is never read
+  - id: no-noindex-on-blocked-url
+    tags: [variants, robots]
+    type: count
+    when: {robots: disallowed, indexable: false}
+    select: [html]
+    max: 0
+
+  # filters and sorting
+  - id: curated-filter-is-self-canonical
+    tags: [filters]
+    type: reference
+    self: true
+    when: {url: '^https://www\.example\.com/[^?]*/f-'}
+    sources: [{select: 'link[rel=canonical]', attr: href}]
+
+  - id: filter-and-sort-links-have-no-url
+    tags: [filters, sorting]
+    type: reference
+    own: true
+    sources: [{select: 'a[href]', attr: href}]
+    forbid-url: '[?&](?:filter|sort|order)[^=&]*='
+
+  - id: filter-form-is-not-get
+    tags: [filters, sorting]
+    type: count
+    select: ['form[data-filter][method=get], form[data-sort][method=get], form[data-filter]:not([method]), form[data-sort]:not([method])']
+    max: 0
+
+  - id: sort-url-is-noindex
+    tags: [sorting]
+    type: count
+    when: {url: '[?&]sort', indexable: true}
+    select: [html]
+    max: 0
+
+  - id: sort-url-is-not-blocked
+    tags: [sorting, robots]
+    type: count
+    when: {url: '[?&]sort', robots: disallowed}
+    select: [html]
+    max: 0
+
+  # pagination
+  - id: pagination-page-is-self-canonical
+    tags: [pagination]
+    type: reference
+    self: true
+    when: {url: '[?&]page=\d+'}
+    sources: [{select: 'link[rel=canonical]', attr: href}]
+
+  - id: pagination-page-is-indexable
+    tags: [pagination]
+    type: count
+    when: {url: '[?&]page=\d+', indexable: false}
+    select: [html]
+    max: 0
+
+  - id: no-rel-next-prev
+    tags: [pagination]
+    type: count
+    select: ['link[rel=next]', 'link[rel=prev]']
+    max: 0
+
+  - id: later-pages-are-links
+    tags: [pagination]
+    type: linked-from
+    match: '^https://www\.example\.com/[^?]+\?page=\d+$'
+    select: ['a[href]']
+
+  - id: pagination-heading-is-page-one
+    tags: [pagination]
+    type: cross-page
+    group-by: '^(/[^?]*)$'
+    select: [h1]
+    text: true
+
+  - id: pagination-description-names-the-page
+    tags: [pagination]
+    type: equal
+    optional: true
+    when: {url: '[?&]page=\d+'}
+    sources:
+      - {url: true, regex: '[?&]page=(\d+)'}
+      - {select: 'meta[name=description]', attr: content, regex: '(?i)(?:seite|page|pagina)\s+(\d+)'}
+
+  - id: pagination-pages-do-not-overlap
+    tags: [pagination]
+    type: unique
+    group-by: '^(/[^?]*)$'
+    sources: [{select: '[data-testid=product-tile] a[href]', attr: href}]
+
+  # categories that are out of stock for a while
+  - id: sold-out-category-is-indexable
+    tags: [availability]
+    type: text
+    when: {has: ['[data-category-availability=soon]']}
+    sources: [{select: 'meta[name=robots]', attr: content}]
+    optional: true
+    match: '(?i)^\s*index\s*,\s*follow\s*$'
+
+  - id: sold-out-category-has-note
+    tags: [availability]
+    type: count
+    when: {has: ['[data-category-availability=soon]']}
+    select: ['[data-testid=available-soon-note]']
+    min: 1
+
+  - id: sold-out-category-keeps-text
+    tags: [availability]
+    type: count
+    when: {has: ['[data-category-availability=soon]']}
+    select: ['[data-testid=category-text]']
+    min: 1
+
+  - id: sold-out-category-keeps-list
+    tags: [availability]
+    type: count
+    when: {has: ['[data-category-availability=soon]']}
+    select: ['[data-testid=product-tile]']
+    min: 1
+
+  - id: sold-out-category-links-are-disabled
+    tags: [availability]
+    type: count
+    when: {has: ['[data-category-availability=soon]']}
+    select: ['[data-testid=product-tile] a[href]']
+    max: 0
+
+  - id: sold-out-product-cannot-be-bought
+    tags: [availability]
+    type: count
+    when: {has: ['[data-product-availability=out-of-stock]']}
+    select: ['button[data-add-to-cart]:not([disabled])']
+    max: 0
+
+  - id: sold-out-product-says-out-of-stock
+    tags: [availability]
+    type: text
+    when: {has: ['[data-product-availability=out-of-stock]']}
+    sources: [{select: 'script[type="application/ld+json"]', jsonld: [availability], in-type: [Offer]}]
+    match: 'OutOfStock$'
+
+  # categories that stay as a 200 with alternatives instead of products
+  - id: removed-category-offers-alternatives
+    tags: [availability]
+    type: count
+    when: {has: ['[data-category-availability=removed]']}
+    select: ['[data-testid=alternative] a[href]', '[data-testid=product-tile]']
+    min: 1
